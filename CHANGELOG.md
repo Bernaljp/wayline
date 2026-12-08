@@ -49,6 +49,17 @@ lists it read-only, marked with its tag.
   goal a measure again and integrated as any other ticket when not. The `wayline` skill's routing table and setup
   reference name the new form, and the dashboard's chat may run it. On the toy's live setup (ticket 122) the owner
   had to write `owner/measure.json` and train a sample by hand, and the goal became a second objective.
+- A worker runs the project's own command form (ticket 133; Implementation Decisions 3, 4, and 7). A worker's session
+  gets the project's import path in its variables: `objectives.import_path` reads the `PYTHONPATH=` entries the
+  measures' `eval_command` assign in front, and `worker.session_env` puts them on `PYTHONPATH`
+  (`worker.IMPORT_PATH_VAR`), each relative entry resolved in the ticket's worktree, so `python3 -m toy.eval` runs
+  under the `Bash(python3 *)` rule where `PYTHONPATH=src python3 ...` matched none and was refused. The conductor reads
+  the path once per attempt and gives the same entries to the integrator's session and to each acceptance rerun
+  (`gates.run_machine_acceptance(import_path=)`, resolved in the worktree or on `main`), so a check that passed for
+  the worker passes at the gate. Each worker's contract says, for the tools its role holds, that the path is set, to
+  run one command per call, to write files with `Write` and `Edit` rather than heredocs or redirections, to try the
+  allowed form before returning `blocked`, and to report a refused command as refused, never guessing at others. A
+  job's `command` keeps its form; the experimenter's protocol shows one naming the path through `/usr/bin/env`.
 
 - Reading the paper with its provenance (ticket 141; Implementation Decision 17). The Paper view's parts and each
   compilation link a reading view, `#/<project>/paper/read`: the current version's title, abstract, and main text

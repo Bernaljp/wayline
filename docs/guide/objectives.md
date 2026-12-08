@@ -16,7 +16,10 @@ at once, and a command that prints no number on it keeps the objective without a
 sample the goal is recorded **unchecked**: code runs its command on the first artifact a ticket of that objective
 produces. If the command fails there, is killed, or prints no number, the measure is taken off and a decision ticket
 tells you which, with the artifact and the command's output, and asks for one that works; that ticket's change waits
-under it and is judged once you answer. A run cannot go `autonomous` while no objective is open.
+under it and is judged once you answer. A run cannot go `autonomous` while no objective is open. A `PYTHONPATH=` in
+front of a measure's command (`PYTHONPATH=src python3 -m toy.eval`) is the project's import path: every worker's session
+gets it in its variables, and so does every run of its acceptance, so workers run the code as `python3 -m toy.eval` and
+the permission rules admit it.
 
 ## Changing one
 
