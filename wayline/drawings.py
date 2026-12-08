@@ -476,12 +476,13 @@ def brief(project, ticket, policy=None):
              *_asked_lines(book, result_id, version),
              "", "## What the project is", "", _summary(book)]
     drawn_by = set(_drawing_tickets(book.project))
+    from wayline.provenance import read_manifest
+    manifest = read_manifest(book)
     lines += ["", "## The result's findings", ""]
     for finding in (result.current if result else []):
         own = " (a drawing's own inference)" if finding.get("ticket") in drawn_by else ""
         lines.append("- %s%s%s: %s" % (finding["id"], " [negative]" if finding.get("negative") else "", own, _one_line(finding.get("text"))))
-        for item in cited(finding):
-            lines.append("    - artifact: `%s`" % item)
+        lines += _artifact_lines(book, finding, manifest)
     lines += ["", "## Objectives", ""] + _objective_lines(book.project, result.objectives if result else [])
     lines += ["", "## The plot index, by data shape", ""] + _index_lines(book.project)
     lines += ["", "## The house style", "",
@@ -498,6 +499,24 @@ def brief(project, ticket, policy=None):
             lines.append("- %s (document %s, whose files are under `research/documents/%s/`): %s"
                          % (figure["figure"], figure["document"], figure["document"], figure["caption"]))
     return "\n".join(lines) + "\n"
+
+
+def _artifact_lines(book, finding, manifest):
+    """A finding's artifacts as the brief lists them. One whose file a later run changed is read as the run the finding
+    was filed against: its pinned copy, written by code, is the path to read and to name in `inputs` (ticket 138)."""
+    from wayline.provenance import finding_runs, pinned_copy
+    lines = []
+    runs = {(path, locator): run for path, locator, run in finding_runs(finding, manifest)}
+    for item in cited(finding):
+        path, _, locator = str(item).partition("#")
+        run = runs.get((path, locator))
+        copy = pinned_copy(book, run, path, manifest) if run else None
+        if copy is not None and copy != path:
+            lines.append("    - artifact: `%s`, as run %s registered it; a later run changed the file, so read these bytes at "
+                         "`%s` and name that path in `inputs`" % (item, run, copy))
+        else:
+            lines.append("    - artifact: `%s`" % item)
+    return lines
 
 
 def _asked_lines(book, result_id, version):
@@ -686,14 +705,13 @@ def _style(project):
         return {}
 
 
-def _manifest(project):
-    """`{path: [entry, ...]}`, each path's entries in manifest order: a file a later run changed has one per run (ticket 138)."""
-    from wayline.provenance import read_manifest
-    found = {}
-    for entry in read_manifest(project).get("entries", []):
-        if entry.get("path"):
-            found.setdefault(entry["path"], []).append(entry)
-    return found
+def _manifested_input(manifest, item):
+    """Whether a drawing's input is a path the manifest holds, or a pinned copy of a run's file it holds (ticket 138)."""
+    from wayline.provenance import pinned_source, run_entry
+    pinned = pinned_source(item)
+    if pinned is not None:
+        return run_entry(manifest, *pinned) is not None
+    return any(entry.get("path") == item for entry in manifest.get("entries", []))
 
 
 def _draft_items(draft):
@@ -793,9 +811,10 @@ def check(project, ticket, worktree, final=False, policy=None, python=_DEFAULT):
     found = {result.id: result for result in results_module.read_results(book)}
     expected = earlier_figures(book, found[result_id]) if result_id in found else []
     problems = _draft_problems(book, result_id, draft, folder, bound, expected)
-    manifest = _manifest(project)
+    from wayline.provenance import read_manifest
+    manifest = read_manifest(project)
     inputs = [str(item) for item in draft.get("inputs") or [] if _text(item)]
-    unmanifested = [item for item in inputs if item not in manifest]
+    unmanifested = [item for item in inputs if not _manifested_input(manifest, item)]
     if not inputs:
         problems.append("it names no input: nothing traces it to a run")
     if unmanifested:
@@ -822,7 +841,7 @@ def check(project, ticket, worktree, final=False, policy=None, python=_DEFAULT):
                         % (script, expected, plotting.LIBRARIES[library].label))
         room = drawing_checks.Room(None, "the script is not in the drawing's library, so it was not rerun", ran=False)
     else:
-        room = drawing_checks.rerun(project, folder, folder_name, script, [item for item in inputs if item in manifest],
+        room = drawing_checks.rerun(project, folder, folder_name, script, [item for item in inputs if _manifested_input(manifest, item)],
                                     python, policy_timeout(policy)) if script_path is not None and script_path.is_file() else \
             drawing_checks.Room(None, "there is no script in its drawing directory to rerun", ran=False)
     try:

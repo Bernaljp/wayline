@@ -40,14 +40,15 @@ from wayline.objectives import ObjectivesUnreadable, read_objectives
 
 __all__ = [
     "ProvenanceError", "MANIFEST", "FINDINGS", "RUN_ID_RE",
-    "sha256_of", "read_manifest", "manifest_paths", "register_artifact", "follow_integration", "unfollow_revert", "run_entry", "run_bytes", "run_text", "run_reader", "PINNED_HEAD", "pinned_note", "joined_told",
+    "sha256_of", "read_manifest", "manifest_paths", "register_artifact", "follow_integration", "drop_reverted_run", "run_entry", "RunFile", "locate_run", "run_holding", "run_bytes", "run_text",
+    "run_reader", "PINNED_DIR", "pinned_copy", "pinned_source", "PINNED_HEAD", "pinned_note",
     "read_findings", "current_findings",
     "commit_threshold_bytes", "oversized_tracked_files",
     "TAG_RE", "RES_TAG_RE", "REF_TAG_RE", "REF_IDENTIFIER_TAG_RE", "Sentence", "sentences", "parse_tag", "ref_slug", "identifier_index", "strip_tags",
     "REPORT", "CLAIMS_CACHE", "SECTIONS", "SENTENCE_CLASSES", "RECORDS_BEGIN", "RECORDS_END",
     "UsageLimited", "Lint", "Claim", "Rendered", "prose_blocks", "prose_sentences", "sentence_hash", "render_citations", "restore_tags",
     "read_claims_cache", "classify", "lint", "lint_report", "tagged_claims", "sample_size", "sample_claims",
-    "claim_subject", "claim_paths", "verify_claims", "report_evidence", "finding_tags", "finding_text", "finding_line",
+    "claim_subject", "claim_paths", "verify_claims", "report_evidence", "finding_tags", "finding_runs", "finding_text", "finding_line",
     "tagged_text", "render_report", "report_command",
     "ANY_TAG_RE", "TAG_KINDS", "REF_TITLE_TAG_RE", "CODE_TAG_RE", "DOC_TAG_RE", "UNRESOLVED_CODE", "UNRESOLVED_DOC", "DOC_ONLY_CLAIM",
     "PLOT_TAG_RE", "UNRESOLVED_PLOT",
@@ -58,6 +59,7 @@ MANIFEST = "manifest.json"
 FINDINGS = "findings.jsonl"
 
 RUN_ID_RE = re.compile(r"^t[0-9]+-a[0-9]+$")
+_FINDING_ID = re.compile(r"^(%s)-f[0-9]+$" % RUN_ID_RE.pattern.strip("^$"))  # `t<ticket>-a<attempt>-f<n>`, its run first
 
 # The provenance markup of Implementation Decisions 11: a claim sentence ends with one or more
 # `{res:<run-id>/<artifact>#<locator>}` or `{ref:<slug>#<locator>}`.
@@ -101,7 +103,6 @@ _ANY_TAG = re.compile(r"\{(?:res|ref|code|doc):[^{}]+\}|" + _MARK)
 Sentence = namedtuple("Sentence", "text tags")
 
 _HASH_CHUNK = 1 << 20  # 1 MiB
-_HISTORY_DEPTH = 50  # the commits touching a path searched for an older entry's bytes that name no commit (ticket 138)
 
 
 class ProvenanceError(ValueError):
@@ -154,27 +155,47 @@ def _git_out(project, *args):
     return done.stdout if done.returncode == 0 else None
 
 
+def _changed_paths(project, span):
+    """The paths a range of commits (`<base>..<commit>`) changes, as git names them; empty when git cannot say."""
+    changed = _git_out(project, "diff", "--name-only", "-z", span) or b""
+    return [name for name in changed.decode("utf-8", "surrogateescape").split("\0") if name]
+
+
 def _bytes_at(project, commit, relpath):
-    """What `git show <commit>:<path>` holds, or None when the commit does not track the path."""
-    if _git_out(project, "cat-file", "-e", "%s:%s" % (commit, relpath)) is None:
-        return None
+    """What `git show <commit>:<path>` holds, as bytes, or None when the commit does not track the path.
+
+    `code_reader` reads the same way but decodes text, and a manifest's hash is of the bytes."""
     return _git_out(project, "cat-file", "blob", "%s:%s" % (commit, relpath))
 
 
-def _commit_holding(project, relpath, digest, start="HEAD", depth=_HISTORY_DEPTH):
-    """The newest commit from `start` back (at most `depth` that touch the path) whose `relpath` hashes to `digest`; None
-    when none does, or the project is no repository, or the path is git-ignored and never committed (a job's output)."""
-    head = _git_out(project, "rev-parse", "--verify", "-q", "%s^{commit}" % start)
+def _head_holding(project, relpath, digest):
+    """The checkout's `HEAD` when its `relpath` hashes to `digest`, else None (no repository, or a file git does not track)."""
+    head = _git_out(project, "rev-parse", "--verify", "-q", "HEAD^{commit}")
     if head is None:
         return None
     head = head.decode().strip()
-    candidates = [head]
-    listed = _git_out(project, "rev-list", "-n", str(depth), head, "--", relpath)
-    candidates += [line for line in (listed or b"").decode().split() if line and line != head]
-    for commit in candidates:
-        data = _bytes_at(project, commit, relpath)
-        if data is not None and hashlib.sha256(data).hexdigest() == digest:
-            return commit
+    data = _bytes_at(project, head, relpath)
+    return head if data is not None and hashlib.sha256(data).hexdigest() == digest else None
+
+
+def _history_holding(project, relpath, digest):
+    """The newest commit in `relpath`'s history (`git log -- <path>`) whose file hashes to `digest`, or None.
+
+    How an entry registered before entries recorded their commit is read (ticket 138): looked up when it is needed, never
+    written back. Each distinct blob is hashed once."""
+    logged = _git_out(project, "log", "--format=%H", "--raw", "--no-abbrev", "--no-renames", "--", relpath)
+    commit, seen = None, set()
+    for line in (logged or b"").decode("utf-8", "surrogateescape").splitlines():
+        if re.match(r"^[0-9a-f]{40}([0-9a-f]{24})?$", line):
+            commit = line
+        elif line.startswith(":") and commit is not None:
+            blob = line.split()[3]
+            if blob in seen or set(blob) == {"0"}:
+                continue
+            seen.add(blob)
+            data = _git_out(project, "cat-file", "blob", blob)
+            if data is not None and hashlib.sha256(data).hexdigest() == digest:
+                return commit
     return None
 
 
@@ -183,17 +204,17 @@ def register_artifact(project_or_ledger, path, job, run_id, ticket):
 
     `run_id` is `t<ticket>-a<attempt>`, the attempt that produced or registered the artifact
     (Implementation Decisions 6); `job` is the job id when a job wrote the file, else None. An
-    entry records `commit`, the commit of the project's checkout whose file holds these bytes,
-    when git tracks them there (ticket 138), so they stay readable with `git show` after a later
-    run changes the file.
+    entry records `commit`, the checkout's commit whose file holds these bytes, when git tracks
+    them there (ticket 138), so they stay readable with `git show` after a later run changes the
+    file.
 
     A second registration of the same path by the same run (a rerun that overwrote its own
     output) replaces its entry rather than appending a stale sibling. Another run's entry for the
-    path stays while its bytes are reachable through a commit, so a `res` tag naming that run
-    still resolves to what it registered; one whose bytes are gone (a git-ignored output a later
-    job overwrote) is dropped, so the manifest never names bytes nothing holds. The read, hash,
-    and write happen under the ledger's lock, so two workers registering artifacts at once
-    cannot lose one entry to the other's write.
+    path stays while git holds its bytes (its commit, or one in the path's history), so a `res`
+    tag naming that run still resolves to what it registered; one whose bytes are gone (a
+    git-ignored output a later job overwrote) is dropped, so the manifest never names bytes
+    nothing holds. The read, hash, and write happen under the ledger's lock, so two workers
+    registering artifacts at once cannot lose one entry to the other's write.
     """
     book = _ledger(project_or_ledger)
     relative = Path(path)
@@ -209,7 +230,7 @@ def register_artifact(project_or_ledger, path, job, run_id, ticket):
         raise ProvenanceError("%s cannot be manifested: %s" % (absolute, failure)) from None
     relpath = relative.as_posix()
     entry = {"path": relpath, "size": size, "sha256": digest, "job": job, "run_id": run_id, "ticket": ticket, "ts": now_ts()}
-    commit = _commit_holding(book.project, relpath, digest, depth=0)
+    commit = _head_holding(book.project, relpath, digest)
     if commit is not None:
         entry["commit"] = commit
     with book.lock():
@@ -220,7 +241,7 @@ def register_artifact(project_or_ledger, path, job, run_id, ticket):
                 if existing.get("run_id") == run_id:
                     continue
                 if not existing.get("commit"):
-                    found = _commit_holding(book.project, relpath, existing.get("sha256"))
+                    found = _history_holding(book.project, relpath, existing.get("sha256"))
                     if found is None:
                         continue
                     existing = dict(existing, commit=found)
@@ -234,40 +255,34 @@ def register_artifact(project_or_ledger, path, job, run_id, ticket):
 def follow_integration(project_or_ledger, base, commit, run_id, ticket):
     """The manifest after an integration moved the project's checkout from `base` to `commit` (ticket 138).
 
-    Every file the integration changed that the manifest registers for an earlier run, and whose bytes are not the ones
-    its latest entry holds, is registered for `run_id`, the integrating attempt, at `commit`; the earlier run's entry
-    stays, its bytes reachable through the commit they were registered at (`run_bytes`). A file the integration
-    deleted keeps its entries and gains none. Returns the entries added.
+    Every file the integration changed that the manifest registers for an earlier run, and that no longer holds the bytes
+    of the path's latest entry, is registered for `run_id`, the integrating attempt, at `commit`; the earlier run's entry
+    stays, its bytes reachable through git (`run_bytes`). A file the integration deleted keeps its entries and gains
+    none. Returns the entries added.
     """
     book = _ledger(project_or_ledger)
-    changed = _git_out(book.project, "diff", "--name-only", "-z", "%s..%s" % (base, commit))
-    if not changed:
-        return []
-    latest = {entry.get("path"): entry.get("sha256") for entry in read_manifest(book).get("entries", [])}
+    manifest = read_manifest(book)
+    latest = {entry.get("path"): entry for entry in manifest.get("entries", [])}
     added = []
-    for relpath in [name for name in changed.decode("utf-8", "surrogateescape").split("\0") if name]:
-        path = book.project / relpath
-        if relpath not in latest or not path.is_file() or sha256_of(path) == latest[relpath]:
-            continue
-        added.append(register_artifact(book, relpath, None, run_id, ticket))
+    for relpath in _changed_paths(book.project, "%s..%s" % (base, commit)):
+        if relpath in latest and (book.project / relpath).is_file() and not _holds(book.project / relpath, latest[relpath]):
+            added.append(register_artifact(book, relpath, None, run_id, ticket))
     return added
 
 
-def unfollow_revert(project_or_ledger, span, run_id):
+def drop_reverted_run(project_or_ledger, span, run_id):
     """After a discarded change's range `span` was reverted on the checkout (keep-if-better, ticket 39): drop the entries
-    `follow_integration` gave `run_id` for the files the range changed, whose bytes the checkout no longer holds, so the
+    `follow_integration` gave `run_id` for the files the range changed whose bytes the checkout no longer holds, so the
     path's latest entry is again the run whose file is there (ticket 138). Returns the paths dropped."""
     book = _ledger(project_or_ledger)
-    changed = _git_out(book.project, "diff", "--name-only", "-z", span)
-    paths = {name for name in (changed or b"").decode("utf-8", "surrogateescape").split("\0") if name}
+    paths = set(_changed_paths(book.project, span))
     if not paths:
         return []
     dropped = []
     with book.lock():
         entries = []
         for entry in read_manifest(book).get("entries", []):
-            path = book.project / str(entry.get("path"))
-            if entry.get("run_id") == run_id and entry.get("path") in paths and not (path.is_file() and sha256_of(path) == entry.get("sha256")):
+            if entry.get("run_id") == run_id and entry.get("path") in paths and not _holds(book.project / entry["path"], entry):
                 dropped.append(entry["path"])
                 continue
             entries.append(entry)
@@ -284,33 +299,112 @@ def run_entry(manifest, run_id, path):
     return None
 
 
-def run_bytes(project, run_id, path, manifest=None):
-    """The bytes run `run_id` registered at `path`: the working tree's file while it still holds them, else what the
-    entry's commit holds (`git show <commit>:<path>`); None when no entry is that run's or its bytes are gone.
-
-    A citation of a run's file resolves against that run's bytes, never a later run's file at the same path (ticket 138).
-    """
-    project = Path(project)
-    entry = run_entry(read_manifest(project) if manifest is None else manifest, run_id, path)
-    relative = Path(str(path))
-    if entry is None or relative.is_absolute() or ".." in relative.parts:
-        return None
-    current = project / relative
+def _holds(file, entry):
+    """Whether `file` holds the bytes `entry` registered."""
     try:
-        if current.is_file() and sha256_of(current) == entry.get("sha256"):
-            return current.read_bytes()
+        return Path(file).is_file() and sha256_of(file) == entry.get("sha256")
     except OSError:
-        pass
-    if not entry.get("commit"):
+        return False
+
+
+@dataclass(frozen=True)
+class RunFile:
+    """Where the bytes a run registered at a path are, as `locate_run` finds them (ticket 138).
+
+    `entry` is the run's manifest entry (None when the run registered no such path); `file` the file compared, which
+    `held` says holds the run's bytes; `commit` the commit holding them when the file does not (the entry's, or one in
+    the path's history; None when git holds them nowhere); `now` the run whose bytes the file holds instead, if any.
+    """
+
+    entry: dict = None
+    file: Path = None
+    held: bool = False
+    commit: str = None
+    now: str = None
+
+
+def locate_run(project, run_id, path, manifest=None, roots=None):
+    """Which bytes run `run_id` registered at `path`, and where they are: the file at `path` under the first of `roots`
+    that has one (the project by default; a ticket's worktree, then the project, at its acceptance), or git.
+
+    The one place that answers whether a file holds a run's bytes, and which run's it holds when not (`RunFile`)."""
+    project = Path(project)
+    manifest = read_manifest(project) if manifest is None else manifest
+    relative = Path(str(path))
+    entry = run_entry(manifest, run_id, relative.as_posix())
+    if entry is None or relative.is_absolute() or ".." in relative.parts or not relative.parts:
+        return RunFile()
+    candidates = [Path(root) / relative for root in (roots or [project])]
+    file = next((candidate for candidate in candidates if candidate.is_file()), candidates[0])
+    if _holds(file, entry):
+        return RunFile(entry, file, held=True)
+    holder = run_holding(manifest, relative.as_posix(), file)
+    commit = entry.get("commit") or _history_holding(project, relative.as_posix(), entry.get("sha256"))
+    return RunFile(entry, file, commit=commit, now=holder.get("run_id") if holder else None)
+
+
+def run_holding(manifest, path, file):
+    """The latest entry for `path` whose bytes `file` holds, or None: which run's bytes the file is."""
+    try:
+        digest = sha256_of(file) if Path(file).is_file() else None
+    except OSError:
+        digest = None
+    found = [entry for entry in manifest.get("entries", []) if entry.get("path") == path and entry.get("sha256") == digest]
+    return found[-1] if digest and found else None
+
+
+def run_bytes(project, run_id, path, manifest=None, roots=None):
+    """The bytes run `run_id` registered at `path`: the file while it still holds them, else what git holds at the commit
+    `locate_run` names (`git show <commit>:<path>`); None when no entry is that run's or git holds its bytes nowhere.
+
+    A `res` tag resolves against the bytes of the run it names, never a later run's file at the same path (ticket 138).
+    """
+    found = locate_run(project, run_id, path, manifest, roots)
+    if found.entry is None:
         return None
-    data = _bytes_at(project, entry["commit"], relative.as_posix())
-    return data if data is not None and hashlib.sha256(data).hexdigest() == entry.get("sha256") else None
+    if found.held:
+        return found.file.read_bytes()
+    if found.commit is None:
+        return None
+    data = _bytes_at(project, found.commit, Path(str(path)).as_posix())
+    return data if data is not None and hashlib.sha256(data).hexdigest() == found.entry.get("sha256") else None
 
 
-def run_text(project, run_id, path, manifest=None):
+def run_text(project, run_id, path, manifest=None, roots=None):
     """`run_bytes` as text (UTF-8, undecodable bytes replaced), or None."""
-    data = run_bytes(project, run_id, path, manifest)
+    data = run_bytes(project, run_id, path, manifest, roots)
     return None if data is None else data.decode("utf-8", errors="replace")
+
+
+PINNED_DIR = ".cache/runs"  # research/.cache/runs/<run>/<path>: a copy of a run's bytes a later run's file replaced
+
+
+def pinned_copy(project_or_ledger, run_id, path, manifest=None):
+    """Where a session, a script, and a clean room read the bytes run `run_id` registered at `path`, project-relative:
+    `path` itself while its file holds them, else a copy written through the ledger to
+    `research/.cache/runs/<run>/<path>` from git (ticket 138); None when git holds them nowhere."""
+    book = _ledger(project_or_ledger)
+    found = locate_run(book.project, run_id, path, manifest)
+    if found.entry is None:
+        return None
+    if found.held:
+        return Path(str(path)).as_posix()
+    data = run_bytes(book.project, run_id, path, manifest)
+    if data is None:
+        return None
+    relative = "%s/%s/%s" % (PINNED_DIR, run_id, Path(str(path)).as_posix())
+    if not _holds(book.research / relative, found.entry):
+        book.write_bytes(relative, data)
+    return "research/" + relative
+
+
+def pinned_source(relpath):
+    """`(run, path)` when `relpath` is a pinned copy (`research/.cache/runs/<run>/<path>`), else None."""
+    parts = Path(str(relpath)).parts
+    prefix = ("research",) + Path(PINNED_DIR).parts
+    if len(parts) > len(prefix) + 1 and parts[:len(prefix)] == prefix and RUN_ID_RE.match(parts[len(prefix)]):
+        return parts[len(prefix)], Path(*parts[len(prefix) + 1:]).as_posix()
+    return None
 
 
 PINNED_HEAD = ("A `res:<run>/<path>#<locator>` tag pins the bytes that run registered in `research/manifest.json`, not "
@@ -318,10 +412,11 @@ PINNED_HEAD = ("A `res:<run>/<path>#<locator>` tag pins the bytes that run regis
                "bytes it pins, never the file at its path:")
 
 
-def pinned_note(project, texts, manifest=None):
-    """What a verdict is told about the `res` tags of `texts` whose run's bytes are not the project's file now (ticket 138):
-    a line per tag, naming the commit to read the pinned bytes at with `git show`, or saying no commit holds them; None
-    when every tag's file is its run's (or the tag names no manifested run, as an attempt's own tags at its acceptance)."""
+def pinned_note(project, texts, manifest=None, roots=None):
+    """What a verdict is told about the `res` tags of `texts` whose file, as the session is handed it (under the first of
+    `roots` that has it, the project by default), does not hold the bytes the tag's run registered (ticket 138): a line
+    per tag naming the commit to read the pinned bytes at with `git show`, or saying that git holds them nowhere; None
+    when every tag's file holds its run's bytes (or a tag names no manifested run, as an attempt's own at its acceptance)."""
     project = Path(project)
     manifest = read_manifest(project) if manifest is None else manifest
     lines, seen = [], set()
@@ -333,43 +428,36 @@ def pinned_note(project, texts, manifest=None):
                 continue
             seen.add(tag)
             run, path = parsed["run_id"], parsed["artifact"]
-            entry = run_entry(manifest, run, path)
-            if entry is None or Path(path).is_absolute() or ".." in Path(path).parts:
+            found = locate_run(project, run, path, manifest, roots)
+            if found.entry is None or found.held:
                 continue
-            try:
-                digest = sha256_of(project / path) if (project / path).is_file() else None
-            except OSError:
-                digest = None
-            if digest == entry.get("sha256"):
-                continue
-            later = [other.get("run_id") for other in manifest.get("entries", [])
-                     if other.get("path") == path and other.get("run_id") != run and digest and other.get("sha256") == digest]
-            now = "the file at `%s` now is run %s's" % (path, later[-1]) if later else "the file at `%s` now is not them" % path
-            if entry.get("commit") and run_bytes(project, run, path, manifest) is not None:
+            now = ("the file at `%s` now holds run %s's bytes" % (path, found.now) if found.now
+                   else "the file at `%s` now holds bytes no run registered" % path if found.file.is_file()
+                   else "there is no file at `%s` now" % path)
+            if found.commit is not None and run_bytes(project, run, path, manifest, roots) is not None:
                 lines.append("- `{%s}` pins the bytes run %s registered, at commit %s: read them with `git show %s:%s`; %s."
-                             % (tag, run, entry["commit"], entry["commit"], path, now))
+                             % (tag, run, found.commit, found.commit, path, now))
+            elif found.commit is not None:
+                lines.append("- `{%s}` pins bytes run %s registered, and commit %s, where its entry says they are, holds other "
+                             "bytes at `%s`; %s, so the tag cannot be checked: say so as a finding." % (tag, run, found.commit, path, now))
             else:
-                lines.append("- `{%s}` pins bytes run %s registered that no commit holds any more; %s, so the tag cannot be "
-                             "checked there: say so as a finding." % (tag, run, now))
+                lines.append("- `{%s}` pins bytes run %s registered that no commit in `%s`'s history holds (git never tracked "
+                             "them); %s, so the tag cannot be checked: say so as a finding." % (tag, run, path, now))
     return "\n".join([PINNED_HEAD, ""] + lines) if lines else None
 
 
-def joined_told(*parts):
-    """Several things a verdict is told, as one block; None when none is."""
-    found = [str(part).strip() for part in parts if part and str(part).strip()]
-    return "\n\n".join(found) if found else None
-
-
-def run_reader(project):
-    """`(run, path) -> text or None`: `run_text` over the manifest as it stands now, read once, each file read once."""
-    manifest = read_manifest(project)
+def run_reader(project, roots=None, manifest=None):
+    """`(run, path) -> text or None`: `run_text` over the manifest as it stands now (or `manifest`, read once), each file
+    read once; the file at a path is looked for under `roots` first (`locate_run`)."""
+    manifest = read_manifest(project) if manifest is None else manifest
     read = {}
 
     def text(run_id, path):
         if (run_id, path) not in read:
-            read[(run_id, path)] = run_text(project, run_id, path, manifest)
+            read[(run_id, path)] = run_text(project, run_id, path, manifest, roots)
         return read[(run_id, path)]
 
+    text.manifest = manifest
     return text
 
 
@@ -1581,29 +1669,35 @@ def report_context(project):
 
 
 def finding_tags(finding, manifest):
-    """A finding's provenance as `res` tags, each run id read from the manifest entry of its artifact.
+    """A finding's provenance as `res` tags, each run id read from the manifest entry of its artifact (`finding_runs`).
 
     A locator whose artifact the manifest does not hold gets the run id `unmanifested`, which is not
     a run id, so the tag is malformed and the linter says so rather than the report hiding it.
+    """
+    return ["res:%s/%s#%s" % (run or "unmanifested", artifact, rest) for artifact, rest, run in finding_runs(finding, manifest)]
 
-    A path several runs registered (a later integration changed the file, ticket 138) is tagged with the run whose
-    bytes the finding was filed against: the finding's own run when it registered the path, else the latest entry
-    registered before the finding was filed, else the earliest.
+
+def finding_runs(finding, manifest):
+    """`[(artifact, locator, run)]`, one per locator of a finding's provenance, `run` None when the manifest does not hold
+    the artifact.
+
+    A path several runs registered (a later integration changed the file, ticket 138) is read as the run whose bytes the
+    finding was filed against: the finding's own run when it registered the path, else the latest entry registered
+    before the finding was filed, else the earliest.
     """
     by_path = {}
     for entry in manifest.get("entries", []):
         by_path.setdefault(entry.get("path"), []).append(entry)
-    own = re.match(r"^(t[0-9]+-a[0-9]+)-f[0-9]+$", str(finding.get("id") or ""))
+    own = _FINDING_ID.match(str(finding.get("id") or ""))
     filed = str(finding.get("ts") or "")
-    tags = []
+    found = []
     for locator in _cited(finding):
         artifact, _, rest = str(locator).partition("#")
-        tags.append("res:%s/%s#%s" % (_run_cited(by_path.get(artifact) or [], own.group(1) if own else None, filed) or "unmanifested",
-                                      artifact, rest))
-    return tags
+        found.append((artifact, rest, _run_a_finding_cites(by_path.get(artifact) or [], own.group(1) if own else None, filed)))
+    return found
 
 
-def _run_cited(entries, own_run, filed):
+def _run_a_finding_cites(entries, own_run, filed):
     """The run of `entries` (one path's, in manifest order) a finding of `own_run` filed at `filed` cites."""
     if not entries:
         return None

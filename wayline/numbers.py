@@ -225,28 +225,31 @@ class NumbersCheck:
         return [sentence for sentence in self.sentences if sentence.unmatched]
 
 
-def _locators(sentence_text, finding, own_tags):
+def _locators(sentence_text, finding, own_tags, cited_runs=None):
     """A sentence's `res` locators as `(run, path, locator)`: the `res` tags it ends with; for a finding with no tag of its
-    own, its provenance (no run named), which tags every sentence of it; none for any other sentence."""
+    own, its provenance, which tags every sentence of it, each with the run `cited_runs(finding)` reads it as
+    (`provenance.finding_runs`), or no run named; none for any other sentence."""
     from wayline.provenance import _cited  # a finding's provenance as a list, however it was written
     tagged = _RES.findall(sentence_text)
     if tagged or own_tags:
         return tagged
+    if cited_runs is not None:
+        return [(run, path, locator) for path, locator, run in cited_runs(finding) if locator]
     return [(None,) + tuple(str(item).partition("#")[::2]) for item in _cited(finding) if "#" in str(item)]
 
 
-def check(findings, read, exempt=(), runs=None, own_run=None, read_run=None):
+def check(findings, read, exempt=(), own_run=None, read_run=None, cited_runs=None):
     """The Type-A numbers check over a result's findings: every sentence holding a number, and which numbers match.
 
-    `read_run` (`provenance.run_reader`) reads a `res` tag naming another run than `own_run` (the attempt's own, whose
-    files are in its worktree): that run's bytes, never a later run's file at the same path (ticket 138). Without it,
-    `runs` maps a manifested path to the run whose file it holds now, and a tag naming another run is not read, since the
-    file at its path is no longer that run's.
+    `read` reads a path (the worktree's file, then the project's). `read_run` (`provenance.run_reader`) reads a `res`
+    locator naming another run than `own_run` (the attempt's own, whose files are in its worktree): that run's bytes,
+    never a later run's file at the same path (ticket 138). `cited_runs` (`provenance.finding_runs` over a manifest) names
+    the run a finding with no tag of its own was filed against, so its provenance is read as that run's bytes too; without
+    it, that provenance is read with `read`, as an attempt's own findings are at its acceptance.
     A sentence of a finding that carries tags of its own and ends with no `res` tag (a reference's number, `ref` tagged)
     names no run artifact, so the check does not read it.
     """
     from wayline.provenance import ANY_TAG_RE, prose_sentences  # the provenance module pulls in the gates
-    runs = runs or {}
     locate = getattr(read, "locate", lambda path: None)
     outcome = NumbersCheck()
     for index, finding in enumerate(findings or [], start=1):
@@ -255,7 +258,7 @@ def check(findings, read, exempt=(), runs=None, own_run=None, read_run=None):
         own_tags = bool(ANY_TAG_RE.search(str(finding.get("text") or "")))
         for sentence in prose_sentences(str(finding.get("text") or "")):
             written = numbers_in(sentence.text, exempt)
-            locators = _locators(sentence.text, finding, own_tags)
+            locators = _locators(sentence.text, finding, own_tags, cited_runs)
             if not written or not locators:
                 continue
             values, shown = [], []
@@ -264,8 +267,6 @@ def check(findings, read, exempt=(), runs=None, own_run=None, read_run=None):
                 shown.append("%s#%s" % (found if found is not None else path, locator))
                 if run is not None and run != own_run and read_run is not None:
                     text = read_run(run, path)  # that run's bytes, wherever the file has gone since
-                elif run is not None and run != own_run and runs.get(path) not in (None, run):
-                    continue  # the file at that path is another run's now
                 else:
                     text = read(path)
                 held = values_at(text, path, locator) if text is not None else None
@@ -319,6 +320,8 @@ def judge(project, outcome, *, ticket, author_model, fall_back=None, policy=None
     judged = Judged(outcome)
     passed = _passed_before(project, ledger) if outcome.unmatched else set()
     manifest = read_manifest(project) if outcome.unmatched else None
+    # The file the verifier is handed is the one `locate` found, the worktree's first: the note compares that one.
+    roots = [cwd, project] if cwd is not None else None
     for sentence in outcome.unmatched:
         digest = hashlib.sha256(sentence.text.encode("utf-8")).hexdigest()[:16]
         subject = "ticket %s#numbers-%s" % (ticket, digest)
@@ -329,7 +332,7 @@ def judge(project, outcome, *, ticket, author_model, fall_back=None, policy=None
             taken = gates.verdict("claim", subject, QUESTION % (one_line(sentence.text), ", ".join(sentence.unmatched)),
                                   sentence.locators or ["the finding's provenance"], SCOPE, project=project, author_model=author_model,
                                   verdict_type=gates.NUMBERS_MATCH, ticket=ticket, fall_back=fall_back,
-                                  told=pinned_note(project, sentence.text, manifest), **options)
+                                  told=pinned_note(project, sentence.text, manifest, roots), **options)
         except (gates.FableHeld, gates.UsageLimited, worker.LaunchError, OSError) as failure:
             judged.judged.append((sentence, None, "no verdict could be taken: %s" % failure))
             continue

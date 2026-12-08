@@ -426,9 +426,11 @@ def kill_argument(project, *, harness_root=HARNESS_ROOT, policy=None, fall_back=
         return None
     policy = policy_for(project, harness_root) if policy is None else policy
     author = provenance._role_tier(policy, provenance.WRITER)[0]
+    # Its findings' tags name the runs they were filed against, older runs among them: both threads are told which bytes
+    # each changed tag pins (ticket 138).
     return gates.kill_argument(_kill_paths(project), project=project, author_model=author, subject_kind=REPORT_SUBJECT,
                                subject=subject, harness_root=harness_root, policy=policy, fall_back=fall_back,
-                               file=_file_kill_scope_down)
+                               file=_file_kill_scope_down, told=provenance.pinned_note(project, report_text(project) or ""))
 
 
 def _file_kill_scope_down(project, ledger, adjudication, paths, memo):

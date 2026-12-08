@@ -175,6 +175,12 @@ def _paths(project):
     return found
 
 
+def _joined(*parts):
+    """Several things a verdict is told, as one block; None when none is."""
+    found = [str(part).strip() for part in parts if part and str(part).strip()]
+    return "\n\n".join(found) if found else None
+
+
 def _read_text(path):
     try:
         return Path(path).read_text(encoding="utf-8")
@@ -228,13 +234,14 @@ def gate(project, record, build, *, harness_root=HARNESS_ROOT, policy=None, clas
     events = book.read_events()[0]
     # The `res` tags of the parts and the general report whose files a later run changed: each session is told which bytes
     # a tag pins and where to read them (ticket 138), so a later file is not taken for the pinned one.
-    pinned = provenance.pinned_note(project, [_read_text(project / path) for path in paths if path.endswith(".md")])
+    pinned = provenance.pinned_note(project, [provenance.restore_tags(_read_text(project / path))
+                                              for path in paths if path.endswith(".md")])
     found = []
     taken = _held(events, named, gates.KILL_ARGUMENT)
     if taken is None:
         taken = gates.kill_argument(paths, project=project, author_model=author, subject_kind="paper", subject=named,
                                     harness_root=harness_root, policy=policy, ledger=book,
-                                    told=provenance.joined_told(told(events), pinned), file=lambda *arguments: None).payload
+                                    told=_joined(told(events), pinned), file=lambda *arguments: None).payload
     found.append(_entry(KILL, taken))
     taken = _held(book.read_events()[0], named, gates.PAPER_READ)
     if taken is None:

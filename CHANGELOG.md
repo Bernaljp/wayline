@@ -33,6 +33,21 @@ refuses a project made before it, which keeps its old tag or starts again on the
 project from the old one's materials), every verb that writes to it refuses with the same message, and the dashboard
 lists it read-only, marked with its tag.
 
+- The manifest follows a changed artifact (ticket 138; Implementation Decisions 2, 9, and 17). A manifest entry
+  records `commit` when git tracks its bytes, and an integration that changes a file the manifest registers for an
+  earlier run registers it for its own attempt (`provenance.follow_integration`); the earlier run's entry stays, and a
+  keep-if-better revert drops the discarded run's (`drop_reverted_run`). A `res` tag resolves against the bytes of the
+  run it names, never the working tree's (`provenance.locate_run`, `run_bytes`): the file while it holds them, else
+  `git show <commit>:<path>`, an entry made before entries recorded `commit` finding it in the path's history when it
+  is read, with nothing migrated. The linter keeps both runs; a finding is tagged with the run it was filed against;
+  the numbers check, a stale result's re-run at the paper order, and the reading view read that run's bytes; a
+  drawing's brief hands it a copy of a changed file's earlier bytes (`research/.cache/runs/<run>/<path>`), which its
+  provenance check passes on, naming the run; and the claim verdicts, the numbers verifier (against the worktree file
+  it is handed), a ticket's Type-B verdicts, the general report's kill argument, and the paper's kill argument and
+  independent read are told which bytes each changed tag pins and the commit to read them at (the verifier's prompt
+  says so too). On the toy's live run (ticket 122) R4's and R6's drawings and the paper's first build failed on files
+  later tickets had only moved on.
+
 - Reading the paper with its provenance (ticket 141; Implementation Decision 17). The Paper view's parts and each
   compilation link a reading view, `#/<project>/paper/read`: the current version's title, abstract, and main text
   (`paper.MAIN_TEXT`) as prose with KaTeX math and the tags hidden, each heading's objective or result id a quiet
@@ -50,17 +65,6 @@ lists it read-only, marked with its tag.
   code from the parts and the ledger with no model call and no write, tagged by the ledger and the paper's files. The
   showcase records it (`COVERAGE`), its browser test screenshots it at desktop and phone width in light and dark, and
   a later `--snapshot` keeps `research/.cache/claims.json`, which tells an untagged claim from a sentence that is none.
-
-- The manifest follows a changed artifact (ticket 138; Implementation Decisions 2, 9, and 17). A manifest entry
-  records `commit` when git tracks its bytes, and an integration that changes a file the manifest registers for an
-  earlier run registers it for its own attempt (`provenance.follow_integration`), the earlier run's entry staying,
-  its bytes read back with `git show <commit>:<path>` (`provenance.run_bytes`). A `res` tag resolves against the
-  bytes of the run it names, never the working tree's: the linter keeps both runs, a finding is tagged with the run
-  it was filed against, the numbers check and the reading view read that run's bytes, a drawing's provenance check
-  passes on the run whose bytes its input holds and names it, and the claim verdicts, the numbers verifier, and the
-  paper's kill argument and independent read are told which bytes each changed tag pins and the commit to read them
-  at (the verifier's prompt says so too). On the toy's live run (ticket 122) R4's and R6's drawings and the paper's
-  first build failed on files later tickets had only moved on.
 
 - Harness sessions start none of the owner's MCP servers or plugins (ticket 130; Implementation Decisions 3, and 5
   for the `/usage` reading). Every launch line (`worker.build_argv`: a ticket's worker, a verdict, the decider, the

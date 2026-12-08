@@ -25,7 +25,8 @@ How you work:
 - A `{res:<run>/<path>#<locator>}` tag pins the bytes that run registered, not whatever the
   file at `<path>` holds now. When a later run changed the file, what you are told names the
   commit the pinned bytes are at: read them with `git show <commit>:<path>` and judge the tag
-  against them, never against the later file.
+  against them, never against the later file. When it says git holds them nowhere, that tag is
+  something you could not check: say so as a finding.
 - Be specific about what you could not check. A path that was missing, a file you could not
   read, a claim whose evidence was not in the paths: say so as a finding with that path as the
   locator, rather than passing the subject on the assumption that it was fine.

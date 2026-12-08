@@ -289,33 +289,36 @@ def generator_clean(script_path, room):
 
 
 def check_provenance(project, inputs, manifest):
-    """Every artifact a plot reads is manifested and holds the bytes a run registered.
+    """Every artifact a plot reads is manifested and holds the bytes a run registered, the run named (ticket 138).
 
-    `manifest` maps a path to its entries (one entry, or a list in manifest order: a file a later integration changed
-    has one per run, ticket 138). The plot read the project's file, so the check passes on the run whose bytes it
-    holds now, and says which run that is.
+    `manifest` is `research/manifest.json`. An input is a manifested path, which passes on the run whose bytes its file
+    holds now (`provenance.run_holding`), or a run's pinned copy (`research/.cache/runs/<run>/<path>`, which a drawing
+    of a run's file a later run changed reads), which passes when it holds that run's bytes.
     """
-    from wayline.provenance import sha256_of
+    from wayline.provenance import _holds, pinned_source, run_entry, run_holding
     if not inputs:
         return outcome("provenance", False, "the plot names no input: nothing traces it to a run")
     problems, read = [], []
     for relative in inputs:
-        entries = manifest.get(relative)
-        entries = [entries] if isinstance(entries, dict) else list(entries or [])
         path = Path(project) / relative
-        if not entries:
+        pinned = pinned_source(relative)
+        entries = [entry for entry in manifest.get("entries", []) if entry.get("path") == (pinned[1] if pinned else relative)]
+        if not entries or (pinned and run_entry(manifest, *pinned) is None):
             problems.append("%s is not in research/manifest.json" % relative)
-            continue
-        if not path.is_file():
+        elif not path.is_file():
             problems.append("%s is not a file in the project" % relative)
-            continue
-        digest = sha256_of(path)
-        holding = [entry for entry in entries if entry.get("sha256") == digest]
-        if not holding:
-            problems.append("%s holds bytes no run registered (the manifest holds it for run %s)"
-                            % (relative, ", ".join(str(entry.get("run_id")) for entry in entries)))
+        elif pinned:
+            if _holds(path, run_entry(manifest, *pinned)):
+                read.append("%s as run %s registered it" % (pinned[1], pinned[0]))
+            else:
+                problems.append("%s does not hold the bytes run %s registered at %s" % (relative, pinned[0], pinned[1]))
         else:
-            read.append("%s as run %s registered it" % (relative, holding[-1].get("run_id")))
+            holder = run_holding(manifest, relative, path)
+            if holder is None:
+                problems.append("%s holds bytes no run registered (the manifest holds it for run %s)"
+                                % (relative, ", ".join(str(entry.get("run_id")) for entry in entries)))
+            else:
+                read.append("%s as run %s registered it" % (relative, holder.get("run_id")))
     detail = _shorten(problems) if problems else "%d input(s), each manifested with its hash: %s" % (len(inputs), _shorten(read))
     return outcome("provenance", not problems, detail)
 

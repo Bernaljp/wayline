@@ -80,12 +80,16 @@ class MatchTest(NumbersCase):
         self.assertEqual(self.unmatched(finding("The AUROC is 0.81.", "results/ghost.json#auroc")), [("The AUROC is 0.81.", ["0.81"])])
         self.assertEqual(self.unmatched(finding("The AUROC is 0.81.", "results/summary.json#nothing")), [("The AUROC is 0.81.", ["0.81"])])
 
-    def test_a_tag_naming_a_run_whose_file_the_manifest_no_longer_holds_is_not_read(self):
+    def test_a_tag_naming_another_run_is_read_as_that_runs_bytes(self):
         tagged = finding("The AUROC is 0.81.{res:t2-a1/results/summary.json#auroc_mean}")
-        runs = {"results/summary.json": "t5-a1"}
-        self.assertEqual([sentence.unmatched for sentence in numbers.check([tagged], self.read, runs=runs).unmatched], [["0.81"]])
-        self.assertEqual(numbers.check([tagged], self.read, runs=runs, own_run="t2-a1").unmatched, [], "the attempt's own run is read")
-        self.assertEqual(numbers.check([tagged], self.read, runs={"results/summary.json": "t2-a1"}).unmatched, [])
+        gone = lambda run, path: None  # no bytes of run t2-a1 are left anywhere
+        self.assertEqual([sentence.unmatched for sentence in numbers.check([tagged], self.read, read_run=gone).unmatched], [["0.81"]])
+        self.assertEqual(numbers.check([tagged], self.read, own_run="t2-a1", read_run=gone).unmatched, [], "the attempt's own run is read")
+        earlier = lambda run, path: json.dumps({"auroc_mean": 0.81}) if run == "t2-a1" else None
+        self.assertEqual(numbers.check([tagged], self.read, read_run=earlier).unmatched, [])
+        moved = finding("The AUROC is 0.8123.{res:t2-a1/results/summary.json#auroc_mean}")
+        self.assertEqual([sentence.unmatched for sentence in numbers.check([moved], self.read, read_run=earlier).unmatched],
+                         [["0.8123"]], "the file's later value is not the run's")
 
     def test_a_sentence_tagged_only_with_a_reference_is_not_read_against_the_runs(self):
         cited = finding("Smith reports 0.80 {ref:smith-2020#p3}. Ours is 0.81.{res:t2-a1/results/summary.json#auroc_mean}")
