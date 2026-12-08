@@ -33,6 +33,23 @@ refuses a project made before it, which keeps its old tag or starts again on the
 project from the old one's materials), every verb that writes to it refuses with the same message, and the dashboard
 lists it read-only, marked with its tag.
 
+- Verdicts off the wave's path (ticket 129; Implementation Decisions 2, 5, 11, and 14). A ticket's verdict, the decider
+  on a decision ticket, a parked proposal, or an empty frontier, and the run-end gates' sampled claim verdicts and kill
+  argument each run in a verdict slot (CONTEXT.md), under `policy.max_parallel_verdicts` (2, new in the policy table):
+  the wave launches the session, polls it as it polls a worker, and goes on reading results, launching jobs, and
+  launching tickets while it runs. On ticket 122's live run a worker's `running` result waited 58 minutes for its GPU
+  jobs behind five verdict and decider sessions taken one at a time inside the wave. A ticket's verdicts still run one
+  after another and it is accepted only once all of them passed; pacing holds the whole queue and the hold on Fable's
+  window holds a ticket's verdicts whole, as before, and a session already running finishes. A verdict reads a fixed
+  tree, `main` as it stood checked out under `.worktrees/` with its paths copied over it, so an integration cannot change
+  what it reads. Each slot's session is journaled (`slot_session`, a new event): a conductor restarted while one runs
+  re-adopts it as it re-adopts a worker, resumes it once by its session id when it died, and carries an answer the
+  journal already holds without journaling it again; a run-end gate's session is stopped and drawn again. The
+  launches are steps a caller drives (`gates.VerdictSession`, `gates.KillArgument`, `decider.DecisionSession`,
+  `provenance.claim_verdicts`), which the blocking callers take with `gates.take`. For the stall rule a verdict that
+  passed is progress, and a settling wave in which a session runs in a slot or a job runs within its `wallclock_minutes`
+  is journaled with `waiting: true` (a new key of `wave`) and counts neither way; a verdict only queued behind a hold,
+  or a job past its bound, does not stop a stall replan.
 - Setup's answers through the routed verbs (ticket 126; Implementation Decisions 1, 2, 12, and 17). Every answer of
   the setup conversation, and every record the conversation makes after it, now goes in through one plain `wayline`
   command, which a session under `dontAsk` with `Bash(wayline *)`, or the dashboard's chat with its routed verbs, runs:

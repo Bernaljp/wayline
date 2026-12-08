@@ -319,7 +319,8 @@ class FallbackLaunchTest(FallbackCase):
             self.fake.script(passing(), role="verifier")
         driven.settle()
         carried = driven.wave()
-        self.assertEqual((sorted(carried.done), sorted(carried.accepted)), ([1, 2, 3], [1, 2, 3]),
+        judged = [carried] + drive(driven)  # the verdicts run beside the waves, two at a time (ticket 129)
+        self.assertEqual((sorted(carried.done), sorted(sum((wave.accepted for wave in judged), []))), ([1, 2, 3], [1, 2, 3]),
                          "every verdict here runs on Fable, and under auto a fresh Opus session takes it (ticket 56)")
         self.assertEqual({(call.kind, call.request.model, call.request.effort) for call in self.verifier_calls()}, {("launch", "opus", "high")})
         self.assertEqual({item["payload"].get("fallback_from") for item in self.events("verdict")}, {"r7 fable high"},

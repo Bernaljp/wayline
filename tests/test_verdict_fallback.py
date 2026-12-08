@@ -279,11 +279,14 @@ class ConductorVerdictFallbackTest(FallbackCase):
         self.fake.script(passing(), role="verifier")
         self.consent("auto")
         judged = driven.wave()
-        self.assertEqual((judged.accepted, judged.launched), ([1], []), "the wave picks before it drains its verdicts")
+        self.assertEqual((judged.accepted, judged.launched), ([], []), "the wave picks before it launches its verdicts")
+        driven.settle()
+        carried = driven.wave()  # the verdict ran beside the wave (ticket 129); this one carries it
         (call,) = self.verifier_calls()
         self.assertEqual((call.kind, call.request.model, call.request.effort), ("launch", "opus", "high"))
         self.assertEqual(self.verdicts()[0]["fallback_from"], "r7 fable high")
-        self.assertEqual(driven.wave().launched, [2], "accepted, the difficulty-5 blocker lets its dependent start")
+        self.assertEqual((carried.accepted, carried.launched), ([1], [2]),
+                         "accepted, the difficulty-5 blocker lets its dependent start in the wave that carried its verdict")
         driven.settle()
         drive(driven)
         self.assertEqual(self.statuses(), {1: "accepted", 2: "done"})
@@ -301,7 +304,7 @@ class ConductorVerdictFallbackTest(FallbackCase):
         driven = self.conductor()
         self.script(1)
         self.fake.script(passing(), role="verifier")
-        taken = gates.verdict_for
+        taken = gates.session_for
         met = []
 
         def gate(ask, **context):
@@ -310,13 +313,15 @@ class ConductorVerdictFallbackTest(FallbackCase):
                 raise gates.FableHeld("held since the wave read the consent")
             return taken(ask, **context)
 
-        with mock.patch.object(gates, "verdict_for", side_effect=gate):
+        with mock.patch.object(gates, "session_for", side_effect=gate):
             drive(driven)
         self.assertEqual(met, ["diff"])
         self.assertIn("its diff verdict waits for Fable's weekly window", driven.out.getvalue())
         self.assertNotIn("could not be taken", driven.out.getvalue())
         self.assertEqual((self.verifier_calls(), self.statuses()), ([], {1: "done"}), "still queued, not dropped")
-        self.assertEqual(driven.wave().accepted, [1], "the next wave takes it")
+        driven.wave()  # the next wave takes it, beside the wave (ticket 129), and the one after carries it
+        driven.settle()
+        self.assertEqual(driven.wave().accepted, [1])
         self.assertEqual(len(self.verifier_calls()), 1)
 
     def test_a_restart_takes_under_auto_the_verdict_a_conductor_held_under_wait(self):

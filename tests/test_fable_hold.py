@@ -448,7 +448,7 @@ class HeardInAVerdictTest(HoldCase):
         answered.rate_limit_events = [rejected_on_fable(self.resets)]
         self.fake.script(answered, role="verifier")
         self.fake.script(passing(), role="verifier")
-        self.take(driven, 3)
+        self.take(driven, 4)  # the verdicts run beside the waves (ticket 129): a wave launches one, the next carries it
         return driven
 
     def test_the_answer_stands_and_the_hold_begins_with_the_rest_of_the_ticket_s_verdicts_queued(self):

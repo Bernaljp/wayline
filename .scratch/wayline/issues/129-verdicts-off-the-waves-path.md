@@ -11,13 +11,13 @@ On the toy's live run (ticket 122, `docs/verification/m8.md`), `_drain_verdicts`
 
 **Blocked by:** None - can start immediately. It is the conductor's wave; nothing else edits it now.
 
-**Status:** ready-for-agent
+**Status:** done
 
 **GitHub:** [#336](https://github.com/Bernaljp/wayline/issues/336) (mirror; the local file is the source)
 
 **Milestone:** after M8 (v1.1.x). **Spec:** Implementation Decisions 5 (the wave), 11 (verdicts), 14 (the policy table); ticket 122's live record.
 
-- [ ] A recorded journal with a running result and two queued verdicts launches the result's jobs in the same wave as the verdicts, with the fake launcher.
-- [ ] Two waves spent on verdicts with a passing verdict start no stall replan; covered by replay.
-- [ ] The policy table gains `max_parallel_verdicts` in the same commit as the code.
-- [ ] `python -m unittest` passes.
+- [x] A recorded journal with a running result and two queued verdicts launches the result's jobs in the same wave as the verdicts, with the fake launcher.
+- [x] Two waves spent on verdicts with a passing verdict start no stall replan; covered by replay.
+- [x] The policy table gains `max_parallel_verdicts` in the same commit as the code.
+- [x] `python -m unittest` passes.

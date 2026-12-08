@@ -619,55 +619,74 @@ def _unusable(envelope):
 def take_decision(subject, *, project, harness_root=HARNESS_ROOT, policy=None, fall_back=None):
     """One decider session on `subject`, validated but not written: `(record, envelope, model, fallback_from)`.
 
-    A session that returns something the `decision` schema refuses, or a decision with no rationale, is
-    resumed once with the reason; a second unusable answer raises `DeciderError`. A session a usage window
-    refused raises `gates.UsageLimited` and is launched again later, fresh, never resumed. `fall_back` is
-    the conductor's word for its wave; None reads the hold from the journal and raises `gates.FableHeld`
-    before a session is spent when the decider waits (decision 15). Every launch goes through the worker
+    The session is a `DecisionSession` run to its answer (`gates.take`). Every launch goes through the worker
     launcher (seam 1), so a test scripts the fake there.
     """
-    project = Path(project).resolve()
-    policy = policy_for(project, harness_root) if policy is None else policy
-    what = "the decider on %s" % subject.name
-    model, effort, fallback_from = decider_tier(policy, _falls_back_now(project, policy, fall_back, what))
-    role = worker.read_role(DECIDER, harness_root, project)
-    records, cut = records_text(project, _context_cap(policy, model))
-    prompt = decider_prompt(role, subject, records, read_harness(project), project, cut)
-    run_dir = session_dir(project, subject.slug)
-    request = worker.LaunchRequest(
-        role=role.name, model=model, effort=effort, prompt=prompt,
-        agent_json=role.agent_json(model, effort, _budget(policy, "max_turns")),
-        allowed_tools=list(role.allowed_tools), disallowed_tools=list(role.disallowed_tools),
-        settings_path=gates.write_worker_settings(run_dir / "settings.json", harness_root),
-        add_dirs=[str(Path(harness_root).resolve()), str(project)],
-        cwd=project,
-        env=gates.verdict_env(project, run_dir),
-        schema_path=Path(harness_root).resolve() / "schemas" / (DECISION_SCHEMA + ".json"),
-        max_minutes=_budget(policy, "max_minutes"),
-    )
-    envelope = worker.launch(request)
-    gates.raise_if_refused(envelope, model, what)
-    problem = _unusable(envelope)
-    if problem is not None and envelope.session_id:
-        envelope = worker.resume(request, envelope.session_id, RESUME_DECISION % problem)
-        gates.raise_if_refused(envelope, model, what)
+    return gates.take(DecisionSession(subject, project=project, harness_root=harness_root, policy=policy, fall_back=fall_back))
+
+
+class DecisionSession:
+    """One decider session on `subject`, launched by its caller and read step by step (ticket 129): `request`, `read`.
+
+    A session that returns something the `decision` schema refuses, or a decision with no rationale, is resumed once
+    with the reason (`read` returns a `gates.Resume`); a second unusable answer raises `DeciderError`. A session a usage
+    window refused raises `gates.UsageLimited` and is launched again later, fresh, never resumed. `fall_back` is the
+    conductor's word for its wave; None reads the hold from the journal and raises `gates.FableHeld` before a session
+    is spent when the decider waits (decision 15). `read` returns `(record, envelope, model, fallback_from)`.
+    """
+
+    def __init__(self, subject, *, project, harness_root=HARNESS_ROOT, policy=None, fall_back=None, run_dir=None):
+        project = Path(project).resolve()
+        policy = policy_for(project, harness_root) if policy is None else policy
+        self.subject = subject
+        self.what = "the decider on %s" % subject.name
+        self.model, effort, self.fallback_from = decider_tier(policy, _falls_back_now(project, policy, fall_back, self.what))
+        role = worker.read_role(DECIDER, harness_root, project)
+        records, cut = records_text(project, _context_cap(policy, self.model))
+        prompt = decider_prompt(role, subject, records, read_harness(project), project, cut)
+        run_dir = Path(run_dir) if run_dir else session_dir(project, subject.slug)
+        self.request = worker.LaunchRequest(
+            role=role.name, model=self.model, effort=effort, prompt=prompt,
+            agent_json=role.agent_json(self.model, effort, _budget(policy, "max_turns")),
+            allowed_tools=list(role.allowed_tools), disallowed_tools=list(role.disallowed_tools),
+            settings_path=gates.write_worker_settings(run_dir / "settings.json", harness_root),
+            add_dirs=[str(Path(harness_root).resolve()), str(project)],
+            cwd=project,
+            env=gates.verdict_env(project, run_dir),
+            schema_path=Path(harness_root).resolve() / "schemas" / (DECISION_SCHEMA + ".json"),
+            max_minutes=_budget(policy, "max_minutes"),
+        )
+        self.resumed = False
+
+    def read(self, envelope):
+        gates.raise_if_refused(envelope, self.model, self.what)
         problem = _unusable(envelope)
-    if problem is not None:
-        raise DeciderError("%s could not decide: %s" % (what, problem))
-    return envelope.structured_output, envelope, model, fallback_from
+        if problem is not None and envelope.session_id and not self.resumed:
+            self.resumed = True
+            return gates.Resume(RESUME_DECISION % problem)
+        if problem is not None:
+            raise DeciderError("%s could not decide: %s" % (self.what, problem))
+        return envelope.structured_output, envelope, self.model, self.fallback_from
 
 
-def _attempt(subject, **context):
+FAILURES = (DeciderError, worker.LaunchError, worker.RoleError, ProjectError, OSError)  # a decision nobody could take
+
+
+def _attempt(subject, taken=None, **context):
     """One launch on `subject`, read for the caller: `(outcome, returned, envelope, model, fallback_from)`.
 
     `outcome` is the `Outcome` the launch already settled, or None when there is a record to act on: a
     launch nobody could take (a role or a file that cannot be read, a session with no usable record) is a
     `failed` outcome, and a refused record (`refusal`) a `refused` one with the session's model and id on it.
-    A usage window that refused the launch, or the hold on Fable's window, raises out to the caller.
+    A usage window that refused the launch, or the hold on Fable's window, raises out to the caller. `taken` is a
+    `DecisionSession`'s answer the caller already has, or the failure that ended it (the conductor's, ticket 129):
+    nothing is launched then.
     """
+    if isinstance(taken, BaseException):  # the session ended in a failure its caller already read: nobody could take it
+        return Outcome(subject, "failed", why=str(taken)), None, None, None, None
     try:
-        returned, envelope, model, fallback_from = take_decision(subject, **context)
-    except (DeciderError, worker.LaunchError, worker.RoleError, ProjectError, OSError) as failure:
+        returned, envelope, model, fallback_from = taken if taken is not None else take_decision(subject, **context)
+    except FAILURES as failure:
         return Outcome(subject, "failed", why=str(failure)), None, None, None, None
     why = refusal(subject, returned)
     if why is not None:
@@ -729,7 +748,8 @@ def decide_question(project, record, records=(), *, harness_root=HARNESS_ROOT, p
     return outcome
 
 
-def decide_ticket(project, fields, body, record=None, *, harness_root=HARNESS_ROOT, policy=None, fall_back=None, notify=None):
+def decide_ticket(project, fields, body, record=None, *, harness_root=HARNESS_ROOT, policy=None, fall_back=None, notify=None,
+                  taken=None):
     """Resolve one open decision ticket; returns the `Outcome`.
 
     A decision is written through `decisions.decide`: `## Answer` in the ticket's file, a `decision` with
@@ -740,7 +760,7 @@ def decide_ticket(project, fields, body, record=None, *, harness_root=HARNESS_RO
     project = Path(project).resolve()
     subject = Subject.from_ticket(fields, body, record)
     identifier = fields["id"]
-    outcome, returned, envelope, model, fallback_from = _attempt(subject, project=project, harness_root=harness_root,
+    outcome, returned, envelope, model, fallback_from = _attempt(subject, taken, project=project, harness_root=harness_root,
                                                                  policy=policy, fall_back=fall_back)
     if outcome is None and frontier_objective(fields.get("origin")) is not None \
             and frontier_choice(returned.get("answer")) not in DECIDER_CHOICES:
@@ -782,7 +802,7 @@ def proposal_origin(identifier):
     return "proposal %s" % identifier
 
 
-def decide_proposal(project, proposal, *, harness_root=HARNESS_ROOT, policy=None, fall_back=None, notify=None):
+def decide_proposal(project, proposal, *, harness_root=HARNESS_ROOT, policy=None, fall_back=None, notify=None, taken=None):
     """Reconsider one parked proposal at the end of a wave; returns the `Outcome`.
 
     The decision is journaled as a `decision` with no ticket, its answer `proposal <id>: admit` or `keep
@@ -792,7 +812,7 @@ def decide_proposal(project, proposal, *, harness_root=HARNESS_ROOT, policy=None
     """
     project = Path(project).resolve()
     subject = Subject.from_proposal(proposal)
-    outcome, returned, envelope, model, fallback_from = _attempt(subject, project=project, harness_root=harness_root,
+    outcome, returned, envelope, model, fallback_from = _attempt(subject, taken, project=project, harness_root=harness_root,
                                                                  policy=policy, fall_back=fall_back)
     if outcome is not None and outcome.status == "refused":
         outcome.ticket, outcome.why = _open_for_owner(project, subject, outcome.why, proposal_origin(subject.key),
@@ -993,17 +1013,9 @@ def frontier_answers(answer, identifiers):
     return found
 
 
-def decide_frontier(project, entries, *, harness_root=HARNESS_ROOT, policy=None, fall_back=None, notify=None):
-    """One decider session on every open empty-frontier ticket of this empty frontier; returns `(outcome, decided)`.
-
-    `entries` are `(fields, body, record, objective)` for each ticket. The session answers each objective with
-    `replan for it` or `answer it as it stands`, all in one answer; each such choice is written to its ticket through
-    `decisions.decide`, the answer naming the option. Parking or dropping an objective the stopping rule names is never
-    the decider's, so a choice of either, a choice of nothing, or a refused session turns the ticket over to the owner.
-    `decided` lists the tickets answered.
-    """
-    from wayline.stopping import DECIDER_CHOICES, FRONTIER_OPTIONS
-    project = Path(project).resolve()
+def frontier_subject(entries):
+    """The one question the decider is asked about an empty frontier's tickets, `(fields, body, record, objective)` each."""
+    from wayline.stopping import DECIDER_CHOICES
     identifiers = [objective for _, _, _, objective in entries]
     lines, options, recommended, evidence = [], [], [], []
     for fields, body, record, objective in entries:
@@ -1016,9 +1028,24 @@ def decide_frontier(project, entries, *, harness_root=HARNESS_ROOT, policy=None,
     question = ("The frontier is empty, and the stopping rule still waits on %s. For each, answer one line `<id>: replan for it` "
                 "or `<id>: answer it as it stands`, separated by semicolons; parking or dropping one is the owner's. %s"
                 % (", ".join(identifiers), " ".join(lines)))
-    subject = Subject(kind="frontier", key=FRONTIER_SUBJECT, question=question, options=options,
-                      recommended="; ".join(recommended) or None, evidence=evidence, slug="frontier")
-    outcome, returned, envelope, model, fallback_from = _attempt(subject, project=project, harness_root=harness_root,
+    return Subject(kind="frontier", key=FRONTIER_SUBJECT, question=question, options=options,
+                   recommended="; ".join(recommended) or None, evidence=evidence, slug="frontier")
+
+
+def decide_frontier(project, entries, *, harness_root=HARNESS_ROOT, policy=None, fall_back=None, notify=None, taken=None):
+    """One decider session on every open empty-frontier ticket of this empty frontier; returns `(outcome, decided)`.
+
+    `entries` are `(fields, body, record, objective)` for each ticket. The session answers each objective with
+    `replan for it` or `answer it as it stands`, all in one answer; each such choice is written to its ticket through
+    `decisions.decide`, the answer naming the option. Parking or dropping an objective the stopping rule names is never
+    the decider's, so a choice of either, a choice of nothing, or a refused session turns the ticket over to the owner.
+    `decided` lists the tickets answered.
+    """
+    from wayline.stopping import DECIDER_CHOICES, FRONTIER_OPTIONS
+    project = Path(project).resolve()
+    identifiers = [objective for _, _, _, objective in entries]
+    subject = frontier_subject(entries)
+    outcome, returned, envelope, model, fallback_from = _attempt(subject, taken, project=project, harness_root=harness_root,
                                                                  policy=policy, fall_back=fall_back)
     if outcome is not None:
         if outcome.status == "refused":

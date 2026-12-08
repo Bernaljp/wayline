@@ -580,12 +580,41 @@ class ConductorDecidesTest(ConductedCase):
     def decider_calls(self):
         return [call for call in self.fake.calls if call.request.role == decider.DECIDER]
 
-    def test_the_decider_answers_ticket_two_in_the_first_wave_and_the_branch_it_paused_launches_at_once(self):
+    def test_a_decider_session_a_dead_conductor_launched_is_readopted_and_never_launched_twice(self):
+        """Ticket 129: a restart re-adopts the decider on ticket 2 as it re-adopts a worker, and carries its answer once."""
+        self.script()
+        run_dir = self.project / "research" / "sessions" / "decider" / "ticket-2" / "1"
+        run_dir.mkdir(parents=True)
+        stream = run_dir / "stream.jsonl"
+        stream.write_text(json.dumps({"type": "system", "subtype": "init", "session_id": "s-decider",
+                                      "model": worker.RESOLVED_MODELS["opus"]}) + "\n", encoding="utf-8")
+        self.ledger.append_event("slot_session", {"action": "launched", "kind": "decision", "subject": "2", "pid": 515151,
+                                                  "run_dir": str(run_dir)}, ticket=2)
+        self.fake.alive[515151] = True
+        driven = self.conductor()
+        self.addCleanup(driven.settle, 30)
+        driven.wave()
+        self.assertIn("re-adopted its session (pid 515151)", self.out.getvalue())
+        self.assertEqual(self.decider_calls(), [], "the session still runs: nothing is launched in its place")
+        with open(stream, "a", encoding="utf-8") as handle:
+            handle.write(json.dumps({"type": "result", "subtype": "success", "is_error": False, "num_turns": 5, "duration_ms": 30000,
+                                     "usage": {}, "permission_denials": [], "session_id": "s-decider",
+                                     "structured_output": envelope("one line").structured_output}) + "\n")
+        self.fake.alive[515151] = False
+        carried = driven.wave()
+        self.assertEqual(carried.decided, [2])
+        decided = [event for event in self.events("decision") if event["payload"].get("decided_by") == "decider"]
+        self.assertEqual([(event["ticket"], event["session_id"]) for event in decided], [(2, "s-decider")])
+        self.assertEqual(self.decider_calls(), [])
+
+    def test_the_decider_answers_ticket_two_beside_the_first_wave_and_the_branch_it_paused_launches_when_it_is_carried(self):
         self.script()
         self.fake.script(envelope("one line", rationale="INTAKE.md asks for a report read at a glance"), role=decider.DECIDER)
         launched, waves = self.conduct()
-        self.assertEqual(launched, [[1, 3], [4, 5]], "ticket 3 no longer waits for the owner's morning")
-        self.assertEqual(waves[0].decided, [2])
+        # The decider runs beside the first wave (ticket 129); the wave that carries its answer launches ticket 3.
+        self.assertEqual(launched, [[1], [3, 4], [5]], "ticket 3 no longer waits for the owner's morning")
+        self.assertEqual([wave.decided for wave in waves if wave.decided], [[2]])
+        self.assertIn(3, next(wave for wave in waves if wave.decided).launched)
         self.assertEqual(self.statuses(), {1: "done", 2: "done", 3: "done", 4: "done", 5: "done"})
         decided = [event for event in self.events("decision") if event["payload"].get("decided_by") == "decider"]
         self.assertEqual(len(decided), 1)
@@ -750,9 +779,8 @@ class ParkedProposalsTest(ConductedCase):
         self.fake.script(respond=answering({"p1": decision("admit", rationale="it probes the claim's failure, inside a moderate radius"),
                                             "p2": decision("keep parked", rationale="the cap stands")}), role=decider.DECIDER)
         launched, waves = self.conduct()
-        self.assertEqual(launched, [[1, 3], [4, 5]])
-        self.assertEqual(waves[0].reconsidered, ["p1", "p2"])
-        self.assertEqual([wave.reconsidered for wave in waves[1:]], [[] for _ in waves[1:]], "asked once, not every wave")
+        self.assertEqual(launched, [[1], [3, 4], [5]])
+        self.assertEqual(sorted(sum((wave.reconsidered for wave in waves), [])), ["p1", "p2"], "asked once, not every wave")
         answers = [event["payload"] for event in self.events("decision") if event["payload"].get("ticket") is None]
         self.assertEqual([entry["answer"] for entry in answers], ["proposal p1: admit", "proposal p2: keep parked"])
         self.assertEqual(answers[0]["rationale"], "it probes the claim's failure, inside a moderate radius")
@@ -783,8 +811,7 @@ class ParkedProposalsTest(ConductedCase):
         self.assertIn("irreversible list (push)", body)
         self.assertIn(("decision_opened", opened[0]["id"]), [(event, ticket) for event, ticket, _ in self.notified])
         self.assertEqual(decider.reconsidered(self.project, self.events()), {"p1", "p2"})
-        self.assertEqual(waves[0].reconsidered, ["p1", "p2"], "both were put to the decider this wave")
-        self.assertEqual([wave.reconsidered for wave in waves[1:]], [[] for _ in waves[1:]])
+        self.assertEqual(sorted(sum((wave.reconsidered for wave in waves), [])), ["p1", "p2"], "both were put to the decider, once")
         self.assertEqual(len(self.decider_calls()), 3, "p1 is the owner's now and is not put to a session again")
         self.assertTrue(launched, "the run went on")
 
