@@ -50,7 +50,7 @@ __all__ = [
     "init_project", "refresh_symlinks", "status_view", "render_status", "switch_project", "read_jobs",
     "window_status", "stepping_down", "stopping_view", "init_command", "status_command", "switch_command",
     "NEEDS_HUMAN_NOTES", "needs_human_view",
-    "control", "answer", "journal_written_answers", "wait_for_conductor", "DRAIN_POLL_S", "AUTONOMY", "set_autonomy",
+    "commit_paths", "commit_harness", "control", "answer", "journal_written_answers", "wait_for_conductor", "DRAIN_POLL_S", "AUTONOMY", "set_autonomy",
     "MODEL_FALLBACK", "UNSET_CONSENT", "fallback_consent", "consent_for", "falls_back_now", "ask_falls_back_at",
     "fable_hold", "fable_falls_back",
     "LADDER_CLASS", "LADDER_CHANGES", "LADDER_CONSENTS", "ladder_consent", "ladder_is_human_only",
@@ -84,7 +84,10 @@ GITIGNORE_ENTRIES = (".worktrees/", "results/", "research/.cache/", "research/se
                     # A project's environment (decision 17; ticket 83): the conda prefix, the venv, the image, and their record.
                     ".wayline/env*",
                     # The dashboard's chat (decision 17; ticket 114): the owner's conversation and its sessions, never committed.
-                    "research/chat/")
+                    "research/chat/",
+                    # Bytecode a check run leaves beside the project's code (ticket 127; ticket 69 kept it out of touch sets only),
+                    # and `owner/`, where the owner hands over files during setup for the verbs that record them.
+                    "__pycache__/", "*.pyc", "owner/")
 
 # The directories of the `research/` tree of Implementation Decisions 1.
 RESEARCH_DIRS = ("tickets", "refs", "kb", "jobs", "sessions", "paper", "feedback", ".cache")
@@ -519,7 +522,8 @@ def init_project(path, harness_root=None, harness_tag=TAG, git=True, hermes_pyth
     changes.extend(symlink_changes)
     notes.extend(symlink_notes)
 
-    # git: a repository to branch worktrees from, when the project root is not one already.
+    # git: a repository to branch worktrees from, when the project root is not one already. A repository the owner
+    # already had keeps its history as it was: what init wrote there is the owner's to commit, and `run` names it.
     if git and not _is_repository(project):
         enclosing = _enclosing_repository(project)
         if enclosing is not None:
@@ -728,26 +732,64 @@ def repin(project, harness_tag, harness_root=None, rewrite=None):
     notes.extend(link_notes)
     register(project, harness_tag)
     if _is_repository(project):
-        # Only the paths this call wrote: `.claude/skills/` also holds the project's own skills, whose
-        # unfinished edits are the owner's to commit. A created directory is no path to commit, and a
-        # removed link that was never tracked is none either.
-        paths = []
-        for change in changes:
-            relative = change[len("removed "):] if change.startswith("removed ") else change
-            if relative.endswith("/"):
-                continue
-            if os.path.lexists(project / relative) or _git(project, "ls-files", "--", relative).stdout.strip():
-                paths.append(relative)
-        if paths:
-            _git(project, "add", "-A", "--", *paths)
-            staged = [line for line in _git(project, "diff", "--cached", "--name-only", "--", *paths).stdout.splitlines() if line]
-            if staged:
-                identity = [] if _git(project, "config", "user.email", check_exit=False).stdout.strip() else \
-                    ["-c", "user.name=wayline", "-c", "user.email=wayline@localhost"]
-                _git(project, *identity, "commit", "-q", "-m", "wayline: pin %s" % harness_tag, "--", *staged)
+        _commit_changes(project, changes, "wayline: pin %s" % harness_tag, strict=True)
     else:
         notes.append("%s is not a git repository, so nothing was committed" % project)
     return changes, notes
+
+
+def _commit_changes(project, changes, message, strict=False):
+    """Commit the files a report's `changes` names (`removed <path>` for a link taken away), by path.
+
+    Only the paths written: `.claude/skills/` also holds the project's own skills, whose unfinished edits
+    are the owner's to commit. A created directory is no path to commit, and a removed link that was
+    never tracked is none either. Returns the commit, or None.
+    """
+    paths = []
+    for change in changes:
+        relative = change[len("removed "):] if change.startswith("removed ") else change
+        if relative.endswith("/"):
+            continue
+        if os.path.lexists(Path(project) / relative) or _git(project, "ls-files", "--", relative, check_exit=False).stdout.strip():
+            paths.append(relative)
+    return commit_paths(project, paths, message, strict=strict)
+
+
+def commit_paths(project, paths, message, strict=False):
+    """Commit `paths` on the project's checkout when they changed, by path, under the ledger's lock (ticket 127).
+
+    What the harness writes outside `research/` on the project's own checkout it commits itself, the way
+    `upgrade` commits its pin, so the next `run` is not refused for a change the owner never made: every
+    writer of `harness.json` after `init`, and the figure role's outputs at a paper order. Only the paths named are committed; the owner's other changes, staged or not, stay
+    the owner's. A directory commits what git sees under it that it does not ignore.
+
+    Returns the commit, or None when nothing changed or the project is no repository. A commit git refuses
+    (another process holds the index) raises with `strict`, and otherwise leaves the file for the run's
+    refusal, which names it and the command that commits it.
+    """
+    project = Path(project)
+    paths = [str(path) for path in paths if path]
+    if not paths or not _is_repository(project):
+        return None
+    try:
+        with Ledger(project).lock():  # a commit to `main`, like the conductor's own
+            _git(project, "add", "-A", "--", *paths)
+            staged = [line for line in _git(project, "diff", "--cached", "--name-only", "--", *paths).stdout.splitlines() if line]
+            if not staged:
+                return None
+            identity = [] if _git(project, "config", "user.email", check_exit=False).stdout.strip() else \
+                ["-c", "user.name=wayline", "-c", "user.email=wayline@localhost"]
+            _git(project, *identity, "commit", "-q", "-m", message, "--", *staged)
+            return _git(project, "rev-parse", "HEAD").stdout.strip()
+    except ProjectError:
+        if strict:
+            raise
+        return None
+
+
+def commit_harness(project, what):
+    """Commit `harness.json` after a verb or a dashboard action wrote it (ticket 127); `what` says what changed."""
+    return commit_paths(project, [HARNESS_JSON], "wayline: harness.json, %s" % what)
 
 
 def _under(path, root):
@@ -1524,6 +1566,7 @@ def set_autonomy(project, autonomy, by="cli"):
             check(updated, load_schema("harness"), name=HARNESS_JSON)
             atomic_write(project / HARNESS_JSON, json.dumps(updated, ensure_ascii=False, indent=2) + "\n")
         control(project, "autonomy", {"autonomy": autonomy}, by=by)
+        commit_harness(project, "autonomy %s" % autonomy)
     return report
 
 
@@ -1663,6 +1706,7 @@ def set_model_fallback(project, consent, by="cli"):
             check(updated, load_schema("harness"), name=HARNESS_JSON)
             atomic_write(project / HARNESS_JSON, json.dumps(updated, ensure_ascii=False, indent=2) + "\n")
         control(project, "model_fallback", {"model_fallback": consent}, by=by)
+        commit_harness(project, "fallback consent %s" % consent)
     return report
 
 
@@ -1767,6 +1811,7 @@ def set_ladder_changes(project, consent, by="cli"):
             check(updated, load_schema("harness"), name=HARNESS_JSON)
             atomic_write(project / HARNESS_JSON, json.dumps(updated, ensure_ascii=False, indent=2) + "\n")
         control(project, "ladder_changes", {"ladder_changes": consent}, by=by)
+        commit_harness(project, "ladder consent %s" % consent)
     return report
 
 
@@ -1834,6 +1879,7 @@ def set_pacing(project, stop_at=None, cheap_at=None, by="cli"):
             atomic_write(project / HARNESS_JSON, json.dumps(updated, ensure_ascii=False, indent=2) + "\n")
         if held != target:
             control(project, "pacing", dict(target), by=by)
+        commit_harness(project, "pacing stop_at %g, cheap_at %g" % (target["stop_at"], target["cheap_at"]))
     return report
 
 

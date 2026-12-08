@@ -135,6 +135,7 @@ def set_plotting(project, library, by="cli", root=None, run=run_tool, echo=None)
         check(updated, load_schema("harness"), name=projects.HARNESS_JSON)
         atomic_write(project / projects.HARNESS_JSON, json.dumps(updated, ensure_ascii=False, indent=2) + "\n")
         projects.control(project, "plotting", {"plotting": library, "from": report["from"]}, by=by)
+        projects.commit_harness(project, "plotting %s" % library)
     return report
 
 

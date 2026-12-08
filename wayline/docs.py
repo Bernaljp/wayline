@@ -908,6 +908,11 @@ def docs_command(args):
         root = _root_of(options.root, project)
         if options.action == "init":
             written = init(root, theme=options.theme, package=options.package)
+            if written and root.resolve() == Path(project).resolve():
+                # On the project's own checkout nothing else commits them, and harness.json among them refuses the next
+                # run (ticket 127); a worktree's are its ticket's to commit.
+                from wayline.project import commit_paths
+                commit_paths(root, written, "wayline: the documentation site's settings and skeleton")
             print("\n".join("wrote %s" % path for path in written) if written else "nothing to write: the skeleton is in place")
             return 0
         if options.action == "env":

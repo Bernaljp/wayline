@@ -1487,6 +1487,11 @@ def package_command(args, root=None, run=run_tool):
         if run is run_tool:
             real_backend("the network (a project's packages)")
         done = install_packages(project, options.language, options.names, code_dir=options.code or _code_dir(project), root=root, run=run)
+        lock = Path(done["lock"]).resolve()
+        if lock.is_relative_to(Path(project).resolve() / CODE):
+            # The lock in the project's own code/ is committed here (ticket 127); a worktree's is its ticket's to commit.
+            from wayline.project import commit_paths
+            commit_paths(project, [lock.relative_to(Path(project).resolve()).as_posix()], "wayline: the %s packages' lock" % done["language"])
     except (ToolsError, ProjectError) as failure:
         print("wayline tools package: %s" % failure, file=sys.stderr)
         return 1

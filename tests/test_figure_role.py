@@ -11,6 +11,7 @@ import io
 import json
 import re
 import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -808,6 +809,22 @@ class VerbTest(FigureRoleCase):
         with contextlib.redirect_stdout(out):
             code = cli.main(["figure", "resume", "fig1", "--project", str(self.project)])
         self.assertIn("guided revision", out.getvalue())
+
+    def test_the_verb_commits_the_figures_directory(self):
+        # Ticket 127: the figure role's outputs lie outside research/ and would refuse the next run uncommitted.
+        def git(*args):
+            return subprocess.run(["git", "-C", str(self.project), "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                                  capture_output=True, text=True, check=True).stdout
+        git("init", "-q", "-b", "main")
+        git("add", "-A")
+        git("commit", "-q", "-m", "the project")
+        self.happy_path()
+        path = self.temp / "request.json"
+        path.write_text(json.dumps(self.request), encoding="utf-8")
+        with contextlib.redirect_stdout(io.StringIO()), mock.patch.object(figure_role.figure_checks, "run_checks", passing_checks):
+            self.assertEqual(cli.main(["figure", "make", str(path), "--project", str(self.project)]), 0)
+        self.assertTrue(git("ls-files", "--", "figures/fig1").strip())
+        self.assertEqual(git("status", "--porcelain", "--untracked-files=all", "--", "figures/fig1"), "")
 
     def test_a_request_the_schema_refuses_is_refused_before_anything_runs(self):
         with self.assertRaises(figure_role.FigureError):

@@ -689,7 +689,7 @@ def move(project, kind, by="cli", run=run_tool, tools=None, which=shutil.which, 
     """
     from wayline.jsonschema import check, load_schema
     from wayline.ledger import Ledger, atomic_write, conductor_holder
-    from wayline.project import HARNESS_JSON, ProjectError, control, read_harness
+    from wayline.project import HARNESS_JSON, ProjectError, commit_harness, control, read_harness
 
     project = Path(project).resolve()
     if kind not in KINDS:
@@ -757,6 +757,7 @@ def move(project, kind, by="cli", run=run_tool, tools=None, which=shutil.which, 
                 check(updated, load_schema("harness"), name=HARNESS_JSON)
                 atomic_write(project / HARNESS_JSON, json.dumps(updated, ensure_ascii=False, indent=2) + "\n")
             control(project, "environment", {"environment": kind, "from": before}, by=by)
+            commit_harness(project, "environment %s" % kind)
     report.update({"changed": True, "record": build.record})
     return report
 

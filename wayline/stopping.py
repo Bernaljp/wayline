@@ -36,7 +36,7 @@ from wayline.ledger import (
 from wayline.objectives import OPEN, following, is_open
 from wayline.pacing import epoch
 from wayline.jsonschema import ValidationError
-from wayline.project import HARNESS_JSON, ProjectError, control, find_project, read_harness
+from wayline.project import HARNESS_JSON, ProjectError, commit_harness, control, find_project, read_harness
 
 __all__ = [
     "OBJECTIVES", "FRONTIER", "RULES", "BUDGETS", "OBJECTIVES_CLOSED", "GOAL_REACHED", "BUDGET_SPENT", "FRONTIER_EMPTY",
@@ -297,6 +297,7 @@ def set_stop_when(project, rule, by="cli"):
             return report
         _write_harness(project, dict(harness, stop_when=rule))
         control(project, "stop_when", {"stop_when": rule, "from": before}, by=by)
+        commit_harness(project, "stopping rule %s" % (rule if isinstance(rule, str) else ",".join(rule)))
     return report
 
 
@@ -327,6 +328,7 @@ def set_budget(project, name, value, by="cli"):
         budgets[name] = value
         _write_harness(project, dict(harness, budgets=budgets))
         control(project, "budget", {"name": name, "value": value, "from": before}, by=by)
+        commit_harness(project, "budget %s=%s" % (name, "none" if value is None else "%g" % value))
     return report
 
 

@@ -159,6 +159,7 @@ import argparse
 import functools
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -189,7 +190,7 @@ __all__ = [
     "ConductorError", "Conductor", "WaveResult", "Tier", "tier_for", "rung_tier", "rung_of", "rung_label", "ladder", "fallback_tier",
     "rung_family", "stepped_down", "FLOOR_RUNG",
     "porcelain_entries",
-    "dirty_outside_research", "refuse_to_start", "run_command", "WORKTREES", "RESEARCH", "BRANCH",
+    "dirty_outside_research", "commit_line", "refuse_to_start", "run_command", "WORKTREES", "RESEARCH", "BRANCH",
 ]
 
 MAIN = "main"
@@ -392,6 +393,13 @@ def dirty_outside_research(project):
                    if path != RESEARCH and not path.startswith(RESEARCH + "/")})
 
 
+def commit_line(project, paths):
+    """The one shell line that commits `paths` on the project's checkout, untracked ones included, quoted for a shell."""
+    where, named = shlex.quote(str(project)), " ".join(shlex.quote(path) for path in paths)
+    return "git -C %s add -- %s && git -C %s commit -m %s -- %s" % (
+        where, named, where, shlex.quote("the owner's changes outside research/"), named)
+
+
 def refuse_to_start(project, harness_root=None):
     """Every reason this run must not start, with what to do about it; () when there is none.
 
@@ -415,8 +423,10 @@ def refuse_to_start(project, harness_root=None):
                         "run git -C %s switch %s" % (branch.stdout.strip(), MAIN, MAIN, project, MAIN))
     dirty = dirty_outside_research(project)
     if dirty:
-        problems.append("%s has %d change(s) outside research/ (%s); commit or stash them, then run again"
-                        % (project, len(dirty), ", ".join(dirty[:5]) + (", ..." if len(dirty) > 5 else "")))
+        # What the harness writes outside research/ it commits itself (ticket 127); a change left is the owner's,
+        # each path named with the one command that commits them all.
+        problems.append("%s has %d change(s) outside research/ (%s); commit them, then run again: %s"
+                        % (project, len(dirty), ", ".join(dirty), commit_line(project, dirty)))
     pinned = evolve.pin_problem(project, harness_root)
     if pinned:
         problems.append(pinned)

@@ -47,7 +47,7 @@ from wayline.ledger import Ledger, atomic_write
 from wayline.pacing import ASK, CONSENTS
 from wayline.project import (
     AUTONOMY, DEFAULT_HUMAN_ONLY as DEFAULT_CLASSES, HARNESS_JSON, LADDER_CHANGES, LADDER_CONSENTS, MODEL_FALLBACK,
-    UNSET_CONSENT, ProjectError, find_project, human_only_class, read_harness, set_ladder_changes,
+    UNSET_CONSENT, ProjectError, commit_harness, find_project, human_only_class, read_harness, set_ladder_changes,
     set_model_fallback,
 )
 from wayline.tickets import section
@@ -638,6 +638,7 @@ def take_intake(project, spec, base=None, run=run_tool, tools=None, push_url=Non
     with ledger.lock():
         atomic_write(project / HARNESS_JSON, json.dumps(updated, ensure_ascii=False, indent=2) + "\n")
         ledger.write_markdown(INTAKE_MD, render(gathered, updated, classes))
+        commit_harness(project, "the intake's settings")
     if spec.get("model_fallback"):
         # `harness.json` says it already; a run still open that heard another consent is told as the switch tells it.
         set_model_fallback(project, spec["model_fallback"])

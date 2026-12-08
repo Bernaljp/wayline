@@ -563,7 +563,7 @@ class RefuseToStartTest(ConductorCase):
         problems = self.problems()
         self.assertEqual(len(problems), 1)
         self.assertIn("stray.txt", problems[0])
-        self.assertIn("commit or stash", problems[0])
+        self.assertIn("add -- stray.txt && git", problems[0])  # the one command that commits it (ticket 127)
 
     def test_a_tracked_change_outside_research_refuses_the_run(self):
         (self.project / "README.md").write_text("changed\n", encoding="utf-8")

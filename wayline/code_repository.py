@@ -147,12 +147,13 @@ def _merged(project, value):
 
 def _write_record(project, value):
     """Merge `value` into `code_repository` and write `harness.json` checked against its schema, under the ledger's lock."""
-    from wayline.project import HARNESS_JSON
+    from wayline.project import HARNESS_JSON, commit_harness
 
     project = Path(project)
     with Ledger(project).lock():
         harness = _merged(project, value)
         atomic_write(project / HARNESS_JSON, json.dumps(harness, ensure_ascii=False, indent=2) + "\n")
+        commit_harness(project, "the code repository")
     return harness[KEY]
 
 

@@ -462,6 +462,19 @@ class ComposeFiguresTest(PlannedFigureCase):
         self.assertEqual([(entry["id"], entry["status"]) for entry in record["figures"]["figures"]], [("F1", "verified"), ("S1", "verified")])
         self.assertEqual(record["tables"], ["T1", "T2"], "the plan's table first, then the writer's after it")
 
+    def test_the_figure_roles_outputs_are_committed_at_the_order(self):
+        # Ticket 127: order 1's figures/paper-r*-supplement/ left uncommitted refused the tick's relaunch for order 2.
+        def git(*args):
+            return subprocess.run(["git", "-C", str(self.project), "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                                  capture_output=True, text=True, check=True).stdout
+        git("init", "-q", "-b", "main")
+        git("add", "-A")
+        git("commit", "-q", "-m", "the project")
+        self.compose_with_figures()
+        for folder in ("figures/paper-r1-main", "figures/paper-r1-supplement"):
+            self.assertTrue(git("ls-files", "--", folder).strip(), folder)
+            self.assertEqual(git("status", "--porcelain", "--untracked-files=all", "--", folder), "", folder)
+
     def test_each_supplementary_table_of_one_result_gets_its_own_number_and_file_pair(self):
         self.drawn("R1", [(1, "keep"), (2, "keep"), (3, None)], tables=[(1, "keep"), (2, None), (3, None)])
         record = self.compose_with_figures()

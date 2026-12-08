@@ -5,5 +5,5 @@
   "applicability_tags": {"kinds": [], "data_types": [], "libraries": [], "venues": []},
   "cost_hint": "large",
   "fixtures": ["skill/wayline", "skill/wayline-intake", "skill/wayline-grill", "skill/wayline-plan", "skill/wayline-evolve"],
-  "sha256": "246bc85fb46371dc5983eb031560a8efe12794ed678298e9ea858006aee10202"
+  "sha256": "3c66282a5c6b2e2c804509a660a05f96a48718587abc1b654dea2f041e02a96e"
 }

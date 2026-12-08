@@ -1524,6 +1524,9 @@ def figure_command(args):
             result, reason = make(project, request, say=say)
         else:
             result, reason = resume_figure(project, options.target, say=say)
+        # Its directory lies outside research/, where no wave commit reaches: committed here, as at a paper order (ticket 127).
+        from wayline.project import commit_paths
+        commit_paths(project, ["%s/%s" % (FIGURES, result["figure_id"])], "wayline: the figure role's %s" % result["figure_id"])
     except (ValueError, KeyError, worker.RoleError, OSError) as failure:  # FigureError, ProjectError, and an unreadable index are ValueErrors
         print("wayline figure: %s" % failure, file=sys.stderr)
         return 1

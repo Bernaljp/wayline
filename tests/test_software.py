@@ -287,6 +287,16 @@ class ProjectPackagesTest(ProjectTestCase):
         done = subprocess.run(["git", "-C", str(self.project), "check-ignore", "-q", str(path)], capture_output=True)
         return done.returncode != 0
 
+    def test_the_package_verb_commits_the_lock_in_the_projects_own_code(self):
+        # Ticket 127: what the harness writes outside research/ on the project's checkout it commits itself.
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            code = software.package_command(["python", "six==1.17.0", "--project", str(self.project)], root=self.root, run=self.machine)
+        self.assertEqual(code, 0)
+        status = subprocess.run(["git", "-C", str(self.project), "status", "--porcelain", "--", "code"], capture_output=True, text=True)
+        self.assertEqual(status.stdout, "")
+        listed = subprocess.run(["git", "-C", str(self.project), "ls-files", "--", "code/requirements.lock"], capture_output=True, text=True)
+        self.assertEqual(listed.stdout.strip(), "code/requirements.lock")
+
     def test_python_packages_go_through_the_harness_uv_into_the_project_venv(self):
         done = self.packages("python", ["six==1.17.0"])
         venv = self.project / ".venv"

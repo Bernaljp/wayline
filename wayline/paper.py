@@ -1147,6 +1147,7 @@ def compose(project, payload, *, harness_root=HARNESS_ROOT, policy=None, say=Non
                                            harness_root, policy, plan, code, build=build, rebuild=rebuild if rebuilding else None)
         answer = envelope.structured_output
     made = paper_figures.make_figures(project, plan, previous, harness_root=harness_root, policy=policy, say=say)
+    paper_figures.commit_outputs(project, made, payload["order"])  # outside research/: committed by the harness (ticket 127)
     # The supplementary items are numbered by their first citation in the parts as composed (ticket 139).
     # A part kept from the last version cites by that version's numbers, which are read back to the plan's first.
     back = paper_figures.plan_ids((previous or {}).get("figures"), plan)
