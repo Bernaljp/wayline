@@ -105,6 +105,10 @@ What M0 and M1 build here, and what they leave to the tickets that extend them:
   negative results, and its branch and worktree stay, renamed `ticket/<id>-a<n>` and `.worktrees/<id>-a<n>`. A
   `done` result is then never fast-forwarded; a `running` one, whose branch reached `main` before its jobs, is
   reverted there. A kept change journals `progress` with `kept: true` once it is on `main`.
+  A goal still unchecked (ticket 125) is checked first on the first seed artifact a ticket of its objective produced
+  (its goal ticket, or a code, experiment, or analysis ticket serving it, which becomes its goal ticket); a command
+  that measured nothing there sends the goal back to the owner and holds the ticket `blocked` under that decision
+  ticket until the answer reopens it.
 - The stopping rule and the budgets (ticket 87, `wayline.stopping`; wave step 6). Code writes each open goal whose
   best kept value reached its target answered; `harness.json`'s `stop_when` is read every wave and ends the run
   `objectives_closed` (or `goal_reached`), and a spent budget ends it `budget_spent`. An empty frontier with an
@@ -2903,8 +2907,8 @@ class Conductor:
         `objectives.json` that cannot be read judges nothing, with the reason: an integration never ends on a record
         it could not read.
         """
-        if not ticket.get("goal"):
-            return None, "the ticket names no goal"
+        if not ticket.get("goal") and not (ticket.get("objectives") and ticket.get("kind") in goals.ARTIFACT_KINDS):
+            return None, "the ticket names no goal"  # nor serves a goal it could check (`goals.unchecked_goal_of`)
         try:
             records = objectives.read_objectives(self.project)
         except objectives.ObjectivesUnreadable as failure:
@@ -2916,11 +2920,13 @@ class Conductor:
         return self._goal_of(ticket)[1] is None
 
     def _keep_if_better(self, attempt, root, outputs, fail):
-        """The `Judgment` of this attempt's seeds under `root`; None when it is no goal ticket; `failed` once `fail` ran.
+        """The `Judgment` of this attempt's seeds under `root`; None when it is not judged; `failed` when it ends here.
 
-        An attempt judged already (in flight, or before a restart, from its judgment record) is not
-        measured again. A measurement that failed, and one with fewer seeds than the policy asks for,
-        fail the ticket through `fail(reason)`.
+        None: the ticket is no goal ticket, or it serves a goal still unchecked without naming it and wrote no artifact.
+        `failed`: `fail(reason)` ran (a measurement that failed, or fewer seeds than the policy asks for), or the ticket is
+        held under a decision ticket because its goal's first check measured nothing (ticket 125). An attempt judged
+        already (in flight, or before a restart, from its judgment record) is not measured again. A goal still
+        unchecked is checked on the first seed artifact before every artifact is measured (`_check_goal_on_first_artifact`).
         """
         goal, skip = self._goal_of(attempt.ticket)
         if skip is not None:
@@ -2938,6 +2944,11 @@ class Conductor:
             values, artifacts = saved.values, None
         else:
             artifacts = goals.seed_artifacts(outputs, root)
+            if objectives.is_unchecked(goal["measure"]):
+                if not artifacts and not attempt.ticket.get("goal"):
+                    return None  # it serves the goal without naming it, and wrote nothing the goal could be checked on
+                if artifacts and not self._check_goal_on_first_artifact(attempt, goal, artifacts[0]):
+                    return "failed"  # held under the decision ticket that sent the goal back
             try:
                 values = goals.evaluate(goal["measure"], artifacts, self.project, self._timeout())
             except goals.GoalError as failure:
@@ -2961,6 +2972,65 @@ class Conductor:
         self.ledger.write_json(self._judgment_record(attempt.id, attempt.number), record)
         attempt.judgment = judgment
         return judgment
+
+    def _check_goal_on_first_artifact(self, attempt, goal, artifact):
+        """Check a goal still unchecked on the first seed artifact this attempt produced (ticket 125); True when it stands.
+
+        A ticket that serves the goal without naming it is named its goal ticket first (`goal` in its file), since its
+        artifact is what measures the goal. A command that printed the metric there makes the goal checked, journaled
+        `by: code`. One that exited non-zero, was killed, or printed no number sends the goal back to the owner
+        (`objectives.send_back`, which takes the measure off) and holds the ticket under that decision ticket (`_hold_for_goal`).
+        """
+        if not attempt.ticket.get("goal"):
+            fields, body = self._ticket(attempt.id)
+            tickets.write_ticket(self.ledger, dict(fields, goal=goal["id"]), body)
+            attempt.ticket = dict(attempt.ticket, goal=goal["id"])
+            self.say("  ticket %d serves %s, whose goal is unchecked: it is that goal's ticket now" % (attempt.id, goal["id"]))
+        try:
+            goals.evaluate(goal["measure"], [artifact], self.project, self._timeout())
+        except goals.GoalError as failure:
+            report = objectives.send_back(self.project, goal["id"], attempt.id, attempt.number, failure.kind, failure.artifact,
+                                          failure.tail, str(failure), notify=self.notify)
+            self._hold_for_goal(attempt.id, report["ticket"], goal["id"])
+            self.say("  ticket %d: %s's unchecked goal measured nothing on its first artifact (%s); decision ticket %d asks "
+                     "the owner, and the ticket is held under it" % (attempt.id, goal["id"], failure, report["ticket"]))
+            return False
+        objectives.checked_on_artifact(self.project, goal["id"])
+        self._tail()
+        self.say("  ticket %d: %s's goal is checked: its command printed `%s` on %s" % (
+            attempt.id, goal["id"], goal["measure"]["metric"], artifact))
+        return True
+
+    def _hold_for_goal(self, identifier, decision, goal):
+        """Hold a ticket whose goal was sent back: `blocked` by the decision ticket, its branch and worktree kept, not integrated.
+
+        The answer reopens it (`_answered_goal_check`), and its next attempt starts from the branch it left.
+        """
+        fields, body = self._ticket(identifier)
+        blocked_by = sorted(set(fields.get("blocked_by") or []) | {decision})
+        tickets.write_ticket(self.ledger, dict(fields, status="blocked", blocked_by=blocked_by), body)
+        self.ledger.append_event(TICKET_BLOCKED, {"ticket": identifier, "path": "the goal of %s, sent back to the owner in "
+                                                  "decision ticket %d" % (goal, decision)}, ticket=identifier)
+        self._tail()
+
+    def _answered_goal_check(self, fields):
+        """Reopen the ticket an answered goal check held (ticket 125), once, while it is still blocked by that decision ticket.
+
+        Its next attempt is judged by keep-if-better when the owner gave the goal a measure again, and integrated as any
+        other ticket when the goal keeps none (`goals.goal_for`).
+        """
+        held = objectives.sent_back_ticket(fields.get("origin"))
+        if held is None:
+            return
+        try:
+            ticket, body = self._ticket(held)
+        except ConductorError:
+            return
+        if ticket["status"] != "blocked" or fields["id"] not in (ticket.get("blocked_by") or []):
+            return
+        self.ledger.append_event(TICKET_RERUN, {"ticket": held, "by": "code"}, ticket=held)
+        tickets.write_ticket(self.ledger, dict(ticket, status="open"), body)
+        self.say("  ticket %d is open again: decision ticket %d answered its goal's check" % (held, fields["id"]))
 
     def _read_judgment(self, attempt):
         try:
@@ -4556,6 +4626,7 @@ class Conductor:
                 self.say("  ticket %d answered by the %s: %s" % (ticket["id"], known.get("decided_by"), known.get("answer")))
                 self._answered_ask(ticket["id"], known)
                 self._answered_frontier(ticket, known)
+                self._answered_goal_check(ticket)
                 placed = placed or concerns.concern_of(ticket.get("origin")) is not None
                 changes = changes or objective_changes.is_changes_ticket(ticket.get("origin"))
         if changes:

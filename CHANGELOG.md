@@ -33,6 +33,22 @@ refuses a project made before it, which keeps its old tag or starts again on the
 project from the old one's materials), every verb that writes to it refuses with the same message, and the dashboard
 lists it read-only, marked with its tag.
 
+- A goal from the conversation (ticket 125; Implementation Decisions 1, 5, and 17). The owner states a goal in words
+  and a session holding only the routed verbs records it, with no file written: `wayline objective add` takes the
+  measure field by field (`--metric`, `--direction`, `--target`, `--split`, `--eval-command`, `--min-seeds`) as well
+  as `--measure <file>`, and the new `wayline objective goal <O>` gives an open objective without a measure its goal,
+  so a question and its number stay one objective (refused for a closed objective or a second measure). With no
+  `--sample` the measure is recorded unchecked (`unchecked: true` in `objectives.json`, said in `OBJECTIVES.md`). The
+  conductor checks it on the first seed artifact a ticket of the objective produces: its goal ticket, or a `code`,
+  `experiment`, or `analysis` ticket serving it with no `goal` (a goal given mid-run has none yet), which becomes its
+  goal ticket (`goal.unchecked_goal_of`). A command that prints the metric there makes the goal checked (`objective`
+  `by: code`) and keep-if-better judges the ticket. One that exits non-zero, is killed, or prints no number takes
+  the measure off and opens one human-only decision ticket (`objectives.send_back`) saying which, with the artifact
+  and the end of the command's output, pausing the goal's other tickets; the ticket is held under it, `blocked` and
+  unintegrated, and the answer reopens it, so its next attempt is judged by keep-if-better when the owner gave the
+  goal a measure again and integrated as any other ticket when not. The `wayline` skill's routing table and setup
+  reference name the new form, and the dashboard's chat may run it. On the toy's live setup (ticket 122) the owner
+  had to write `owner/measure.json` and train a sample by hand, and the goal became a second objective.
 - A worker runs the project's own command form (ticket 133; Implementation Decisions 3, 4, and 7). A worker's session
   gets the project's import path in its variables: `objectives.import_path` reads the `PYTHONPATH=` entries the
   measures' `eval_command` assign in front, and `worker.session_env` puts them on `PYTHONPATH`
