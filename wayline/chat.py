@@ -87,10 +87,6 @@ CARD_FIELDS = {
     "compile": (("venue",), ()),
 }
 _VENUE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")  # a slug of the harness's guidelines/
-# A confirmed command whose irreversible part arrives on stdin, so no word of the command line says it: making the
-# code repository public through `intake --from -`, which the setup also uses for everything else. The command line
-# lets it through and `code_repository.make_public` refuses it under `WAYLINE_CHAT`.
-STDIN_CONFIRMED = ("intake --from -",)
 
 # The read tools, each scoped to the project (`./**`, the session's working directory) and to the skill's own files where
 # they are, since the project's `.claude/skills/wayline` is a link into the harness: a session reads nothing else.
@@ -111,6 +107,14 @@ SYSTEM_PROMPT = """You are the dashboard's chat for this wayline project: the ow
 Follow the `wayline` skill. When it is not loaded already, read `.claude/skills/wayline/SKILL.md` first, and its
 reference files when it says to. Its routing table names the only `wayline` verbs you run, each with `--project .`.
 You have read tools on the project and those verbs: no edits, no other command, no web.
+
+A JSON object a verb takes (a drafted ticket, the front matter) is the verb's own argument in single quotes, never a
+heredoc. Inside those quotes a bare ' ends the quoting and the command is refused, so the owner's own words go in the
+verb's double-quoted flag (a drafted ticket's origin is --origin "<their words>"), and any other apostrophe in the
+JSON is written \\u0027. A refused command was refused for its form (a bare apostrophe, a heredoc, a pipe), never
+because its verb is not allowed: every verb of the routing table outside its confirm rows is yours to run. Fix the
+form and run it again; never reword the owner to get around it, never tell the owner a verb is not allowed, and
+never ask them to widen the chat's permissions.
 
 A verb the routing table marks **confirm** you never run, whoever asks: starting the run, a consolidation, the paper
 order, a compilation for another venue, the stopping rule or a budget, making the code repository public. Return it as a card instead, and the
@@ -180,10 +184,23 @@ def allowed_tools(harness_root=HARNESS_ROOT):
     return reads + ["Bash(wayline %s:*)" % command for command in chat_commands(harness_root)]
 
 
+def _extends(command, shorter):
+    """Whether the routed `command` is `shorter` with more words after it: `paper front` extends `paper`."""
+    words, prefix = command.split(), shorter.split()
+    return len(words) > len(prefix) and words[:len(prefix)] == prefix
+
+
+def _overridden(command, harness_root):
+    """Whether a verb the chat runs extends the confirmed `command`, so a rule naming `command` would name that verb too:
+    the bare `paper` (its card) is confirmed, and `paper front` and `paper choose` are the chat's (ticket 126)."""
+    return any(_extends(allowed, command) for allowed in chat_commands(harness_root))
+
+
 def denied_tools(harness_root=HARNESS_ROOT):
-    """`DISALLOWED`, then one deny rule per confirmed command a command line names."""
+    """`DISALLOWED`, then one deny rule per confirmed command, except one a chat verb extends: a deny rule matches by
+    prefix, so `Bash(wayline paper:*)` would refuse `wayline paper front` too. `refusal` still refuses that command."""
     return list(DISALLOWED) + ["Bash(wayline %s:*)" % command for command in confirmed_commands(harness_root)
-                               if command not in STDIN_CONFIRMED]
+                               if not _overridden(command, harness_root)]
 
 
 def chat_request(project, prompt, run_dir, harness_root=HARNESS_ROOT):
@@ -791,11 +808,13 @@ def refusal(argv, harness_root=HARNESS_ROOT, project=None):
     it does not name is no chat session's, and a verb acts on the chat's own `project` alone, named with `--project`
     (the active project may be another). The command calls it under `WAYLINE_CHAT`, with `WAYLINE_PROJECT`."""
     words = _words(list(argv))
+    named = [command for command in chat_commands(harness_root) if _names(command, words)]
     for command in confirmed_commands(harness_root):
-        if command not in STDIN_CONFIRMED and _names(command, words):
+        # A confirmed command the line names is a card's, unless a chat verb the line names extends it (`paper front`).
+        if _names(command, words) and not any(_extends(allowed, command) for allowed in named):
             return ("`wayline %s` is confirmed by the owner first: in the dashboard's chat it is a card the owner confirms, "
                     "never a command the session runs" % command)
-    if not any(_names(command, words) for command in chat_commands(harness_root)):
+    if not named:
         return "`wayline %s` is no verb the dashboard's chat runs: its routing table names them" % (words[0] if words else "")
     if project is not None:
         named = _named_project(words)

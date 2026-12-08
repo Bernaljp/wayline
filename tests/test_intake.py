@@ -292,6 +292,20 @@ class SpecOnStdinTest(IntakeTestCase):
         self.assertEqual(harness["budgets"]["gpu_hours"], 2)
         self.assertEqual([reference.value for reference in read_intake(self.project)], ["10.1038/s41586-020-2649-2"])
 
+    def test_a_spec_given_inline_to_from_writes_the_intake(self):
+        """Ticket 126: under `dontAsk` a heredoc is refused, so the session hands the spec as `--from`'s value."""
+        spec = {"intent": "does it help? the owner's words", "autonomy": "interactive", "human_only": ["methods"]}
+        code, _, err = run("--project", str(self.project), "--from", json.dumps(spec))
+        self.assertEqual(code, 0, err)
+        harness = read_harness(self.project)
+        self.assertEqual((harness["autonomy"], harness["human_only"]), ("interactive", ["objective", "data", "methods"]))
+        self.assertIn("the owner's words", self.intake_md())
+
+    def test_a_budget_in_the_spec_is_sent_to_setups_fifth_question(self):
+        code, _, err = run("--project", str(self.project), "--from", json.dumps({"intent": "x", "gpu_hours": 4, "wallclock_hours": 12}))
+        self.assertEqual(code, 2)
+        self.assertIn("wayline switch --budget", err)
+
     def test_a_spec_with_a_field_intake_does_not_know_is_refused(self):
         code, _, err = run("--project", str(self.project), "--from", "-", stdin=json.dumps({"intent": "x", "deadline": "soon"}))
         self.assertEqual(code, 2)

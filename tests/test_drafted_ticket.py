@@ -58,6 +58,37 @@ class DraftedTicketTest(ProjectTestCase):
         [created] = self.events("ticket_created")
         self.assertEqual((created["payload"]["ticket"], created["payload"]["proposed_by"]), (1, "human"))
 
+    def test_a_draft_given_inline_as_the_argument_is_placed_as_one_on_stdin_is(self):
+        """Ticket 126: under `dontAsk` a heredoc is refused, so the session hands the draft as the verb's argument."""
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err), unittest.mock.patch("sys.stdin", io.StringIO("")):
+            code = cli.main(["ticket", "add", json.dumps(draft(title="The owner's CSV export")), "--project", str(self.project)])
+        self.assertEqual(code, 0, err.getvalue())
+        [ticket] = read_tickets(self.project)
+        self.assertEqual((ticket["id"], ticket["title"]), (1, "The owner's CSV export"))
+        self.assertIn("Ticket 1", out.getvalue())
+
+    def test_the_owners_words_go_in_their_own_flag_so_an_apostrophe_needs_no_escape(self):
+        """Ticket 126's live check: a session copies the owner's apostrophe into the single-quoted JSON, which the shell
+        cannot parse, so the origin, the owner's words, has a double-quoted flag of its own."""
+        value = draft()
+        del value["origin"]
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = cli.main(["ticket", "add", json.dumps(value), "--origin", "the owner, in the conversation: \"I'd like it as a CSV\"",
+                             "--project", str(self.project)])
+        self.assertEqual(code, 0, err.getvalue())
+        [ticket] = read_tickets(self.project)
+        self.assertEqual(ticket["origin"], "the owner, in the conversation: \"I'd like it as a CSV\"")
+
+    def test_an_inline_draft_that_is_not_json_is_refused_and_nothing_is_written(self):
+        err = io.StringIO()
+        with redirect_stdout(io.StringIO()), redirect_stderr(err):
+            code = cli.main(["ticket", "add", '{"title": "half', "--project", str(self.project)])
+        self.assertEqual(code, 1)
+        self.assertIn("not JSON", err.getvalue())
+        self.assertEqual(read_tickets(self.project), [])
+
     def test_a_draft_naming_research_is_refused_and_nothing_is_written(self):
         code, _, err = self.add(draft(touches=["research/OBJECTIVES.md"]))
         self.assertEqual(code, 1)

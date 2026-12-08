@@ -8,7 +8,10 @@ after setup, so setup ends only when every question is answered, or left for lat
 
 You do not write the record: the verbs do, because the ledger is the only writer of `research/`. Your work is the
 reading, the looking up, the asking, and turning what the owner says into the verbs. Run each command from the
-project root with `--project .`, on its own, and read what it wrote back to the owner in one line with its id.
+project root with `--project .`, on its own, and read what it wrote back to the owner in one line with its id. Every
+answer goes in through a verb: a JSON object a verb takes is its own argument in single quotes (the owner's own words
+in the verb's double-quoted flag, any other apostrophe in the JSON written `\u0027`), never a heredoc, a redirection,
+or a file you write or ask the owner to save, all of which the session's permission rules refuse.
 
 **How to ask.** Ask the ten setup questions below in their order. Head each one `Setup N/10: <what it settles>`,
 give your recommended answer with its reason, and ask it as one question where this file says one: one message,
@@ -24,8 +27,8 @@ Methods or a supplement, a spreadsheet, a referee report or an editor's letter, 
 needs tidying first. Take references as bare identifiers (a DOI, an arXiv id, an exact title), the owner's plan as
 the plan, and a collaborator's list of experiments as a critique.
 
-A file you ask the owner to save for a verb to read (a measure, a sample artifact, an intake spec) goes under the
-project's `owner/`, which `init` ignores. Never ask the owner to run git: every verb that writes `harness.json`
+A file the owner hands over for a verb to read (a measure, a sample artifact) goes under the project's `owner/`,
+which `init` ignores; never ask the owner to write one the verbs take in words. Never ask the owner to run git: every verb that writes `harness.json`
 commits it, and a run refused for a change outside `research/` names each path and the one command that commits it.
 
 `wayline intake` writes `research/INTAKE.md` (intent, references, data, code, constraints, autonomy, radius, and
@@ -51,26 +54,18 @@ goes in as the clone (`--clone`) and is absorbed into `code/` with its history; 
 on goes in as code (`--repo`), pinned to its commit. The code repository's shape and remote are setup's seventh
 question.
 
-Then write it. With the owner in the conversation, the answers go in as one JSON spec on stdin:
+Then write it, once: the answers go in as one JSON spec, `--from`'s own value in single quotes, with the owner's
+paragraph in `--intent`'s double quotes, where an apostrophe needs nothing:
 
 ```bash
-wayline intake --from - --project . <<'EOF'
-{"intent": "the owner's paragraph", "plan": "plan.md",
- "references": ["arXiv:1706.03762", "10.1038/s41592-019-0686-2", "papers/model.pdf"],
- "data": ["data/expression.csv", "split_b is held out and never leaves this machine"],
- "code": ["../baseline-models"], "clone": "../analysis",
- "constraints": ["no GPU before October"],
- "autonomy": "checkpoints", "radius": "moderate", "model_fallback": "ask", "ladder_changes": "ask",
- "human_only": ["concern: a decision that sorts a concern after setup"]}
-EOF
+wayline intake --from '{"plan": "plan.md", "references": ["arXiv:1706.03762", "10.1038/s41592-019-0686-2", "papers/model.pdf"], "data": ["data/expression.csv", "split_b is held out and never leaves this machine"], "code": ["../baseline-models"], "clone": "../analysis", "constraints": ["no GPU before October"], "autonomy": "checkpoints", "radius": "moderate", "model_fallback": "ask", "ladder_changes": "ask", "human_only": ["concern: a decision that sorts a concern after setup"]}' --intent "the owner's paragraph, as they wrote it" --project .
 ```
 
-Leave out, or set to null, whatever the owner did not say; the verb writes "not stated" rather than a guess. Keep
-the spec: an intake run again rewrites `INTAKE.md` from the spec it is given, so the seventh question sends the same
-spec again with `code_repository` added. When nobody is there to approve a heredoc, pass the same answers as plain
-options (`wayline intake --intent "..." --reference "..." --autonomy checkpoints --model-fallback ask
---ladder-changes ask --human-only concern`). Read
-`research/INTAKE.md` back and say what you assumed; an assumption the owner should see goes into the constraints as
+Leave out, or set to null, whatever the owner did not say; the verb writes "not stated" rather than a guess. The
+budgets are not in it (setup's fifth question records them), and neither are the code repository nor the paper order:
+each later answer has a verb of its own, so the spec is never sent again. The same answers also go in as plain options
+(`wayline intake --intent "..." --reference "..." --autonomy checkpoints --model-fallback ask --ladder-changes ask
+--human-only concern`). Read `research/INTAKE.md` back and say what you assumed; an assumption the owner should see goes into the constraints as
 a line beginning `Assumed:`.
 
 What the owner wants answered is recorded as it is said, each as a command of its own, and read back with its id:
@@ -184,7 +179,8 @@ owner's.
 Ask in one question when the run ends and what it may spend, with a recommendation: the stopping rule
 (`objectives`, the default, ends the run when no objective is open; a list of objective ids when those are closed;
 `frontier` when no work is left), and the budgets, `wallclock_hours` counted from the end of setup and `gpu_hours`
-as each job's hours times the GPUs it held (`none` for no limit). Record each:
+as each job's hours times the GPUs it held (`none` for no limit). Record each, the default included: an answer equal
+to the current setting is journaled as the owner's all the same.
 
 ```bash
 wayline switch --stop-when objectives --project .
@@ -228,9 +224,16 @@ Ask in one question the code repository's shape, remote, visibility, and license
 method with its own maintained package a pinned dependency; or `reproducibility`: scripts, helpers, and the
 environment alone), its `license` (the inherited one by default), and its remote: a new private GitHub repository
 by default, or `remote: owner/name` when the owner says wayline may take over their own (`confirm_public: true`
-once, if it is public). It stays private until the owner says `visibility: public`, which is their word only and on
-the irreversible list: confirm it first. Record it by sending the intake's spec again with `code_repository` added:
-`wayline intake --from - --project .`, the same spec plus `"code_repository": {"shape": "package", "license": "MIT"}`.
+once, if it is public). It stays private until the owner says public, which is their word only and on the
+irreversible list: confirm it first. Record the answer with a flag for each part the owner gave; the first answer
+names the shape, and it creates the private repository:
+
+```bash
+wayline switch --code-shape package --code-license MIT --project .
+```
+
+The owner's own repository is `--code-remote <owner/name>` (with `--confirm-public` on their word when it is public),
+and making it public, once confirmed, is `wayline switch --code-visibility public --project .`.
 
 When the answer makes the project keep `code/` and a cut ticket writes code outside it, send the graph back:
 `wayline plan revise "code tickets write under code/" --project .`, then `wayline plan --cut-only --project .`.
@@ -243,9 +246,13 @@ as `nature-methods`). The decider judges only at the stopping rule's own ends, a
 drawings, and only once code's checks pass (no objective the rule names open, the last kill argument passed or its
 scope-downs done, no main-text gap in the outline, every changed result drawn, and at a start midway "Do the inherited
 results hold?" answered); then it orders the paper or writes why not, and every choice it makes is listed under
-"Decided for you". Record the answer by sending the intake's spec again with `paper_order` added: `wayline intake
---from - --project .`, the same spec plus `"paper_order": {"decider": true, "venue": null}` (or `false`, or the venue's
-slug). Under the other autonomies the owner orders the paper, so say in one line that this question is not theirs to
+"Decided for you". Record the answer, the venue `none` when there is none:
+
+```bash
+wayline switch --paper-decider yes --paper-venue none --project .
+```
+
+Under the other autonomies the owner orders the paper, so say in one line that this question is not theirs to
 answer now.
 
 ## Setup 9/10: the front matter
@@ -253,12 +260,10 @@ answer now.
 Ask in one question for the front matter, at every autonomy: the authors and their affiliations, the corresponding
 author, the acknowledgments, the funding, and the competing interests. It may be left for later: it is needed only at
 the paper order, which marks what is not yet given as a placeholder, and the order's card lists it. Record what the
-owner gives as one JSON object (paper.md shows its fields):
+owner gives as one JSON object, the verb's own argument (paper.md shows its fields):
 
 ```bash
-wayline paper front - --project . <<'EOF'
-{"authors": [{"name": "Ada Lovelace", "affiliations": ["Analytical Engines Ltd"], "corresponding": true}]}
-EOF
+wayline paper front '{"authors": [{"name": "Ada Lovelace", "affiliations": ["Analytical Engines Ltd"], "corresponding": true}]}' --project .
 ```
 
 ## Setup 10/10: the important unresolved references

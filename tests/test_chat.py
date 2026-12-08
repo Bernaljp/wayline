@@ -188,7 +188,8 @@ class LaunchRequestTest(ChatCase):
         skill = "/%s/**" % (HARNESS_ROOT / "skills" / "wayline").resolve()
         self.assertEqual(reads[3:], ["Read(%s)" % skill, "Grep(%s)" % skill, "Glob(%s)" % skill], "and on the skill's own files")
         self.assertTrue(bash and all(tool.startswith("Bash(wayline ") and tool.endswith(":*)") for tool in bash), bash)
-        for verb in ("status", "objective add", "objective goal", "answer", "mark", "passage add --section", "ticket add", "switch --autonomy", "intake"):
+        for verb in ("status", "objective add", "objective goal", "answer", "mark", "passage add --section", "ticket add", "switch --autonomy", "intake",
+                     "switch --code-shape", "switch --paper-decider", "paper front", "paper choose"):
             self.assertIn("Bash(wayline %s:*)" % verb, request.allowed_tools)
         for tool in ("Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch", "mcp__*", "Agent"):
             self.assertNotIn(tool, request.allowed_tools)
@@ -200,7 +201,8 @@ class LaunchRequestTest(ChatCase):
 
     def test_no_confirmed_verb_is_allowed_and_each_is_denied_by_name(self):
         request = self.request()
-        for verb in ("paper --yes", "consolidate", "run --detach", "switch --stop-when", "switch --budget", "promote skill"):
+        for verb in ("paper --yes", "consolidate", "run --detach", "switch --stop-when", "switch --budget", "promote skill",
+                     "switch --code-visibility public"):
             with self.subTest(verb=verb):
                 self.assertNotIn("Bash(wayline %s:*)" % verb, request.allowed_tools)
                 self.assertIn("Bash(wayline %s:*)" % verb, request.disallowed_tools)

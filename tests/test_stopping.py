@@ -226,8 +226,24 @@ class SwitchTest(ProjectTestCase):
         self.assertEqual(read_harness(self.project)["stop_when"], ["O1"])
         self.assertEqual(self.controls()[-1], {"command": "stop_when", "args": {"stop_when": ["O1"], "from": "objectives"},
                                                "by": "cli"})
-        self.assertFalse(stopping.set_stop_when(self.project, ["O1"])["changed"])
-        self.assertEqual(len(self.controls()), 1)
+
+    def test_the_owners_answer_equal_to_the_rule_is_journaled_and_written(self):
+        """Ticket 126: setup's fifth answer reaches the ledger even when it is the default, which harness.json did not hold."""
+        self.assertNotIn("stop_when", read_harness(self.project))
+        report = stopping.set_stop_when(self.project, "objectives")
+        self.assertEqual((report["from"], report["to"], report["changed"]), ("objectives", "objectives", False))
+        self.assertEqual(read_harness(self.project)["stop_when"], "objectives")
+        self.assertEqual(self.controls(), [{"command": "stop_when", "args": {"stop_when": "objectives", "from": "objectives"},
+                                            "by": "cli"}])
+        stopping.set_stop_when(self.project, "objectives")
+        self.assertEqual(len(self.controls()), 2, "each answer the owner gives is journaled")
+
+    def test_the_verb_says_the_rule_stays_and_is_recorded(self):
+        code, out, err = run("switch", "--stop-when", "objectives", "--project", str(self.project))
+        self.assertEqual(code, 0, err)
+        self.assertIn("stays", out)
+        self.assertNotIn("already", out)
+        self.assertEqual([payload["command"] for payload in self.controls()], ["stop_when"])
 
     def test_a_list_naming_an_objective_the_project_does_not_hold_is_refused(self):
         with self.assertRaisesRegex(ProjectError, "O7"):

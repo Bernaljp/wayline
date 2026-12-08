@@ -19,15 +19,15 @@ What to build:
 
 **Blocked by:** None - can start immediately.
 
-**Status:** ready-for-agent
+**Status:** done
 
 **GitHub:** [#333](https://github.com/Bernaljp/wayline/issues/333) (mirror; the local file is the source)
 
 **Milestone:** after M8 (v1.1.x). **Spec:** Implementation Decision 17 (talking with the project: setup, at every autonomy; the stopping rule), 1 (the verb table), 12 (fixtures); ticket 109; ticket 122's live record.
 
-- [ ] Each of setup's ten answers is recorded by a command that runs under `dontAsk` with `Bash(wayline *)` only; a test runs every command the setup reference names through the chat's own permission rules.
-- [ ] The chat records a request for work with `ticket add` under its own permission rules; checked live once and recorded.
-- [ ] Setup 7 and 8 are recorded without the intake spec being sent again.
-- [ ] `switch --stop-when` with the current value journals the owner's answer and writes `harness.json`.
-- [ ] The verb table changes in the same commit as the code.
+- [x] Each of setup's ten answers is recorded by a command that runs under `dontAsk` with `Bash(wayline *)` only; a test runs every command the setup reference names through the chat's own permission rules.
+- [x] The chat records a request for work with `ticket add` under its own permission rules; checked live once and recorded.
+- [x] Setup 7 and 8 are recorded without the intake spec being sent again.
+- [x] `switch --stop-when` with the current value journals the owner's answer and writes `harness.json`.
+- [x] The verb table changes in the same commit as the code.
 - [ ] `python -m unittest` passes.

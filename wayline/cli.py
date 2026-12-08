@@ -56,10 +56,10 @@ VERBS = [
     Verb("rerun", "rerun <id> [--fresh]", "journal a control event rerunning a ticket", "controls", lazy("wayline.project", "rerun_command")),
     Verb("status", "status [--project <path>] [--json]", "print the frontier, running tickets and jobs, open decisions, the window, the goal, the last events", "views", lazy("wayline.project", "status_command")),
     Verb("answer", "answer <id> \"<text>\" [--rationale \"<why>\"]", "answer a decision ticket from the command line or a session", "views", lazy("wayline.project", "answer_command")),
-    Verb("switch", "switch <path> | --autonomy <level> | --fallback auto|ask|wait | --ladder auto|ask | --stop-when objectives|frontier|<ids> | --budget <name>=<hours>|none | --environment shared|conda|venv|container | --plotting matplotlib|altair|ggplot2 | --stop-at f --cheap-at f", "make another project the active one, or set its autonomy, its fallback consent, its ladder consent, its stopping rule, a budget, its environment, its plotting library, or its pacing thresholds", "views", lazy("wayline.project", "switch_command")),
+    Verb("switch", "switch <path> | --autonomy <level> | --fallback auto|ask|wait | --ladder auto|ask | --stop-when objectives|frontier|<ids> | --budget <name>=<hours>|none | --environment shared|conda|venv|container | --plotting matplotlib|altair|ggplot2 | --stop-at f --cheap-at f | --code-shape package|reproducibility [--code-license <spdx>] [--code-remote <owner/name> [--confirm-public]] [--code-visibility private|public] | --paper-decider yes|no [--paper-venue <slug>|none]", "make another project the active one, or set its autonomy, its fallback consent, its ladder consent, its stopping rule, a budget, its environment, its plotting library, its pacing thresholds, its code repository, or who orders its paper under autonomous and for which venue", "views", lazy("wayline.project", "switch_command")),
     Verb("objective", "objective add \"<question>\" [--measure <file> | --metric <m> --direction up|down --eval-command \"<command>\" [--target <n>] [--split <s>] [--min-seeds <n>]] [--sample <artifact>] | goal <O> --measure <file> | --metric <m> --direction up|down --eval-command \"<command>\" [--target <n>] [--split <s>] [--min-seeds <n>] [--sample <artifact>] | answer|park|drop|reframe|reopen <O> ...", "record an objective, a question the research answers, a goal with a measure (checked on the sample artifact, or unchecked until the first artifact a ticket of it produces); give an open objective its goal; or change one on the owner's word", "views",
          lazy("wayline.objectives", "objective_command")),
-    Verb("ticket", "ticket add [<draft.json>|-]",
+    Verb("ticket", "ticket add [<draft.json>|-|'<json>'] [--origin \"<the owner's words>\"]",
          "place one ticket a conversation drafted for work the owner asked for: checked as the planner's are (schema, touch set, "
          "never research/, a criterion failing at the base commit), assigned, written, and placed in the graph (the conversation calls it)",
          "views", lazy("wayline.drafts", "ticket_command")),
@@ -116,7 +116,7 @@ VERBS = [
     Verb("guidelines", "guidelines build|check", "build the venue guidelines, or run the seven checks on a draft", "builders", lazy("wayline.guidelines", "build_command")),
     Verb("docs", "docs init|env|build [--theme t] [--offline]", "the documentation site: choose the theme once and lay out the skeleton, install Sphinx in the project's environment, build and check it", "builders",
          lazy("wayline.docs", "docs_command")),
-    Verb("paper", "paper [--yes] [--for <slug>] [--json] | front - | compile <slug> [--yes] | builds more|keep|objectives | choose <part>-<n>", "the paper order: without --yes its card, the readiness list and the cost, with no model call; with --yes the order, which rests the run, draws the changed results, asks its batch, composes research/paper/ from the outline and the sections, gates each build (at most three), and compiles it plainly and for the venue --for names; front records the front matter; compile compiles the current version for another venue, behind its card; builds is the owner's choice after a paper not passed; choose puts one of the alternatives in its part, free; nothing is submitted", "builders",
+    Verb("paper", "paper [--yes] [--for <slug>] [--json] | front '<json>'|<file>|- | compile <slug> [--yes] | builds more|keep|objectives | choose <part>-<n>", "the paper order: without --yes its card, the readiness list and the cost, with no model call; with --yes the order, which rests the run, draws the changed results, asks its batch, composes research/paper/ from the outline and the sections, gates each build (at most three), and compiles it plainly and for the venue --for names; front records the front matter; compile compiles the current version for another venue, behind its card; builds is the owner's choice after a paper not passed; choose puts one of the alternatives in its part, free; nothing is submitted", "builders",
          lazy("wayline.paper", "paper_command")),
     Verb("report", "report [--offline] [--verify]", "render REPORT.md, the general report, from the ledger by code alone, lint every claim, and sample the claims for the verifier", "builders", lazy("wayline.provenance", "report_command")),
     Verb("tools", "tools install [<name>] [--marker] [--mineru] [--grobid] [--dry-run] [--yes | --decision <id>] [--change] [--at <path>] | show [--json] | run <name> -- <args> | package <python|r|julia|octave> <name>... | needs [--json]", "install the harness's tools under ~/.wayline/tools/ and record each in tools.json, a project's tool after a yes, or licensed software where the owner put it; show the record; run a recorded tool by its absolute path and environment; install a project's packages with no ask; print the setup question of the tools the planned work lacks", "tools",
@@ -188,6 +188,22 @@ def parse_args(parser, args):
         return parser.parse_args(args), None
     except SystemExit as stop:
         return None, (stop.code if isinstance(stop.code, int) else 2)
+
+
+def json_text(source, stdin=None):
+    """The JSON text a verb's `<file>|-|'<json>'` argument names: stdin for `-` (or nothing), the argument itself when it
+    is a JSON object, else the file's text (ticket 126).
+
+    A session under `dontAsk` is refused a heredoc, which is no plain command, so the conversation hands a JSON object
+    as the verb's own argument; a terminal still pipes one in with `-` or names a file. Raises `OSError` for a file that
+    cannot be read.
+    """
+    if source in (None, "-"):
+        return (stdin if stdin is not None else sys.stdin).read()
+    if str(source).lstrip().startswith("{"):
+        return str(source)
+    from pathlib import Path
+    return Path(source).expanduser().read_text(encoding="utf-8")
 
 
 def lookup(name):

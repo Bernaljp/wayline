@@ -40,7 +40,7 @@ from pathlib import Path
 from typing import Optional
 
 from wayline import code_repository
-from wayline.cli import parse_args
+from wayline.cli import json_text, parse_args
 from wayline.dossier import EPRINT_HEAD, PDF_HEAD
 from wayline.jsonschema import ValidationError, check, load_schema
 from wayline.ledger import Ledger
@@ -511,6 +511,10 @@ def normalize_spec(raw):
     if stale:
         raise IntakeError("the spec carries %s; %s" % (", ".join(stale), GOAL_ELSEWHERE))
     unknown = sorted(set(raw) - set(SPEC_FIELDS))
+    if set(unknown) & set(BUDGET_FIELDS):
+        # A spec drafted with the budgets at its top level (ticket 126): they are setup's fifth question, each its own switch.
+        raise IntakeError("the spec carries %s: the budgets are setup's fifth question, each recorded with wayline switch "
+                          "--budget <name>=<hours>|none (or the spec's budgets object)" % ", ".join(sorted(set(unknown) & set(BUDGET_FIELDS))))
     if unknown:
         raise IntakeError("intake does not know the field(s) %s; it takes %s" % (", ".join(unknown), ", ".join(SPEC_FIELDS)))
     spec = {}
@@ -957,7 +961,7 @@ def intake_command(args, stdin=None):
     parser.add_argument("--wallclock-hours", type=float, help="the wall-clock budget, counted from the end of setup; spent, it ends the run")
     parser.add_argument("--human-only", action="append", default=[], metavar="CLASS[: WHAT IT COVERS]",
                         help="a decision class the decider never resolves; objective and data always are")
-    parser.add_argument("--from", dest="spec", metavar="FILE", help="the whole intake as one JSON spec, or - for stdin")
+    parser.add_argument("--from", dest="spec", metavar="FILE", help="the whole intake as one JSON spec: the object itself, a file, or - for stdin")
     parser.add_argument("--project", help="the project; the active one by default")
     options, code = parse_args(parser, args)
     if options is None:
@@ -1019,13 +1023,14 @@ def _flag_fields(options):
 
 def _load_json(source, stdin, flag):
     try:
-        text = stdin.read() if source == "-" else Path(source).expanduser().read_text(encoding="utf-8")
+        text = json_text(source, stdin)
     except OSError as failure:
         raise IntakeError("%s %s cannot be read: %s" % (flag, source, failure.strerror)) from None
     try:
         return json.loads(text)
     except ValueError as failure:
-        raise IntakeError("%s %s is not JSON: %s" % (flag, source, failure)) from None
+        shown = "the spec given" if str(source).lstrip().startswith("{") else source
+        raise IntakeError("%s %s is not JSON: %s" % (flag, shown, failure)) from None
 
 
 def _refuse(message):

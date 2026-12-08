@@ -20,7 +20,7 @@ import sys
 from pathlib import Path
 
 from wayline import HARNESS_ROOT, plan, registry
-from wayline.cli import parse_args
+from wayline.cli import json_text, parse_args
 from wayline.ledger import Ledger, LedgerError
 from wayline.project import ProjectError, find_project
 
@@ -65,7 +65,7 @@ def add_drafted(project, draft, *, harness_root=HARNESS_ROOT, timeout_s=None):
 
 
 def _read_draft(source):
-    text = sys.stdin.read() if source in (None, "-") else Path(source).read_text(encoding="utf-8")
+    text = json_text(source)
     try:
         return json.loads(text)
     except ValueError as failure:
@@ -73,7 +73,8 @@ def _read_draft(source):
 
 
 def ticket_command(args):
-    """`wayline ticket add [<draft.json>|-] [--project <path>]`: the conversation's verb for a drafted ticket."""
+    """`wayline ticket add [<draft.json>|-|'<json>'] [--origin "<the owner's words>"] [--project <path>]`: the conversation's
+    verb for a drafted ticket."""
     parser = argparse.ArgumentParser(
         prog="wayline ticket",
         description="place one ticket a conversation drafted for work the owner asked for: checked as the planner's are, "
@@ -82,13 +83,19 @@ def ticket_command(args):
     add = subparsers.add_parser("add", help="check a drafted ticket and place it in the graph")
     add.add_argument("draft", nargs="?", default="-",
                      help="the draft as JSON, one ticket in the planner's shape (title, kind, difficulty, blocked_by as #<id>, "
-                          "touches, acceptance, objectives, context_pack, origin, demo); - or nothing reads stdin")
+                          "touches, acceptance, objectives, context_pack, origin, demo), given as the argument itself, "
+                          "or a file; - or nothing reads stdin")
+    add.add_argument("--origin", help="the draft's origin, the owner's words as they said them, in place of the draft's own: "
+                                      "double-quoted on the command line, so an apostrophe needs no escape (ticket 126)")
     add.add_argument("--project", help="the project; the active one by default")
     options, code = parse_args(parser, args)
     if options is None:
         return code
     try:
-        outcome = add_drafted(find_project(options.project), _read_draft(options.draft))
+        draft = _read_draft(options.draft)
+        if options.origin is not None and isinstance(draft, dict):
+            draft = dict(draft, origin=options.origin)
+        outcome = add_drafted(find_project(options.project), draft)
     except DraftError as failure:
         print("wayline ticket: %s" % failure, file=sys.stderr)
         for line in failure.failures:
