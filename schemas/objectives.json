@@ -47,7 +47,7 @@
       "type": "object",
       "required": ["metric", "direction", "target", "held_out_split", "eval_command", "baseline", "dataset_or_split", "min_seeds"],
       "additionalProperties": false,
-      "description": "what lets code read a goal's progress; it stands only when its eval_command printed the metric on a sample artifact",
+      "description": "what lets code read a goal's progress; it stands once its eval_command printed the metric on a sample artifact, or, stated with no sample yet, unchecked until code runs it on the first artifact a ticket of the goal produces (ticket 125)",
       "properties": {
         "metric": {"type": "string", "pattern": "\\S", "description": "the name the eval command prints the value under"},
         "direction": {"type": "string", "enum": ["up", "down"], "description": "up when a larger value is better"},
@@ -74,7 +74,8 @@
           ]
         },
         "dataset_or_split": {"type": ["string", "null"], "description": "the data the metric is computed on (descriptive)"},
-        "min_seeds": {"type": ["integer", "null"], "minimum": 1, "description": "the seeds keep-if-better needs for this goal, down to 1 for a deterministic computation; null takes policy.goal.min_seeds"}
+        "min_seeds": {"type": ["integer", "null"], "minimum": 1, "description": "the seeds keep-if-better needs for this goal, down to 1 for a deterministic computation; null takes policy.goal.min_seeds"},
+        "unchecked": {"type": "boolean", "enum": [true], "description": "present only while no artifact has shown the eval_command prints the metric: code checks it on the first artifact a goal ticket produces, and drops this key, or takes the measure off and asks the owner (ticket 125)"}
       }
     }
   }

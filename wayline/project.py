@@ -30,7 +30,7 @@ from wayline.ledger import (
     ACCEPTANCE, CONTROL, DECISION, PAUSED, SWITCHED, TICKET_LAUNCHED, TICKET_NEEDS_HUMAN, TICKET_RESULT, UNPAUSED, VERDICT, Ledger, atomic_write,
     conductor_holder, now_ts,
 )
-from wayline.pacing import ALWAYS, ASK, AUTO, CONSENTS, FABLE, WAIT, ask_choice, ask_falls_back, ask_hours, epoch, family, iso, thresholds
+from wayline.pacing import ALWAYS, ASK, AUTO, CONSENTS, FABLE, LOGIN, WAIT, ask_choice, ask_falls_back, ask_hours, epoch, family, iso, thresholds
 from wayline.resources import (
     LIVE_JOB_STATUSES, ResourceError, render_resources, snapshot as resources_snapshot,
 )
@@ -1032,6 +1032,7 @@ def window_status(events, harness=None, view=None, policy=None):
         "resets_at": pause.get("resets_at"),
         "window": pause.get("window"),
         "utilization": pause.get("utilization"),
+        "reason": pause.get("reason"),  # `login` while the service refuses the login (ticket 128), else None
         "stop_at": stop_at,
         "cheap_at": cheap_at,
     }
@@ -1353,7 +1354,9 @@ def _render_window(window):
     beside the utilizations what they are costing each launch; the hold line of decision 15 follows.
     """
     parts = ["window   %s" % window["action"]]
-    if window["paused"]:
+    if window["paused"] and window.get("reason") == LOGIN:
+        parts.append("paused: the service refused the login")
+    elif window["paused"]:
         parts.append("paused on %s until %s" % (window["window"] or "unknown", window["resets_at"] or "unknown"))
     for key in ("five_hour", "seven_day", "fable"):
         parts.append("%s %s" % (key, "unknown" if window[key] is None else _number(window[key])))
@@ -1854,12 +1857,13 @@ def control(project, command, args=None, by="cli"):
         ticket=ticket if isinstance(ticket, int) and not isinstance(ticket, bool) else None)
 
 
-def steer_ticket(project, command, identifier, by="cli"):
-    """`wayline cancel <id>` and `wayline rerun <id>`: journal the control event for a ticket the project has.
+def steer_ticket(project, command, identifier, by="cli", fresh=False):
+    """`wayline cancel <id>` and `wayline rerun <id> [--fresh]`: journal the control event for a ticket the project has.
 
     The conductor ends the ticket's running worker at its next wave, then parks the ticket (`cancel`) or
-    opens it for a new attempt (`rerun`). A ticket id the project does not have is refused, and nothing is
-    journaled. `by` is `cli`, or `dashboard` for its cancel and rerun actions.
+    opens it for a new attempt (`rerun`). A rerun `fresh` also drops what the ticket's failures raised: they leave
+    the run's count, and it launches at its own difficulty level (ticket 128). A ticket id the project does not have
+    is refused, and nothing is journaled. `by` is `cli`, or `dashboard` for its cancel and rerun actions.
     """
     if command not in ("cancel", "rerun"):
         raise ProjectError("a ticket is steered with cancel or rerun, got %r" % (command,))
@@ -1868,7 +1872,9 @@ def steer_ticket(project, command, identifier, by="cli"):
     project = Path(project).resolve()
     if identifier not in {ticket["id"] for ticket in read_tickets(project)}:
         raise ProjectError("%s has no ticket %d" % (project, identifier))
-    return control(project, command, {"ticket": identifier}, by=by)
+    if fresh and command != "rerun":
+        raise ProjectError("only a rerun is fresh")
+    return control(project, command, dict({"ticket": identifier}, **({"fresh": True} if fresh else {})), by=by)
 
 
 def answer(project, identifier, text, rationale=None, confidence=None, by="cli"):
@@ -2368,13 +2374,16 @@ def cancel_command(args):
 
 
 def rerun_command(args):
-    """`wayline rerun <id>`: the ticket's worker is ended and the ticket opens for a new attempt."""
+    """`wayline rerun <id> [--fresh]`: the ticket's worker is ended and the ticket opens for a new attempt."""
     return _ticket_verb("rerun", args, "rerun a ticket: its worker is ended and the ticket opens for a new attempt")
 
 
 def _ticket_verb(command, args, description):
     parser = _verb_parser(command, description)
     parser.add_argument("id", type=int, help="the ticket")
+    if command == "rerun":
+        parser.add_argument("--fresh", action="store_true",
+                            help="also drop what its failures raised: it launches at its own difficulty level (ticket 128)")
     options, code = parse_args(parser, args)
     if options is None:
         return code
@@ -2382,7 +2391,7 @@ def _ticket_verb(command, args, description):
     if project is None:
         return 1
     try:
-        steer_ticket(project, command, options.id)
+        steer_ticket(project, command, options.id, fresh=getattr(options, "fresh", False))
     except (ProjectError, ValueError, OSError) as failure:
         print("wayline %s: %s" % (command, failure), file=sys.stderr)
         return 1

@@ -9,9 +9,17 @@ objective is never deleted: it is answered, parked, dropped, or reframed (its su
 ## Recording one
 
 Say what you want answered: "I want to know whether the pairwise products help". The session records it and reads
-back `O3`. For a goal, give the measure as a file and a sample artifact: the measure is recorded only once its command
-printed the metric on the sample; otherwise the objective is kept without one and you are told why. A run cannot go
-`autonomous` while no objective is open.
+back `O3`. For a goal, say its number in words: "held-out AUROC of at least 0.82, measured with `src/toy/eval.py`".
+The session records the measure field by field, on the question it measures, so the question and its number stay one
+objective; nobody writes a file. Hand over a measure file or a sample artifact if you have one: a sample is checked
+at once, and a command that prints no number on it keeps the objective without a measure, telling you why. With no
+sample the goal is recorded **unchecked**: code runs its command on the first artifact a ticket of that objective
+produces. If the command fails there, is killed, or prints no number, the measure is taken off and a decision ticket
+tells you which, with the artifact and the command's output, and asks for one that works; that ticket's change waits
+under it and is judged once you answer. A run cannot go `autonomous` while no objective is open. A `PYTHONPATH=` in
+front of a measure's command (`PYTHONPATH=src python3 -m toy.eval`) is the project's import path: every worker's session
+gets it in its variables, and so does every run of its acceptance, so workers run the code as `python3 -m toy.eval` and
+the permission rules admit it.
 
 ## Changing one
 
@@ -54,7 +62,9 @@ under `autonomous` the decider picks replan or answer.
 
 ## Verbs the session runs
 
-`wayline objective add "<question>"` (with `--measure <file> --sample <artifact>` for a goal),
+`wayline objective add "<question>"` (for a goal, with `--metric`, `--direction`, `--target`, `--split`,
+`--eval-command`, and `--min-seeds`, or `--measure <file>`, and `--sample <artifact>` when there is one),
+`wayline objective goal <O>` (the same measure, on an objective already recorded),
 `wayline objective answer`, `wayline objective park`, `wayline objective drop`, `wayline objective reframe`,
 `wayline objective reopen`, `wayline specify --amend <O>`, `wayline mark`, `wayline switch --stop-when <rule>`,
 `wayline switch --budget <name>=<hours>`, and `wayline status` (each goal's best kept value, the rule, and the
