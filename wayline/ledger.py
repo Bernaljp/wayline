@@ -133,6 +133,7 @@ K_RADIUS = "radius"
 K_PID = "pid"
 K_REASON = "reason"
 K_FROM = "from"
+K_FRESH = "fresh"  # a rerun that also drops its kind's raised level for the ticket (`wayline rerun --fresh`, ticket 128)
 K_TO = "to"
 K_FIVE_HOUR = "five_hour"
 K_SEVEN_DAY = "seven_day"
@@ -329,7 +330,7 @@ EVENTS = {
     TICKET_BLOCKED: (K_TICKET, K_PATH),
     TICKET_NEEDS_HUMAN: (K_TICKET, K_QUESTION, K_REASON),
     TICKET_CANCELLED: (K_TICKET, K_BY, K_REASON),
-    TICKET_RERUN: (K_TICKET, K_BY),
+    TICKET_RERUN: (K_TICKET, K_BY, K_FRESH),
     DIFFICULTY_RAISED: (K_KIND, K_FROM, K_TO),
     VERDICT: (K_SUBJECT_KIND, K_SUBJECT, K_VERDICT_TYPE, K_PASS, K_SESSION_ID, K_MODEL, K_FINDINGS, K_RUNG, K_FALLBACK_FROM, K_MODEL_RAN),
     FINDING: (K_ID, K_TICKET, K_TEXT, K_PROVENANCE, K_NEGATIVE, K_HEADING, K_REPLACES, K_OBJECTIVES, K_EVIDENCE, K_REASON,

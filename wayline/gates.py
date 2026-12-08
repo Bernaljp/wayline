@@ -905,18 +905,14 @@ def raise_if_refused(envelope, model, what):
     """Raise `UsageLimited` for a session a usage window stopped without a usable answer (decision 15).
 
     A session the service refused for its login raises it too (ticket 128): it is launched again, fresh, once a
-    login works, never resumed, and the conductor's pause on it names the login.
+    login works, and the conductor's pause on it names the login. The message is `pacing.refusal`'s.
     """
     if envelope.valid:
         return
     limit = pacing.hit_limit(envelope, worker.stderr_of(envelope), time.time(), model=model)
     if limit is None:
         return
-    if limit.login:
-        raise UsageLimited("%s was refused: the service refused the login" % what, limit)
-    window = "Fable's weekly window" if limit.model == pacing.FABLE else "the %s window" % limit.window
-    until = pacing.iso(limit.resets_at) if limit.resets_at is not None else "an unknown time"
-    raise UsageLimited("%s was refused by the usage limit on %s until %s" % (what, window, until), limit)
+    raise UsageLimited("%s: %s" % (what, pacing.refusal(limit)), limit)
 
 
 def _unusable(envelope, code_rule=None, inherited=None, objectives=None, answer_check=None):

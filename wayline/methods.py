@@ -37,7 +37,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from wayline import HARNESS_ROOT, sections
+from wayline import HARNESS_ROOT, pacing, sections
 from wayline.ledger import ledger_for
 from wayline.tools import ToolsError, Tools, failure_line, run_recorded, run_tool
 
@@ -950,9 +950,9 @@ def _read_others(outcome, project, worktree, paths, changed, policy, harness_roo
     except gates.UsageLimited as refused:
         # A closed window is not a reading: the files stay unread and the acceptance fails until they are read.
         outcome.refused = refused
-        outcome.problems.append("the code reading of %s was refused by the usage limit (%s); nothing here is wrong with the "
-                                "work: return the same result, and the files are read once the window allows"
-                                % (", ".join(path for path, _, _ in files), refused))
+        outcome.problems.append("the code reading of %s: %s; nothing here is wrong with the work: return the same "
+                                "result, and the files are read then"
+                                % (", ".join(path for path, _, _ in files), pacing.refusal(refused.limit)))
         return
     except (MethodsError, gates.GateError, ValueError, OSError) as failure:
         outcome.notes.append("the reading of %s could not be taken, so they are %s: %s"

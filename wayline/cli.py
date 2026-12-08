@@ -53,7 +53,7 @@ VERBS = [
     Verb("resume", "resume", "journal a control event the conductor applies at its next wave", "controls", lazy("wayline.project", "resume_command")),
     Verb("stop", "stop [--drain]", "journal a control event the conductor applies at its next wave", "controls", lazy("wayline.project", "stop_command")),
     Verb("cancel", "cancel <id>", "journal a control event cancelling a ticket", "controls", lazy("wayline.project", "cancel_command")),
-    Verb("rerun", "rerun <id>", "journal a control event rerunning a ticket", "controls", lazy("wayline.project", "rerun_command")),
+    Verb("rerun", "rerun <id> [--fresh]", "journal a control event rerunning a ticket", "controls", lazy("wayline.project", "rerun_command")),
     Verb("status", "status [--project <path>] [--json]", "print the frontier, running tickets and jobs, open decisions, the window, the goal, the last events", "views", lazy("wayline.project", "status_command")),
     Verb("answer", "answer <id> \"<text>\" [--rationale \"<why>\"]", "answer a decision ticket from the command line or a session", "views", lazy("wayline.project", "answer_command")),
     Verb("switch", "switch <path> | --autonomy <level> | --fallback auto|ask|wait | --ladder auto|ask | --stop-when objectives|frontier|<ids> | --budget <name>=<hours>|none | --environment shared|conda|venv|container | --plotting matplotlib|altair|ggplot2 | --stop-at f --cheap-at f", "make another project the active one, or set its autonomy, its fallback consent, its ladder consent, its stopping rule, a budget, its environment, its plotting library, or its pacing thresholds", "views", lazy("wayline.project", "switch_command")),

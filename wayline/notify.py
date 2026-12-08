@@ -36,7 +36,7 @@ from pathlib import Path
 from wayline.ledger import NOTIFIED, Ledger
 from wayline.project import HARNESS_JSON, is_project, read_active
 
-__all__ = ["notify", "holds", "held_back", "END_NOTICES", "PAPER_ENDED", "LOGIN_REFUSED", "notify_send_argv", "hermes_argv", "NOTIFY_SEND", "HERMES",
+__all__ = ["notify", "holds", "held_back", "END_NOTICES", "PAPER_ENDED", "notify_send_argv", "hermes_argv", "NOTIFY_SEND", "HERMES",
            "NO_CHANNEL"]
 
 _log = logging.getLogger("wayline.notify")
@@ -60,9 +60,7 @@ LOGIN_ORIGIN = "tick: the login"  # the origin of the tick's login tickets (`tic
 # The notices of a project stuck until the owner acts, which no end notice would ever follow or carry, so they go out
 # under every autonomy as the login's expiry does: the tick could not relaunch the conductor (`tick.RELAUNCH_REFUSED`),
 # and the code repository refused a push the conductor will not try again (`conductor.CODE_PUSH_REJECTED`).
-# The service refusing the login (`LOGIN_REFUSED`, ticket 128) holds the run until the owner signs in again, so it is one too.
-LOGIN_REFUSED = "login_refused"
-STUCK = ("relaunch_refused", "code_push_rejected", LOGIN_REFUSED)
+STUCK = ("relaunch_refused", "code_push_rejected")
 # The notice of a paper order's end, composed or failed (ticket 121): it reaches the owner outside `autonomous`, under
 # `checkpoints` as well, since the owner who ordered the paper waits on it; under `autonomous` the run's end notice
 # carries it.

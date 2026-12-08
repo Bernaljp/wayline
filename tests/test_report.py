@@ -529,7 +529,7 @@ class UsageLimitTest(RunCase):
         self.assertIn("classifier", " ".join(rendered.notes))
         self.assertEqual(read_claims_cache(self.project), {}, "nothing was classified")
         self.assertEqual((rendered.lint.claims, rendered.lint.tagged), (5, 5), "the findings' tags still count them")
-        self.assertIn("seven_day_overage_included", self.text().split("## 1.")[0])
+        self.assertIn("Fable's weekly window refused it", self.text().split("## 1.")[0])
 
 
 # --- the verifier's sample -------------------------------------------------------------------------

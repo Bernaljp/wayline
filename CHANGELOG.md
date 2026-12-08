@@ -33,6 +33,32 @@ refuses a project made before it, which keeps its old tag or starts again on the
 project from the old one's materials), every verb that writes to it refuses with the same message, and the dashboard
 lists it read-only, marked with its tag.
 
+- A rejected login holds the run (ticket 128; Implementation Decisions 3, 5, 7, 15, and 16). A session the service
+  refused for its login (`api_error_status` 401 or 403, or "Failed to authenticate" from a session that never
+  answered; `pacing.refused_login`) is a refused session, apart from a missing structured output: `pacing.hit_limit`
+  returns a `Limit` whose `signal` is `login`, and the envelope's error says the service refused the login. Every
+  launch path takes it as it takes a usage limit, through `pacing.hit_limit`, `gates.raise_if_refused`, or
+  `provenance.raise_if_refused`: a ticket's worker, a verdict, the decider, the planner, the writer, the integrator,
+  the consultant, absorb's sessions, the dedup judge (whose refusal the conductor pauses on), the figure index's shape
+  classifier, the L1 skim, and the fixture runner (each stops at its first refusal), and the chat. `pacing.refusal`
+  words every refusal, a login's, Fable's weekly window's, or the usage limit's. The conductor journals `paused` with
+  `reason: login` and no `resets_at`, launches nothing more, fails nothing, and asks the owner through the tick's
+  `human_only` "Sign in again" ticket, which notifies as it opens; one ticket asks at a time, so one refusal sends one
+  notice whichever of the conductor and the tick sees it first. A session refused before its first turn is relaunched
+  (decision 15); one that had already answered, or was itself a resume, is resumed, keeping its work and spending no
+  escalation step, told that the login was refused and works again. The pause ends with `unpaused` once `/usage` reads
+  the windows again: the conductor reads it once a wave while paused, and the tick unpauses a run no conductor holds.
+  The tick's login check costs no turn: it reads `/usage` with the CLI's debug log of that call
+  (`worker.usage_reading`), whose requests to the service log their 401, and calls the login refused only on that
+  evidence (`worker.login_refused`); text it cannot read is no reading, as before. `auth status` reads only what is
+  stored, and reported the toy's rejected token as a login. `wayline rerun <id> --fresh` reruns a ticket at its own
+  difficulty level, its failures out of the run's count (`ticket_rerun` gains `fresh`), for a ticket the old reading
+  walked up the chain and whose kind it raised; a plain `rerun` already cleared the chain's steps. The chat answers
+  "the login was refused" with how to sign in again, and a run paused on the login does not hold it; `wayline status`
+  and the dashboard say `paused: the service refused the login`. On the toy's live run every session ended with "401
+  Invalid bearer token" and three tickets walked the escalation chain to `needs_human` within a minute; its recorded
+  stream is `tests/streams/toy-login-refused.jsonl`.
+
 - Reading the paper with its provenance (ticket 141; Implementation Decision 17). The Paper view's parts and each
   compilation link a reading view, `#/<project>/paper/read`: the current version's title, abstract, and main text
   (`paper.MAIN_TEXT`) as prose with KaTeX math and the tags hidden, each heading's objective or result id a quiet
@@ -50,24 +76,6 @@ lists it read-only, marked with its tag.
   code from the parts and the ledger with no model call and no write, tagged by the ledger and the paper's files. The
   showcase records it (`COVERAGE`), its browser test screenshots it at desktop and phone width in light and dark, and
   a later `--snapshot` keeps `research/.cache/claims.json`, which tells an untagged claim from a sentence that is none.
-
-- A rejected login holds the run (ticket 128; Implementation Decisions 3, 5, 7, 15, and 16). The launcher reads a
-  session the service refused for its login (`api_error_status` 401 or 403, or "Failed to authenticate" from a
-  session that never answered) as a refused session, apart from a missing structured output: `pacing.hit_limit`
-  returns a `Limit` whose `signal` is `login`, and the envelope's error says the login was refused. A ticket's
-  worker, a verdict, the decider, the planner, the writer, and every other launch path take it as they take a
-  usage limit: the conductor journals `paused` with `reason: login` and no `resets_at`, notifies once
-  (`login_refused`, sent under every autonomy), launches nothing more, fails nothing, and keeps the refused session
-  to launch again, never resumed, as one refused before its first turn (decision 15). The pause ends with
-  `unpaused` once `/usage`, which asks the service for the windows and takes no turn, reads them again: the
-  conductor reads it once a wave while paused, and the tick, which now reads `/usage` before the login check, takes
-  text with no window's line as a refused login (`auth status` only reads what is stored, and reported the rejected
-  token as a login), opens the `human_only` "Sign in again" ticket, and unpauses a run no conductor holds once its
-  reading has the windows. The chat answers "the login was refused" with how to sign in again, and a run paused on
-  the login does not hold it; `wayline status` and the dashboard say `paused: the service refused the login`. On
-  the toy's live run every session ended with "401 Invalid bearer token" and three tickets walked the escalation
-  chain to `needs_human` within a minute; its recorded stream is `tests/streams/toy-login-refused.jsonl`. A ticket
-  failed that way before this release is rerun at its first rung: `ticket_rerun` already clears the chain's steps.
 
 - Harness sessions start none of the owner's MCP servers or plugins (ticket 130; Implementation Decisions 3, and 5
   for the `/usage` reading). Every launch line (`worker.build_argv`: a ticket's worker, a verdict, the decider, the

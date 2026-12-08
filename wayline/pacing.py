@@ -37,8 +37,8 @@ __all__ = [
     "FALL_BACK", "ALWAYS_FALL_BACK", "ALWAYS_WAIT", "ASK_OPTIONS", "ALWAYS", "SUPERSEDED", "ASK_ORIGIN",
     "WAIT_UNDER_HOURS", "ASK_TIMEOUT_HOURS", "ask_origin", "ask_window", "ask_choice", "ask_falls_back", "ask_recommended", "ask_hours",
     "STOP_AT", "CHEAP_AT",
-    "FALLBACK_PAUSE_S", "EVENT_SIGNAL", "API_SIGNAL", "MESSAGE_SIGNAL", "SUBAGENT_SIGNAL", "READING_SIGNAL", "LOGIN_SIGNAL",
-    "LOGIN", "LOGIN_STATUSES", "refused_login", "login_pause",
+    "FALLBACK_PAUSE_S", "EVENT_SIGNAL", "API_SIGNAL", "MESSAGE_SIGNAL", "SUBAGENT_SIGNAL", "READING_SIGNAL",
+    "LOGIN", "LOGIN_STATUSES", "refused_login", "login_pause", "refusal",
     "SESSION_RE", "WEEK_RE", "FABLE_RE",
     "Reading", "Windows", "Usage", "Limit",
     "action_for", "thresholds", "parse_usage", "parse_reset", "rejected", "hit_limit", "resets_at",
@@ -123,8 +123,8 @@ LIMIT_STATUS = 429
 # authenticate" from a session that never answered. The toy's live run recorded it: `is_error`, `terminal_reason:
 # api_error`, `api_error_status: 401`, "Failed to authenticate. API Error: 401 Invalid bearer token". It is no usage
 # window, so nothing resets it: the run's `paused` carries `reason: login` and no `resets_at`, and lasts until a login
-# works again. `login` is that signal and that reason.
-LOGIN_SIGNAL = LOGIN = "login"
+# works again. `login` is both that `Limit.signal` and that `reason`.
+LOGIN = "login"
 LOGIN_STATUSES = (401, 403)
 _LOGIN_TEXT = "failed to authenticate"
 
@@ -435,7 +435,7 @@ class Limit:
     @property
     def login(self):
         """Whether the service refused the session's login rather than a usage window (ticket 128)."""
-        return self.signal == LOGIN_SIGNAL
+        return self.signal == LOGIN
 
 
 def refused_login(envelope, stderr=""):
@@ -449,6 +449,21 @@ def refused_login(envelope, stderr=""):
     if envelope.answered or not envelope.is_error:
         return False
     return any(_LOGIN_TEXT in text.lower() for text in (envelope.result_text, *envelope.errors, stderr) if isinstance(text, str))
+
+
+def refusal(limit):
+    """What refused a session and until when, worded once for every message that says so (ticket 128).
+
+    `the login was refused, until a login works again`; `Fable's weekly window refused it, until <reset>`;
+    `the usage limit refused it on the <window> window, until <reset>`. A caller puts it after what was refused
+    (`the decider on ticket 28: ...`) and adds what happens next.
+    """
+    if limit.login:
+        return "the login was refused, until a login works again"
+    until = iso(limit.resets_at) if limit.resets_at is not None else "an unknown time"
+    if limit.model == FABLE:
+        return "Fable's weekly window refused it, until %s" % until
+    return "the usage limit refused it on the %s window, until %s" % (limit.window, until)
 
 
 def login_pause(pause):
@@ -496,7 +511,7 @@ def hit_limit(envelope, stderr="", now=0.0, model=None):
     was launched on Fable: `model`, the alias it was launched with, else the model its stream reported.
     """
     if refused_login(envelope, stderr):
-        return Limit(LOGIN_SIGNAL)
+        return Limit(LOGIN)
     found = None
     for event in envelope.rate_limit_events:
         found = rejected(event) or found

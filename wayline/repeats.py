@@ -47,7 +47,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from wayline import HARNESS_ROOT, batches, gates, provenance, sections
+from wayline import HARNESS_ROOT, batches, gates, pacing, provenance, sections
 from wayline.ledger import Ledger, ledger_for, now_ts
 from wayline.tools import ToolsError, failure_line, run_recorded, run_tool
 
@@ -850,8 +850,8 @@ def check_result(project, result, run=run_tool, tools=None, policy=None, harness
         labels = _confirm(project, [(first["id"], second["id"]) for first, second in pairs], by_id, policy, harness_root)
     except gates.UsageLimited as refused:
         # A closed window, not a verdict on the text: the check fails so the run pauses, and it runs again on the resume.
-        return Checked(problems=["the confirmer was refused by the usage limit (%s); nothing here is wrong with the text, and "
-                                 "the check runs again once the window opens" % refused], refused=refused)
+        return Checked(problems=["the confirmer: %s; nothing here is wrong with the text, and the check runs again then"
+                                 % pacing.refusal(refused.limit)], refused=refused)
     except (RepeatsError, provenance.ProvenanceError, worker.LaunchError, OSError) as failure:
         return Checked(notes=["repeats not checked: the confirmer did not answer (%s)" % failure])
     problems = []

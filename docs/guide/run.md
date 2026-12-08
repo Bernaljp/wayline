@@ -70,5 +70,6 @@ the paper order, compile, plotting, reference, choose, and making the code repos
 
 `wayline status`, `wayline review` (lists what is not yet reviewed), `wayline review all stand --shown <ids>`,
 `wayline review <id> reverse --answer "<text>"`, `wayline pause`, `wayline resume`, `wayline stop`,
+`wayline rerun <id>` (with `--fresh` it also drops the difficulty its failures raised its kind to),
 `wayline run --detach`, `wayline answer <id> "<text>"`, `wayline mark <batch>`, and `wayline switch --fallback <consent>` or
 `wayline switch --ladder <consent>`.

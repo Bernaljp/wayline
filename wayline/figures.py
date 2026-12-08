@@ -52,7 +52,7 @@ from wayline.fetch import FetchError, caching_fetcher, canonical_url, recording_
 from wayline.project import ProjectError, find_project, policy_for, read_harness
 
 __all__ = [
-    "FigureIndexError", "Site", "SITES", "FAMILIES", "DATA_SHAPES", "SHAPE_ROLE", "ShapeClassifier",
+    "FigureIndexError", "FigureIndexRefused", "Site", "SITES", "FAMILIES", "DATA_SHAPES", "SHAPE_ROLE", "ShapeClassifier",
     "PLOT_INDEX_JSON", "STRUCTURE_INDEX_JSON",
     "STYLE_DEFAULT_JSON", "build_index", "refresh_liveness", "refresh_full", "fold_traps_hit",
     "structure_index", "default_style", "load_index", "write_index", "index_fetcher",
@@ -95,6 +95,10 @@ _TAG = re.compile(r"<[^>]+>")
 _SPACES = re.compile(r"\s+")
 _TITLE_SPLIT = re.compile(r"\s*[–—-]{1,2}\s*")
 _HREF = re.compile(r'href=["\']?([^"\'#>\s]+)')
+
+
+class FigureIndexRefused(ValueError):
+    """The shape classifier's session was refused (a usage window or the login, `pacing.refusal`): the build stops (ticket 128)."""
 
 
 class FigureIndexError(ValueError):
@@ -521,6 +525,10 @@ class ShapeClassifier:
             envelope = worker.launch(request)
         except worker.LaunchError as failure:
             raise FigureIndexError("the session could not be launched: %s" % failure) from None
+        from wayline import pacing  # read only once a session came back
+        limit = None if envelope.valid else pacing.hit_limit(envelope, worker.stderr_of(envelope), model=request.model)
+        if limit is not None:
+            raise FigureIndexRefused("the shape classifier: %s; build the index again then" % pacing.refusal(limit))
         if not envelope.valid or not envelope.structured_output:
             raise FigureIndexError("; ".join(envelope.errors) if envelope.errors else "no usable answer")
         answer = envelope.structured_output

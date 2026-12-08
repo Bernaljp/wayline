@@ -502,7 +502,7 @@ class ReadingTest(MethodsCase):
                                         api_error_status=429, rate_limit_events=[event], result_text="You've hit your limit"))
             outcome = self.check()
         self.assertIsNotNone(outcome.refused)
-        self.assertProblem(outcome, "refused by the usage limit", "code/phaselock.jl")
+        self.assertProblem(outcome, "the usage limit refused it", "code/phaselock.jl")
 
     def test_a_tagged_and_explained_file_passes_the_reading(self):
         self.methods_passage("The phase is taken from the analytic signal {code:code/phaselock.jl#order_parameter}.")
