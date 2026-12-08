@@ -5,7 +5,9 @@ both. The conductor reads how full they are from two surfaces: the `rate_limit_e
 every worker's stream (`unifiedWindows.five_hour` and `seven_day`), and `claude -p "/usage"` at
 `run` start. From the fuller window it takes an action: `stop` at or above `pacing.stop_at`,
 `cheap_only` at or above `pacing.cheap_at`, else `normal`. A limit that was hit anyway, by any of
-the signals below, pauses the run until the window resets.
+the signals below, pauses the run until the window resets. A session the service refused for its
+login (ticket 128) is read the same way, as a `Limit` whose `signal` is `login`: it pauses the run
+too, with no reset to wait for, until a login works again.
 
 Fable is also counted in a weekly window of its own (decision 15), which the Fable line of `/usage`
 prints and which only a Fable request's own `rate_limit_event` carries, as
@@ -35,7 +37,8 @@ __all__ = [
     "FALL_BACK", "ALWAYS_FALL_BACK", "ALWAYS_WAIT", "ASK_OPTIONS", "ALWAYS", "SUPERSEDED", "ASK_ORIGIN",
     "WAIT_UNDER_HOURS", "ASK_TIMEOUT_HOURS", "ask_origin", "ask_window", "ask_choice", "ask_falls_back", "ask_recommended", "ask_hours",
     "STOP_AT", "CHEAP_AT",
-    "FALLBACK_PAUSE_S", "EVENT_SIGNAL", "API_SIGNAL", "MESSAGE_SIGNAL", "SUBAGENT_SIGNAL", "READING_SIGNAL",
+    "FALLBACK_PAUSE_S", "EVENT_SIGNAL", "API_SIGNAL", "MESSAGE_SIGNAL", "SUBAGENT_SIGNAL", "READING_SIGNAL", "LOGIN_SIGNAL",
+    "LOGIN", "LOGIN_STATUSES", "refused_login", "login_pause",
     "SESSION_RE", "WEEK_RE", "FABLE_RE",
     "Reading", "Windows", "Usage", "Limit",
     "action_for", "thresholds", "parse_usage", "parse_reset", "rejected", "hit_limit", "resets_at",
@@ -115,6 +118,15 @@ EVENT_SIGNAL, API_SIGNAL, MESSAGE_SIGNAL = "rate_limit_event", "api_error_status
 SUBAGENT_SIGNAL, READING_SIGNAL = "subagent", "reading"
 REJECTED = "rejected"
 LIMIT_STATUS = 429
+
+# A session the service refused for its login (ticket 128): `api_error_status` 401 or 403, or the CLI's "Failed to
+# authenticate" from a session that never answered. The toy's live run recorded it: `is_error`, `terminal_reason:
+# api_error`, `api_error_status: 401`, "Failed to authenticate. API Error: 401 Invalid bearer token". It is no usage
+# window, so nothing resets it: the run's `paused` carries `reason: login` and no `resets_at`, and lasts until a login
+# works again. `login` is that signal and that reason.
+LOGIN_SIGNAL = LOGIN = "login"
+LOGIN_STATUSES = (401, 403)
+_LOGIN_TEXT = "failed to authenticate"
 
 # The two regexes of decision 5, verbatim, over the text `/usage` prints. The week's reset and the
 # zone each reset names in parentheses are read beside them, from where those matches end.
@@ -420,6 +432,29 @@ class Limit:
     utilization: Optional[float] = None
     model: Optional[str] = None
 
+    @property
+    def login(self):
+        """Whether the service refused the session's login rather than a usage window (ticket 128)."""
+        return self.signal == LOGIN_SIGNAL
+
+
+def refused_login(envelope, stderr=""):
+    """Whether the service refused this session for its login: `api_error_status` 401 or 403, or "Failed to authenticate".
+
+    The words count only from a session that came back an error without answering, since a session that worked may
+    well write them about something else (a push, a fetch).
+    """
+    if envelope.api_error_status in LOGIN_STATUSES:
+        return True
+    if envelope.answered or not envelope.is_error:
+        return False
+    return any(_LOGIN_TEXT in text.lower() for text in (envelope.result_text, *envelope.errors, stderr) if isinstance(text, str))
+
+
+def login_pause(pause):
+    """Whether a `paused` the journal holds (`replay.View.pause`) is the pause on a refused login (ticket 128)."""
+    return isinstance(pause, dict) and pause.get("reason") == LOGIN
+
 
 def rejected(event):
     """The `Limit` a `rate_limit_event` with `status: rejected` reports, or None for any other status.
@@ -450,13 +485,18 @@ def hit_limit(envelope, stderr="", now=0.0, model=None):
     read against `now` (the moment the message was written), and the message's "session" or
     "weekly" names the window. Only the line that says so is read, not the log around it. Decision
     15 adds a subagent's failed task whose `error` names a rate limit and Fable, which the stream of
-    a parent whose own result stays a success still carries.
+    a parent whose own result stays a success still carries. Ticket 128 adds a session the service
+    refused for its login (`refused_login`), read first: a `Limit` whose `signal` is `login`, with no
+    window and no reset. It is no window's doing, but a session it stopped is held and launched again,
+    never resumed, the same way.
 
     Which window refused is the rejected event's own `rateLimitType` when there is one. Otherwise
     the words decide: words naming Fable are Fable's weekly window, words naming a session or a week
     are the windows every model draws on, and a refusal naming neither is Fable's when the session
     was launched on Fable: `model`, the alias it was launched with, else the model its stream reported.
     """
+    if refused_login(envelope, stderr):
+        return Limit(LOGIN_SIGNAL)
     found = None
     for event in envelope.rate_limit_events:
         found = rejected(event) or found

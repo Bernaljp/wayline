@@ -615,6 +615,10 @@ def workflow_fanout(context):
                 outcome.result = result
             return outcome
         limit = pacing.hit_limit(envelope, worker.stderr_of(envelope), model=request.model)
+        if limit is not None and limit.login:  # ticket 128
+            outcome.problems.append("the service refused the absorb session's login; absorbing again once a login works "
+                                    "launches it fresh")
+            return outcome
         if limit is not None:
             outcome.problems.append("the usage limit refused the absorb session on %s; it is not launched again with other "
                                     "rules, and absorbing again once the window allows launches it fresh"

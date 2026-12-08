@@ -30,7 +30,7 @@ from wayline.ledger import (
     ACCEPTANCE, CONTROL, DECISION, PAUSED, SWITCHED, TICKET_LAUNCHED, TICKET_NEEDS_HUMAN, TICKET_RESULT, UNPAUSED, VERDICT, Ledger, atomic_write,
     conductor_holder, now_ts,
 )
-from wayline.pacing import ALWAYS, ASK, AUTO, CONSENTS, FABLE, WAIT, ask_choice, ask_falls_back, ask_hours, epoch, family, iso, thresholds
+from wayline.pacing import ALWAYS, ASK, AUTO, CONSENTS, FABLE, LOGIN, WAIT, ask_choice, ask_falls_back, ask_hours, epoch, family, iso, thresholds
 from wayline.resources import (
     LIVE_JOB_STATUSES, ResourceError, render_resources, snapshot as resources_snapshot,
 )
@@ -1032,6 +1032,7 @@ def window_status(events, harness=None, view=None, policy=None):
         "resets_at": pause.get("resets_at"),
         "window": pause.get("window"),
         "utilization": pause.get("utilization"),
+        "reason": pause.get("reason"),  # `login` while the service refuses the login (ticket 128), else None
         "stop_at": stop_at,
         "cheap_at": cheap_at,
     }
@@ -1353,7 +1354,9 @@ def _render_window(window):
     beside the utilizations what they are costing each launch; the hold line of decision 15 follows.
     """
     parts = ["window   %s" % window["action"]]
-    if window["paused"]:
+    if window["paused"] and window.get("reason") == LOGIN:
+        parts.append("paused: the service refused the login")
+    elif window["paused"]:
         parts.append("paused on %s until %s" % (window["window"] or "unknown", window["resets_at"] or "unknown"))
     for key in ("five_hour", "seven_day", "fable"):
         parts.append("%s %s" % (key, "unknown" if window[key] is None else _number(window[key])))

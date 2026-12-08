@@ -403,6 +403,8 @@ class View:
             self.failures, self.raised, self.replan_at = {}, {}, None
         elif name == PAUSED:
             stands = {key: payload.get(key) for key in ("resets_at", "window", "utilization")}
+            if payload.get("reason") is not None:  # `login`: the service refused a session's login (ticket 128)
+                stands["reason"] = payload["reason"]
             if payload.get("model") == FABLE:
                 self._move_asks(self.hold, stands, event.get("ts"))
                 self.hold = stands

@@ -780,6 +780,8 @@ class Conductor:
         self._simulated_fable = False  # `run --simulate-limit fable:<seconds>`: its hold stands until its own reset
         # The wave `/usage` was last read for before it launched Fable work (decision 15): once a wave at most.
         self._usage_wave = None
+        # Whether the last `/usage` read the windows, which only a login the service accepts is told (ticket 128).
+        self._usage_ok = None
         # What was last said of `/usage` giving no reading and of verdicts waiting on the hold, so a week-long hold says each once.
         self._usage_trouble = None
         self._said_waiting = None
@@ -1899,7 +1901,7 @@ class Conductor:
                 return
             if isinstance(report["waits"], gates.UsageLimited):
                 self._pause(report["waits"].limit, what)
-                self.say("  %s: the usage limit refused it; it is launched again once the window allows" % what)
+                self.say("  %s: %s refused it; it is launched again once the window allows" % (what, _refuser(report["waits"].limit)))
                 return
             if report["stopped"]:
                 self._amendments_tried.add(identifier)
@@ -2427,7 +2429,7 @@ class Conductor:
             if limit is not None and limit.signal != pacing.EVENT_SIGNAL:  # a rejected event paused the run as it was read
                 self._pause(limit, "ticket %d's worker" % attempt.id, written)
             limited = limit is not None and not attempt.envelope.valid
-            outcome = self._wait_out(attempt) if limited else self._advance(attempt)
+            outcome = self._wait_out(attempt, limit) if limited else self._advance(attempt)
         except (ValueError, OSError) as failure:  # a launch, a ticket file, or a git step
             self._fail(attempt, str(failure), "needs_human")
         finally:
@@ -3368,7 +3370,7 @@ class Conductor:
                                             fall_back=falls_back, say=self.say)
         except gates.UsageLimited as refused:
             self._pause(refused.limit, what)
-            self.say("  %s: the usage limit refused it; the writer's own choices stand" % what)
+            self.say("  %s: %s refused it; the writer's own choices stand" % (what, _refuser(refused.limit)))
         except (gates.FableHeld, ValueError, OSError) as failure:
             self.say("  %s: none was picked (%s); the writer's own choices stand" % (what, failure))
 
@@ -4144,7 +4146,12 @@ class Conductor:
     # --- pacing and the pause (decision 5, wave step 8) ---
 
     def _read_usage(self):
-        """The `/usage` reading of `run` start, through the launcher seam; a failure is said, never raised."""
+        """The `/usage` reading of `run` start, through the launcher seam; a failure is said, never raised.
+
+        `_usage_ok` keeps whether it read the windows: `/usage` asks the service for them and takes no turn, and a
+        login the service refuses is told none (ticket 128), so a reading is also the word that the login works.
+        """
+        self._usage_ok = False
         try:
             text = worker.usage()
         except (worker.LaunchError, OSError) as failure:
@@ -4156,6 +4163,7 @@ class Conductor:
             if text is not None:
                 self._usage_says("/usage printed none of the windows; pacing waits for the workers' rate_limit_event")
             return
+        self._usage_ok = True
         self._usage_trouble = None
         for name in pacing.READINGS:
             self.windows.record(name, getattr(usage, name), usage.resets.get(name), now)
@@ -4247,14 +4255,17 @@ class Conductor:
                                  model=attempt.request.model if attempt.request is not None else None)
         return limit, reference
 
-    def _wait_out(self, attempt):
+    def _wait_out(self, attempt, limit=None):
         """A session a usage limit stopped: journal its result, then resume it after the reset rather than fail it.
 
         The resume is journaled `ticket_resumed` with `worker_died`, the reason decision 2 gives the
         resume of an interrupted session by its id (or the relaunch of one that never started), and
         like it spends no gate. A launch the limit refused before its first turn holds nothing to
-        resume, so it is relaunched in the same attempt instead, never resumed (decision 15).
+        resume, so it is relaunched in the same attempt instead, never resumed (decision 15). A session
+        the service refused for its login (`limit.login`, ticket 128) is waited out the same way, until
+        a login works again.
         """
+        refuser = _refuser(limit)
         if not attempt.result_journaled:
             self._journal_result(attempt)
             attempt.result_journaled = True
@@ -4265,10 +4276,10 @@ class Conductor:
             self.flight[attempt.id] = attempt
             started = self._start_wanted(attempt)
             if started != FALLEN_BACK:  # a fresh session on Opus took its place, which `_fall_back_session` said
-                self.say("  ticket %d: the usage limit refused its session before its first turn; relaunching it%s"
-                         % (attempt.id, "" if started else self._waits_for(attempt)))
+                self.say("  ticket %d: %s stopped its session before its first turn; relaunching it%s"
+                         % (attempt.id, refuser, "" if started else self._waits_for(attempt)))
             return "session"
-        self._died(attempt, replay.Session(kind), RESUME_LIMIT, "its session stopped at the usage limit")
+        self._died(attempt, replay.Session(kind), RESUME_LIMIT, "its session stopped at %s" % refuser)
         return "session"
 
     def _keep_session(self, attempt, label):
@@ -4298,9 +4309,14 @@ class Conductor:
         A limit on Fable's weekly window pauses nothing: it begins the hold on Fable launches (`_hold`).
         `written` is when the session that met the limit last wrote its stream, which a restart may carry long after.
         """
+        if limit.login:
+            self._pause_on_login(source)
+            return
         if limit.model == pacing.FABLE:
             self._hold(limit, source, written)
             return
+        if pacing.login_pause(self.view.pause):
+            return  # the pause on the refused login already holds every launch, and lasts until a login works
         now = self.clock()
         resets = pacing.resets_at(limit, self.windows, now)
         if resets <= now:
@@ -4314,10 +4330,42 @@ class Conductor:
         self.say("  %s hit the usage limit (%s, %s window); paused until %s: running workers finish, nothing that needs a model starts"
                  % (source, limit.signal, limit.window, payload["resets_at"]))
 
+    def _pause_on_login(self, source):
+        """Journal `paused` with `reason: login` for a session the service refused for its login, and notify once (ticket 128).
+
+        Nothing resets it: it lasts until a login works again (`_unpause_at_reset`). Running workers finish, nothing
+        that needs a model starts, and the refused session is held to be launched again, never resumed, as one a usage
+        window refused before its first turn is (decision 15). A pause on the login that already stands journals nothing.
+        """
+        if pacing.login_pause(self.view.pause):
+            return
+        self.ledger.append_event(PAUSED, {"reason": pacing.LOGIN})
+        self._tail()
+        self.say("  %s: the service refused the login; paused until a login works again: running workers finish, nothing that "
+                 "needs a model starts, and nothing is failed. %s" % (source, worker.sign_in_again()))
+        self.notify(notify.LOGIN_REFUSED, "%s: the service refused the login (%s), so the run is paused and nothing that needs "
+                    "a model starts until a login works again. %s" % (self.project.name, source, worker.sign_in_again()),
+                    self.project, None)
+
+    def _login_works(self):
+        """Whether a login works again: `/usage`, read once a wave, read the windows, which it asks the service for at no turn."""
+        if self._usage_wave != self.number:
+            self._usage_wave = self.number
+            self._read_usage()
+        return bool(self._usage_ok)
+
     def _unpause_at_reset(self):
-        """`unpaused` once the window a pause or the hold waits for has reset; one whose reset cannot be read ends now."""
+        """`unpaused` once the window a pause or the hold waits for has reset; one whose reset cannot be read ends now.
+
+        The pause on a refused login has no reset: it ends once `/usage` reads the windows again (ticket 128).
+        """
         pause, hold = self.view.pause, self.view.hold
-        if pause is not None and not self._resets_later(pause):
+        if pacing.login_pause(pause):
+            if self._login_works():
+                self.ledger.append_event(UNPAUSED, {})
+                self._tail()
+                self.say("  the login works again (/usage read the windows); unpaused")
+        elif pause is not None and not self._resets_later(pause):
             self.ledger.append_event(UNPAUSED, {})
             self._tail()
             self.say("  the %s window reset (%s); unpaused" % (pause.get("window") or "unknown", pause.get("resets_at")))
@@ -5425,7 +5473,7 @@ class Conductor:
             return None, False
         except gates.UsageLimited as refused:
             self._pause(refused.limit, what)
-            self.say("  %s: the usage limit refused it; it is launched again once the window allows" % what)
+            self.say("  %s: %s refused it; it is launched again once the window allows" % (what, _refuser(refused.limit)))
             return None, True
         except (ValueError, OSError) as failure:
             return decider.Outcome(None, "failed", why=str(failure)), False
@@ -5613,8 +5661,8 @@ class Conductor:
                 # A closed window, not a verdict: what is left of the ticket's verdicts stays queued, to be launched again.
                 self._pause(refused.limit, "ticket %d's %s verdict" % (entry.ticket, ask.verdict_type))
                 self.verdicts.append(_Queued(entry.ticket, entry.attempt, entry.asks[index:]))
-                self.say("  ticket %d: the usage limit refused its %s verdict; it stays queued and is launched again, never resumed"
-                         % (entry.ticket, ask.verdict_type))
+                self.say("  ticket %d: %s refused its %s verdict; it stays queued and is launched again, never resumed"
+                         % (entry.ticket, _refuser(refused.limit), ask.verdict_type))
                 return
             except (ValueError, OSError) as failure:
                 # A verdict nobody could take is not a verdict against the ticket. It keeps the
@@ -6180,7 +6228,7 @@ class Conductor:
             return None
         except gates.UsageLimited as refused:
             self._pause(refused.limit, what)
-            self.say("  %s: the usage limit refused it; it is launched again once the window allows" % what)
+            self.say("  %s: %s refused it; it is launched again once the window allows" % (what, _refuser(refused.limit)))
             return None
         except (ValueError, OSError) as failure:
             return failure
@@ -6381,7 +6429,7 @@ class Conductor:
             return
         except gates.UsageLimited as refused:
             self._pause(refused.limit, what)
-            self.say("  %s: the usage limit refused it; it is launched again once the window allows" % what)
+            self.say("  %s: %s refused it; it is launched again once the window allows" % (what, _refuser(refused.limit)))
             return
         except (ValueError, OSError) as failure:
             self.say("  %s failed, and the feedback it read waits for the owner: %s" % (what, failure))
@@ -6588,6 +6636,11 @@ class Conductor:
 
 # What a drawing's last acceptance in its worktree found, kept beside its session for the close (ticket 100).
 DRAWING_CHECKED = "drawing_check.json"
+
+
+def _refuser(limit):
+    """What refused a session, as the conductor says it: the usage limit, or the service refusing the login (ticket 128)."""
+    return "the service's refusal of the login" if limit is not None and limit.login else "the usage limit"
 
 
 def _is_drawing(fields):

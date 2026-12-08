@@ -51,6 +51,24 @@ lists it read-only, marked with its tag.
   showcase records it (`COVERAGE`), its browser test screenshots it at desktop and phone width in light and dark, and
   a later `--snapshot` keeps `research/.cache/claims.json`, which tells an untagged claim from a sentence that is none.
 
+- A rejected login holds the run (ticket 128; Implementation Decisions 3, 5, 7, 15, and 16). The launcher reads a
+  session the service refused for its login (`api_error_status` 401 or 403, or "Failed to authenticate" from a
+  session that never answered) as a refused session, apart from a missing structured output: `pacing.hit_limit`
+  returns a `Limit` whose `signal` is `login`, and the envelope's error says the login was refused. A ticket's
+  worker, a verdict, the decider, the planner, the writer, and every other launch path take it as they take a
+  usage limit: the conductor journals `paused` with `reason: login` and no `resets_at`, notifies once
+  (`login_refused`, sent under every autonomy), launches nothing more, fails nothing, and keeps the refused session
+  to launch again, never resumed, as one refused before its first turn (decision 15). The pause ends with
+  `unpaused` once `/usage`, which asks the service for the windows and takes no turn, reads them again: the
+  conductor reads it once a wave while paused, and the tick, which now reads `/usage` before the login check, takes
+  text with no window's line as a refused login (`auth status` only reads what is stored, and reported the rejected
+  token as a login), opens the `human_only` "Sign in again" ticket, and unpauses a run no conductor holds once its
+  reading has the windows. The chat answers "the login was refused" with how to sign in again, and a run paused on
+  the login does not hold it; `wayline status` and the dashboard say `paused: the service refused the login`. On
+  the toy's live run every session ended with "401 Invalid bearer token" and three tickets walked the escalation
+  chain to `needs_human` within a minute; its recorded stream is `tests/streams/toy-login-refused.jsonl`. A ticket
+  failed that way before this release is rerun at its first rung: `ticket_rerun` already clears the chain's steps.
+
 - Harness sessions start none of the owner's MCP servers or plugins (ticket 130; Implementation Decisions 3, and 5
   for the `/usage` reading). Every launch line (`worker.build_argv`: a ticket's worker, a verdict, the decider, the
   chat, every other role, and each resume) and the tick's `/usage` reading pass `--strict-mcp-config --mcp-config

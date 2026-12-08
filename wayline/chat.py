@@ -432,6 +432,9 @@ def _limit_line(envelope, model, now):
     limit = pacing.hit_limit(envelope, worker.stderr_of(envelope), now=_now(now), model=model)
     if limit is None:
         return None
+    if limit.login:  # ticket 128: the service refused the login, which no window's reset mends
+        return ("The chat cannot answer now: the login was refused. %s Your message is kept here; send it again once a "
+                "login works." % worker.sign_in_again())
     window = "Fable's weekly window" if limit.model == pacing.FABLE else _WINDOW_NAMES.get(limit.window, "a usage window")
     return _cannot(window, limit.resets_at)
 
@@ -486,7 +489,9 @@ def standing(project, model, now):
     harness = read_harness(project)
     view = replay.replay(events)
     status = window_status(events, harness, view)
-    if status["paused"]:
+    # A run paused on a refused login (ticket 128) does not hold the chat: the dashboard may run on another login than
+    # the conductor did, and a session the service refuses costs no turn and says so itself.
+    if status["paused"] and not pacing.login_pause(view.pause):
         resets = pacing.epoch(status["resets_at"])
         if resets is None or resets > now:
             return _cannot(_WINDOW_NAMES.get(status["window"], "a usage window"), status["resets_at"]), None

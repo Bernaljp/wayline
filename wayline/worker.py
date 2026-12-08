@@ -63,7 +63,7 @@ __all__ = [
     "launches_on", "fall_back", "stderr_tail", "stderr_of",
     "NO_LEGACY_REMAP", "NO_BYTECODE", "MAX_OUTPUT_TOKENS", "OUTPUT_TOKENS", "NOT_SERVED_STATUS", "same_model", "model_ran", "ran_as_asked", "not_served",
     "session_dir", "session_env", "STAGED", "staged_path", "with_staged", "place_staged", "use_fake", "ClaudeCli", "FakeLauncher", "CLAUDE_CLI", "FAKE",
-    "describe_windows", "launch_verb", "MODEL_ALIASES", "EFFORTS", "setup_token", "setup_token_command", "login_command", "auth_status_command",
+    "describe_windows", "launch_verb", "MODEL_ALIASES", "EFFORTS", "setup_token", "setup_token_command", "login_command", "sign_in_again", "auth_status_command",
     "Role", "RoleError", "Prompt", "Pack", "read_role", "assemble_prompt", "integrator_prompt", "read_locator", "CONSULT_MAX", "SCOUT_MAX", "SEARCH_MAX", "has_scout",
     "schema_bullets", "schema_section", "protocol_for",
 ]
@@ -1488,7 +1488,12 @@ def _envelope_from(parsed, stream_path, schema_path, exit_code, errors):
         for item in (reported if isinstance(reported, list) else [reported] if reported else []):
             errors.append(str(item))
         subtype = result.get("subtype")
-        if subtype == "error_max_structured_output_retries":
+        status = _integer(result.get("api_error_status"))
+        if status in pacing.LOGIN_STATUSES:
+            # A refused login is not a worker that stopped without its output (ticket 128): say which it was.
+            said = result.get("result") if isinstance(result.get("result"), str) else ""
+            errors.append("the service refused the login (api_error_status %d)%s" % (status, ": " + said.strip() if said.strip() else ""))
+        elif subtype == "error_max_structured_output_retries":
             errors.append("the result is error_max_structured_output_retries: the worker never returned an output the schema accepts")
         elif schema_path is not None:
             if "structured_output" not in result:
@@ -1559,6 +1564,13 @@ def setup_token_command():
 def login_command():
     """How the tick names the command that signs the owner in again when it asks them to."""
     return "%s auth login" % ClaudeCli.executable
+
+
+def sign_in_again():
+    """What the owner does when the service refused the login (ticket 128): sign in again, or write a new token for the units."""
+    from wayline.project import home  # the project module imports the launcher's neighbours; only this line needs it
+    return ("Sign in again with `%s`, or write a new token from `%s` into %s; a unit that loaded the old token (the "
+            "conductor, the dashboard) keeps it until it is restarted." % (login_command(), setup_token_command(), home() / "env"))
 
 
 def auth_status_command():

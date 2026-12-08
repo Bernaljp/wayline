@@ -1997,6 +1997,8 @@ def raise_if_refused(envelope, what, model=None):
     limit = pacing.hit_limit(envelope, worker.stderr_of(envelope), datetime.now(timezone.utc).timestamp(), model=model)
     if limit is None:
         return
+    if limit.login:  # ticket 128: launched again once a login works, as a refused session is
+        raise UsageLimited("the %s was refused: the service refused the login" % what, limit)
     refused = [event for event in envelope.rate_limit_events if event.status == "rejected" and event.rate_limit_type]
     window = (refused[-1].rate_limit_type if refused
               else pacing.FABLE_LIMIT_TYPE if limit.model == pacing.FABLE else limit.window)

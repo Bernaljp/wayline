@@ -11,13 +11,13 @@ On the toy's live run (ticket 122, `docs/verification/m8.md`), the units loaded 
 
 **Blocked by:** None - can start immediately.
 
-**Status:** ready-for-agent
+**Status:** done
 
 **GitHub:** [#335](https://github.com/Bernaljp/wayline/issues/335) (mirror; the local file is the source)
 
 **Milestone:** after M8 (v1.1.x). **Spec:** Implementation Decisions 5 (the pause, the login warning), 15 (a session refused before its first turn), 16 (the escalation chain); ticket 122's live record.
 
-- [ ] A recorded 401 result pauses the run with one notice and leaves every ticket's escalation state as it was; covered by replaying a fixture stream.
-- [ ] The chat answers a 401 with "the login was refused" rather than a structured-output error.
-- [ ] The tick notices a refused login.
-- [ ] `python -m unittest` passes.
+- [x] A recorded 401 result pauses the run with one notice and leaves every ticket's escalation state as it was; covered by replaying a fixture stream.
+- [x] The chat answers a 401 with "the login was refused" rather than a structured-output error.
+- [x] The tick notices a refused login.
+- [x] `python -m unittest` passes.

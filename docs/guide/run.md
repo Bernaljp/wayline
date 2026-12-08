@@ -29,8 +29,8 @@ Each run ends with one end notice: the account's first paragraph and "N decided 
 - `checkpoints`: decision tickets notify you as they open and pause only their subgraph; other notices are held for
   your next conversation or the end notice.
 - `autonomous`: the decider answers every decision outside the human-only classes and the irreversible list; you get
-  only the end notice and a notice when the login expires. Your next conversation opens with "Decided for you" and the
-  recommendation to let them stand.
+  only the end notice and a notice when the login expires or the service refuses it. Your next conversation opens
+  with "Decided for you" and the recommendation to let them stand.
 
 The decider never changes the stopping rule or raises a budget, never sets the environment or the plotting library,
 and never makes the code repository public.
