@@ -30,4 +30,4 @@ What to build:
 - [x] Setup 7 and 8 are recorded without the intake spec being sent again.
 - [x] `switch --stop-when` with the current value journals the owner's answer and writes `harness.json`.
 - [x] The verb table changes in the same commit as the code.
-- [ ] `python -m unittest` passes.
+- [x] `python -m unittest` passes.
