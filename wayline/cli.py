@@ -59,7 +59,7 @@ VERBS = [
     Verb("switch", "switch <path> | --autonomy <level> | --fallback auto|ask|wait | --ladder auto|ask | --stop-when objectives|frontier|<ids> | --budget <name>=<hours>|none | --environment shared|conda|venv|container | --plotting matplotlib|altair|ggplot2 | --stop-at f --cheap-at f | --code-shape package|reproducibility [--code-license <spdx>] [--code-remote <owner/name> [--confirm-public]] [--code-visibility private|public] | --paper-decider yes|no [--paper-venue <slug>|none]", "make another project the active one, or set its autonomy, its fallback consent, its ladder consent, its stopping rule, a budget, its environment, its plotting library, its pacing thresholds, its code repository, or who orders its paper under autonomous and for which venue", "views", lazy("wayline.project", "switch_command")),
     Verb("objective", "objective add \"<question>\" [--measure <file> | --metric <m> --direction up|down --eval-command \"<command>\" [--target <n>] [--split <s>] [--min-seeds <n>]] [--sample <artifact>] | goal <O> --measure <file> | --metric <m> --direction up|down --eval-command \"<command>\" [--target <n>] [--split <s>] [--min-seeds <n>] [--sample <artifact>] | answer|park|drop|reframe|reopen <O> ...", "record an objective, a question the research answers, a goal with a measure (checked on the sample artifact, or unchecked until the first artifact a ticket of it produces); give an open objective its goal; or change one on the owner's word", "views",
          lazy("wayline.objectives", "objective_command")),
-    Verb("ticket", "ticket add [<draft.json>|-|'<json>'] [--origin \"<the owner's words>\"]",
+    Verb("ticket", "ticket add [<draft.json>|-|'<json>'] [--title \"<title>\"] [--origin \"<the owner's words>\"]",
          "place one ticket a conversation drafted for work the owner asked for: checked as the planner's are (schema, touch set, "
          "never research/, a criterion failing at the base commit), assigned, written, and placed in the graph (the conversation calls it)",
          "views", lazy("wayline.drafts", "ticket_command")),
@@ -190,9 +190,14 @@ def parse_args(parser, args):
         return None, (stop.code if isinstance(stop.code, int) else 2)
 
 
+def is_json_argument(source):
+    """Whether a verb's `<file>|-|'<json>'` argument is the JSON itself, an object or an array, rather than a file."""
+    return str(source).lstrip().startswith(("{", "["))
+
+
 def json_text(source, stdin=None):
     """The JSON text a verb's `<file>|-|'<json>'` argument names: stdin for `-` (or nothing), the argument itself when it
-    is a JSON object, else the file's text (ticket 126).
+    is JSON (`is_json_argument`), else the file's text (ticket 126).
 
     A session under `dontAsk` is refused a heredoc, which is no plain command, so the conversation hands a JSON object
     as the verb's own argument; a terminal still pipes one in with `-` or names a file. Raises `OSError` for a file that
@@ -200,7 +205,7 @@ def json_text(source, stdin=None):
     """
     if source in (None, "-"):
         return (stdin if stdin is not None else sys.stdin).read()
-    if str(source).lstrip().startswith("{"):
+    if is_json_argument(source):
         return str(source)
     from pathlib import Path
     return Path(source).expanduser().read_text(encoding="utf-8")

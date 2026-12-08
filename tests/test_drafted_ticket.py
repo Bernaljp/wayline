@@ -81,6 +81,24 @@ class DraftedTicketTest(ProjectTestCase):
         [ticket] = read_tickets(self.project)
         self.assertEqual(ticket["origin"], "the owner, in the conversation: \"I'd like it as a CSV\"")
 
+    def test_the_title_takes_a_double_quoted_flag_too(self):
+        """Review of ticket 126: a title in the owner's words may carry an apostrophe as well."""
+        value = draft()
+        del value["title"]
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = cli.main(["ticket", "add", json.dumps(value), "--title", "The owner's CSV export", "--project", str(self.project)])
+        self.assertEqual(code, 0, err.getvalue())
+        self.assertEqual(read_tickets(self.project)[0]["title"], "The owner's CSV export")
+
+    def test_an_inline_array_is_read_as_json_and_refused_as_no_object(self):
+        err = io.StringIO()
+        with redirect_stdout(io.StringIO()), redirect_stderr(err):
+            code = cli.main(["ticket", "add", '[{"title": "x"}]', "--project", str(self.project)])
+        self.assertEqual(code, 1)
+        self.assertIn("one JSON object", err.getvalue())
+        self.assertNotIn("No such file", err.getvalue())
+
     def test_an_inline_draft_that_is_not_json_is_refused_and_nothing_is_written(self):
         err = io.StringIO()
         with redirect_stdout(io.StringIO()), redirect_stderr(err):

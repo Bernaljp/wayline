@@ -73,7 +73,8 @@ def _read_draft(source):
 
 
 def ticket_command(args):
-    """`wayline ticket add [<draft.json>|-|'<json>'] [--origin "<the owner's words>"] [--project <path>]`: the conversation's
+    """`wayline ticket add [<draft.json>|-|'<json>'] [--title "<title>"] [--origin "<the owner's words>"]
+    [--project <path>]`: the conversation's
     verb for a drafted ticket."""
     parser = argparse.ArgumentParser(
         prog="wayline ticket",
@@ -85,6 +86,8 @@ def ticket_command(args):
                      help="the draft as JSON, one ticket in the planner's shape (title, kind, difficulty, blocked_by as #<id>, "
                           "touches, acceptance, objectives, context_pack, origin, demo), given as the argument itself, "
                           "or a file; - or nothing reads stdin")
+    add.add_argument("--title", help="the draft's title, in place of the draft's own: double-quoted on the command line, so "
+                                     "an apostrophe in the owner's words needs no escape (ticket 126)")
     add.add_argument("--origin", help="the draft's origin, the owner's words as they said them, in place of the draft's own: "
                                       "double-quoted on the command line, so an apostrophe needs no escape (ticket 126)")
     add.add_argument("--project", help="the project; the active one by default")
@@ -93,8 +96,9 @@ def ticket_command(args):
         return code
     try:
         draft = _read_draft(options.draft)
-        if options.origin is not None and isinstance(draft, dict):
-            draft = dict(draft, origin=options.origin)
+        if isinstance(draft, dict):
+            draft = dict(draft, **{key: value for key, value in (("title", options.title), ("origin", options.origin))
+                                   if value is not None})
         outcome = add_drafted(find_project(options.project), draft)
     except DraftError as failure:
         print("wayline ticket: %s" % failure, file=sys.stderr)

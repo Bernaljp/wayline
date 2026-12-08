@@ -33,24 +33,29 @@ refuses a project made before it, which keeps its old tag or starts again on the
 project from the old one's materials), every verb that writes to it refuses with the same message, and the dashboard
 lists it read-only, marked with its tag.
 
-- Setup's answers through the routed verbs (ticket 126; Implementation Decisions 1, 12, and 17). Every answer of the
-  setup conversation, and every record the conversation makes after it, now goes in through one plain `wayline`
+- Setup's answers through the routed verbs (ticket 126; Implementation Decisions 1, 2, 12, and 17). Every answer of
+  the setup conversation, and every record the conversation makes after it, now goes in through one plain `wayline`
   command, which a session under `dontAsk` with `Bash(wayline *)`, or the dashboard's chat with its routed verbs, runs:
   on the toy's live setup the skill's heredocs were refused and the owner was asked to save a file and delete a line
   of it. A JSON object a verb takes is its own argument (`wayline intake --from '<json>'`, `wayline ticket add
   '<json>'`, `wayline paper front '<json>'`; a file or `-` for stdin still work, `cli.json_text`), and the owner's own
-  words go in a double-quoted flag (`ticket add --origin`, new, and `intake --intent`), since a bare apostrophe inside
-  the single-quoted JSON is refused: in four live chat runs the session copied the owner's "I'd" there first.
-  Setup's seventh and eighth answers take flags of `wayline switch`, so the intake's spec goes in once: `--code-shape`, `--code-license`,
-  `--code-remote` (with `--confirm-public`), and `--code-visibility` settle the code repository
-  (`code_repository.switch_answer`), and `--paper-decider yes|no` with `--paper-venue <slug>|none` the paper order
-  (`paper_judge.set_answer`). Making the code repository public is now the confirmed `wayline switch --code-visibility
-  public` in the routing table, in place of `intake --from -`. `switch --stop-when` and `switch --budget` write and
-  journal an answer equal to the current setting, `from` equal to it, so an owner who keeps the default is on the
-  ledger (the setup fixture's `the_stopping_rule_is_recorded`). The chat now runs `paper front` and `paper choose`,
-  which the confirmed bare `paper` had denied by prefix (`chat.denied_tools`, `chat.refusal`). An intake spec carrying
-  `gpu_hours` or `wallclock_hours` at its top level is sent to `switch --budget`. `tests/test_setup_commands.py` runs
-  every command the skill and its reference files name through the setup session's rules and the chat's.
+  words go in double-quoted flags (`ticket add --title` and `--origin`, new, and the intake's `--intent`, `--data`, and
+  `--constraint`), since a bare apostrophe inside the single-quoted JSON is refused: in four live chat runs the
+  session copied the owner's "I'd" there first. Setup's seventh and eighth answers take flags of `wayline switch`, so
+  the intake's spec goes in once: `--code-shape`, `--code-license`, `--code-remote`, and `--code-visibility` settle the
+  code repository (`code_repository.switch_answer`), and `--paper-decider yes|no` with `--paper-venue <slug>|none` the
+  paper order (`paper_judge.set_answer`), each journaled as `control` `code_repository` or `paper_order` with the
+  answer it replaced. Making the code repository public is the confirmed `wayline switch --code-visibility public` in
+  the routing table, in place of `intake --from -`, and taking over the owner's own public repository
+  (`--confirm-public`) is confirmed too: in the chat it is the new `take_over` card. `switch --stop-when` and `switch
+  --budget` write and journal an answer equal to the current setting, `from` equal to it, so an owner who keeps the
+  default is on the ledger (the setup fixture's `the_stopping_rule_is_recorded`); the dashboard calls them only from a
+  card's Confirm, one setting each. The chat now runs `paper front` and `paper choose`, which the confirmed bare
+  `paper` had denied by prefix (`chat.denied_tools`, `chat.refusal`). An intake spec carrying `gpu_hours` or
+  `wallclock_hours` at its top level is sent to `switch --budget`. `tests/test_setup_commands.py` runs every command
+  the skill and its reference files name, and the one each setup question records its answer with, through the setup
+  session's rules and the chat's. The setup fixture's inputs follow: no `owner/intake.json`, reply 6 in words, and the
+  reply that deleted a budget line dropped; recording it again is owed.
 
 - Setup ends ready to run (ticket 127; Implementation Decisions 3, 5, and 17). What the harness writes outside
   `research/` on the project's checkout it commits itself, by path, as `upgrade` commits its pin

@@ -32,12 +32,14 @@ import json
 import os
 import re
 import shutil
+import sys
 import tempfile
 from pathlib import Path
 
 from wayline import real_backend
 from wayline.jsonschema import ValidationError, check, load_schema
 from wayline.ledger import CODE_PUSHED, Ledger
+from wayline.project import ProjectError, control, find_project
 from wayline.tools import ToolsError, failure_line, run_recorded, run_tool
 
 __all__ = [
@@ -553,14 +555,20 @@ def settle(project, answer, run=run_tool, tools=None, push_url=_push_url):
     return settled
 
 
-def switch_answer(project, shape=None, license=None, remote=None, visibility=None, confirm_public=False,
+def switch_answer(project, shape=None, license=None, remote=None, visibility=None, confirm_public=False, by="cli",
                   run=run_tool, tools=None, push_url=_push_url):
     """`wayline switch --code-shape|--code-license|--code-remote|--code-visibility`: the setup question's answer from
-    its own flags (ticket 126), settled as `settle` settles one; returns `harness.json`'s `code_repository`.
+    its own flags (ticket 126), settled as `settle` settles one, then journaled `control code_repository` with the
+    record it replaced, as every switch journals its setting; returns `harness.json`'s `code_repository`.
 
     A part not given keeps what is recorded: the shape the first answer named, the license, the remote. The first
     answer names the shape, and a remote other than the recorded one is refused, since `settle` keeps a remote once made.
+    `confirm_public`, the owner's one confirmation that their own public repository may be taken over, is refused under
+    `WAYLINE_CHAT` as making the repository public is: in the dashboard's chat it is a card the owner confirms.
     """
+    if confirm_public and os.environ.get("WAYLINE_CHAT"):
+        raise CodeRepositoryError("taking over the owner's public repository is their one confirmation: in the dashboard's "
+                                  "chat it is a card the owner confirms, never a chat session's to do")
     current = record(project)
     shape = shape or current.get("shape")
     if not shape:
@@ -575,13 +583,13 @@ def switch_answer(project, shape=None, license=None, remote=None, visibility=Non
             answer[key] = value
     if confirm_public:
         answer["confirm_public"] = True
-    return settle(project, answer, run=run, tools=tools, push_url=push_url)
+    settled = settle(project, answer, run=run, tools=tools, push_url=push_url)
+    control(project, KEY, {KEY: settled, "from": current}, by=by)
+    return settled
 
 
 def switch_command(options):
     """`wayline switch --code-*`, from `project.switch_command`'s parsed options."""
-    import sys
-    from wayline.project import ProjectError, find_project
     try:
         project = find_project(options.project)
         settled = switch_answer(project, shape=options.code_shape, license=options.code_license, remote=options.code_remote,

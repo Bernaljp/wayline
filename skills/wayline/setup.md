@@ -54,19 +54,21 @@ goes in as the clone (`--clone`) and is absorbed into `code/` with its history; 
 on goes in as code (`--repo`), pinned to its commit. The code repository's shape and remote are setup's seventh
 question.
 
-Then write it, once: the answers go in as one JSON spec, `--from`'s own value in single quotes, with the owner's
-paragraph in `--intent`'s double quotes, where an apostrophe needs nothing:
+Then write it, once: the answers go in as one JSON spec, `--from`'s own value in single quotes, and whatever is in the
+owner's words goes in the double-quoted flags beside it, where an apostrophe needs nothing: their paragraph in
+`--intent`, each data pointer they described in a `--data`, and each constraint in a `--constraint` (the flags' lines
+join the spec's):
 
 ```bash
-wayline intake --from '{"plan": "plan.md", "references": ["arXiv:1706.03762", "10.1038/s41592-019-0686-2", "papers/model.pdf"], "data": ["data/expression.csv", "split_b is held out and never leaves this machine"], "code": ["../baseline-models"], "clone": "../analysis", "constraints": ["no GPU before October"], "autonomy": "checkpoints", "radius": "moderate", "model_fallback": "ask", "ladder_changes": "ask", "human_only": ["concern: a decision that sorts a concern after setup"]}' --intent "the owner's paragraph, as they wrote it" --project .
+wayline intake --from '{"plan": "plan.md", "references": ["arXiv:1706.03762", "10.1038/s41592-019-0686-2", "papers/model.pdf"], "data": ["data/expression.csv"], "code": ["../baseline-models"], "clone": "../analysis", "autonomy": "checkpoints", "radius": "moderate", "model_fallback": "ask", "ladder_changes": "ask", "human_only": ["concern: a decision that sorts a concern after setup"]}' --intent "the owner's paragraph, as they wrote it" --data "split_b is held out and never leaves the lab's machine" --constraint "don't use the GPU before October" --project .
 ```
 
 Leave out, or set to null, whatever the owner did not say; the verb writes "not stated" rather than a guess. The
 budgets are not in it (setup's fifth question records them), and neither are the code repository nor the paper order:
 each later answer has a verb of its own, so the spec is never sent again. The same answers also go in as plain options
 (`wayline intake --intent "..." --reference "..." --autonomy checkpoints --model-fallback ask --ladder-changes ask
---human-only concern`). Read `research/INTAKE.md` back and say what you assumed; an assumption the owner should see goes into the constraints as
-a line beginning `Assumed:`.
+--human-only concern`). Read `research/INTAKE.md` back and say what you assumed; an assumption the owner should see
+goes into the constraints as a line beginning `Assumed:`.
 
 What the owner wants answered is recorded as it is said, each as a command of its own, and read back with its id:
 

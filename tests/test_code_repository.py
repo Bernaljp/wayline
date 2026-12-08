@@ -606,6 +606,29 @@ class SwitchAnswerTest(CodeRepositoryCase):
         self.assertEqual((record["shape"], record["license"], record["visibility"]), ("package", "MIT", "private"))
         self.assertEqual(read_harness(self.project)["code_repository"], record)
 
+    def test_each_answer_is_journaled_as_control_code_repository_with_what_it_replaced(self):
+        """Review of ticket 126: the switch journals its setting as every other `wayline switch` does."""
+        self.absorb()
+        before = read_harness(self.project)["code_repository"]  # the absorbed upstream, before the setup answer
+        first = self.switch(shape="package", license="MIT")
+        second = self.switch(license="Apache-2.0")
+        controls = [event["payload"] for event in Ledger(self.project).read_events()[0] if event["event"] == "control"]
+        self.assertEqual([payload["command"] for payload in controls], ["code_repository", "code_repository"])
+        self.assertEqual(controls[0]["args"]["code_repository"], first)
+        self.assertEqual(controls[0]["args"]["from"], before)
+        self.assertEqual((controls[1]["args"]["code_repository"], controls[1]["args"]["from"]), (second, first))
+
+    def test_taking_over_a_public_repository_is_refused_under_the_chat(self):
+        """`--confirm-public` is the owner's one confirmation: in the dashboard's chat it is a card, never the session's."""
+        from wayline import chat
+        self.absorb()
+        self.run.calls.clear()
+        with mock.patch.dict("os.environ", {chat.CHAT_ENV: "1"}):
+            with self.assertRaises(CodeRepositoryError) as caught:
+                self.switch(shape="package", remote="jpbernal/phaselock", confirm_public=True)
+        self.assertIn("card", str(caught.exception))
+        self.assertFalse(self.run.calls)
+
     def test_a_later_flag_alone_keeps_the_shape_and_the_remote(self):
         self.absorb()
         self.switch(shape="package")

@@ -160,7 +160,8 @@ class EveryNamedCommandRunsTest(unittest.TestCase):
                         self.assertTrue(refused and "card" in refused,
                                         "`%s` is refused in the chat (%s) and is no card the owner confirms" % (command, why))
 
-    def test_the_drafted_ticket_and_the_paper_order_run_in_the_chat(self):
+    def test_a_drafted_ticket_pause_paper_front_and_setups_code_and_paper_order_answers_run_in_the_chat(self):
+        """Setup's eighth answer (who orders the paper, for which venue) is a record; the paper order itself is a card."""
         for command in ("wayline ticket add '{\"title\": \"Re-cut ticket 30 under src/\"}' --project .", "wayline pause --project .",
                         "wayline switch --code-shape package --code-license MIT --project .",
                         "wayline switch --paper-decider yes --paper-venue arxiv --project .",
@@ -168,6 +169,20 @@ class EveryNamedCommandRunsTest(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertEqual(admits(command, self.allowed, self.denied), (True, None))
                 self.assertIsNone(chat.refusal(shlex.split(command)[1:]))
+
+    def test_taking_over_the_owners_public_repository_is_a_card_in_the_chat(self):
+        """`--confirm-public` is the owner's one confirmation (decision 17): a confirm row, so the chat returns a card."""
+        self.assertIn("switch --confirm-public", self.confirmed)
+        self.assertFalse(admits("wayline switch --confirm-public --code-remote owner/name --project .", self.allowed, self.denied)[0])
+        for command in ("wayline switch --confirm-public --code-remote owner/name --project .",
+                        "wayline switch --code-remote owner/name --confirm-public --project ."):
+            with self.subTest(command=command):  # a deny rule matches by prefix; the command's own guard reads every word
+                self.assertIn("card", chat.refusal(shlex.split(command)[1:]))
+        self.assertIsNone(chat.refusal(shlex.split("wayline switch --code-remote owner/name --project .")[1:]),
+                          "the owner's private repository is no confirmation's")
+        self.assertEqual(chat.card_problems({"action": "take_over", "args": {"remote": "owner/name"}, "what": "w", "cost": "c"}), [])
+        self.assertTrue(chat.card_problems({"action": "take_over", "args": {"remote": "../x"}, "what": "w", "cost": "c"}))
+        self.assertTrue(chat.card_problems({"action": "take_over", "args": {}, "what": "w", "cost": "c"}))
 
     def test_making_the_code_repository_public_is_a_card_in_the_chat(self):
         command = "wayline switch --code-visibility public --project ."
@@ -177,39 +192,67 @@ class EveryNamedCommandRunsTest(unittest.TestCase):
 
 
 class EachSetupAnswerHasItsCommandTest(unittest.TestCase):
-    """Each of the ten questions, and the intake's settings before them, names the command that records its answer."""
+    """Each of the ten questions, and the intake's settings before them, names the command that records its answer, and
+    that command runs in the dashboard's chat through its own rules, or is a card the owner confirms there."""
+
+    # Per question, the commands that record its answer: each must be named in its section of the setup reference.
+    RECORDS = {
+        1: ("wayline document add", "wayline mark"),
+        2: ("wayline grill answer",),
+        3: ("wayline concern place",),
+        4: ("wayline grill answer", "wayline grill ask"),
+        5: ("wayline switch --stop-when", "wayline switch --budget"),
+        6: ("wayline tools needs", "wayline tools install"),
+        7: ("wayline switch --code-shape",),
+        8: ("wayline switch --paper-decider",),
+        9: ("wayline paper front '{",),
+        10: ("wayline reference",),
+    }
+    # Recorded in the chat by a card the owner confirms: the stopping rule and a budget are confirmed after setup.
+    CARDS = ("wayline switch --stop-when", "wayline switch --budget")
 
     @classmethod
     def setUpClass(cls):
         text = (SKILL / "setup.md").read_text(encoding="utf-8")
         parts = re.split(r"^## ", text, flags=re.M)
         cls.sections = {part.splitlines()[0]: named_commands(part) for part in parts[1:]}
+        cls.allowed, cls.denied = chat.allowed_tools(), chat.denied_tools()
 
     def section(self, number):
         [commands] = [commands for title, commands in self.sections.items() if title.startswith("Setup %d/10" % number)]
         return commands
 
-    def test_the_intake_spec_goes_in_once_as_the_verbs_argument(self):
+    def test_each_question_names_the_commands_that_record_its_answer_and_the_chat_runs_them(self):
+        self.assertEqual(sorted(self.RECORDS), list(range(1, 11)))
+        for number, prefixes in self.RECORDS.items():
+            commands = self.section(number)
+            for prefix in prefixes:
+                with self.subTest(question=number, command=prefix):
+                    found = [command for command in commands if command.startswith(prefix)]
+                    self.assertTrue(found, "Setup %d/10 names no `%s ...`: %s" % (number, prefix, commands))
+                    for command in found:
+                        filled = runnable(command)
+                        self.assertEqual(admits(filled, SETUP_RULES), (True, None), command)
+                        ok, why = admits(filled, self.allowed, self.denied)
+                        refused = chat.refusal(shlex.split(filled)[1:])
+                        if prefix in self.CARDS:
+                            self.assertFalse(ok, "%s is a card in the chat" % command)
+                            self.assertIn("card", refused)
+                        else:
+                            self.assertEqual((ok, why), (True, None), command)
+                            self.assertIsNone(refused, command)
+
+    def test_the_intake_spec_goes_in_once_as_the_verbs_argument_with_the_owners_words_in_flags(self):
         [before] = [commands for title, commands in self.sections.items() if title.startswith("Before the first question")]
-        self.assertTrue(any(command.startswith("wayline intake --from '{") for command in before), before)
+        [intake] = [command for command in before if command.startswith("wayline intake --from '{")]
+        for flag in ("--intent \"", "--data \"", "--constraint \""):
+            self.assertIn(flag, intake)
+        self.assertEqual(admits(intake, self.allowed, self.denied), (True, None))
 
-    def test_the_stopping_rule_and_budgets(self):
-        commands = self.section(5)
-        self.assertTrue(any(command.startswith("wayline switch --stop-when") for command in commands))
-        self.assertTrue(any(command.startswith("wayline switch --budget") for command in commands))
-
-    def test_the_code_repository_without_the_intake_spec(self):
-        commands = self.section(7)
-        self.assertTrue(any(command.startswith("wayline switch --code-shape") for command in commands), commands)
-        self.assertFalse(any(command.startswith("wayline intake") for command in commands), commands)
-
-    def test_the_paper_order_without_the_intake_spec(self):
-        commands = self.section(8)
-        self.assertTrue(any(command.startswith("wayline switch --paper-decider") for command in commands), commands)
-        self.assertFalse(any(command.startswith("wayline intake") for command in commands), commands)
-
-    def test_the_front_matter_as_the_verbs_argument(self):
-        self.assertTrue(any(command.startswith("wayline paper front '{") for command in self.section(9)))
+    def test_the_code_repository_and_the_paper_order_without_the_intake_spec(self):
+        for number in (7, 8):
+            with self.subTest(question=number):
+                self.assertFalse(any(command.startswith("wayline intake") for command in self.section(number)))
 
 
 if __name__ == "__main__":

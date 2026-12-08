@@ -301,6 +301,25 @@ class SpecOnStdinTest(IntakeTestCase):
         self.assertEqual((harness["autonomy"], harness["human_only"]), ("interactive", ["objective", "data", "methods"]))
         self.assertIn("the owner's words", self.intake_md())
 
+    def test_the_owners_words_ride_in_double_quoted_flags_beside_the_spec(self):
+        """Review of ticket 126: the intent, a data pointer, and a constraint in the owner's words carry an apostrophe in
+        flags beside the inline spec, which merges them."""
+        spec = {"references": ["arXiv:1706.03762"], "autonomy": "interactive"}
+        code, _, err = run("--project", str(self.project), "--from", json.dumps(spec), "--intent", "the owner's question",
+                           "--data", "the lab's held-out split stays here", "--constraint", "don't use the GPU before October")
+        self.assertEqual(code, 0, err)
+        text = self.intake_md()
+        for words in ("the owner's question", "the lab's held-out split stays here", "don't use the GPU before October"):
+            self.assertIn(words, text)
+        self.assertEqual(read_harness(self.project)["autonomy"], "interactive")
+
+    def test_an_inline_array_or_broken_json_is_a_json_error_not_an_unreadable_file(self):
+        for value in ("[1, 2]", "[1, 2"):
+            with self.subTest(value=value):
+                code, _, err = run("--project", str(self.project), "--from", value)
+                self.assertEqual(code, 2)
+                self.assertNotIn("cannot be read", err)
+
     def test_a_budget_in_the_spec_is_sent_to_setups_fifth_question(self):
         code, _, err = run("--project", str(self.project), "--from", json.dumps({"intent": "x", "gpu_hours": 4, "wallclock_hours": 12}))
         self.assertEqual(code, 2)

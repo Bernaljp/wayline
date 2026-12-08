@@ -1313,15 +1313,16 @@ def _report(record, recompose, answer, payload, checks, code=None):
 
 
 def paper_command(args):
-    """`wayline paper [--yes] [--for <slug>] [--json] [--project <path>]`, `wayline paper front '<json>'|<file>|-
-    [--project <path>]`, `wayline paper compile <slug> [--yes] [--json] [--project <path>]`, `wayline paper choose <part>-<n>`, and
-    `wayline paper builds more|keep|objectives [--project <path>]`.
+    """`wayline paper [--yes] [--for <slug>] [--json] [--project <path>]`,
+    `wayline paper front '<json>'|<file>|- [--project <path>]`, `wayline paper compile <slug> [--yes] [--json]
+    [--project <path>]`, `wayline paper choose <part>-<n>`, and `wayline paper builds more|keep|objectives
+    [--project <path>]`.
 
     Alone it prints the order's card and does nothing else; with `--yes`, the owner's confirmation, it makes the order,
     which compiles the paper plainly and for the venue `--for` names. `paper front` records the front matter the owner
-    gave, a JSON object as its argument (ticket 126), in a file, or on stdin; `paper compile` compiles the current version for another venue (ticket 118); `paper
-    choose` puts one of the alternatives in its part (ticket 121); `paper builds` is the owner's choice after a paper
-    not passed (ticket 117).
+    gave, a JSON object as its argument (ticket 126), in a file, or on stdin; `paper compile` compiles the current
+    version for another venue (ticket 118); `paper choose` puts one of the alternatives in its part (ticket 121);
+    `paper builds` is the owner's choice after a paper not passed (ticket 117).
     """
     if args and args[0] == "front":
         return _front_command(args[1:])

@@ -89,6 +89,18 @@ class SetupAnswerTest(ProjectTestCase):
         self.assertEqual(code, 0, err)
         self.assertEqual(paper_judge.setting(read_harness(self.project)), {"decider": False, "venue": None})
 
+    def test_each_answer_is_journaled_as_control_paper_order_with_what_it_replaced(self):
+        """Review of ticket 126: the switch journals its setting as every other `wayline switch` does."""
+        from wayline.ledger import Ledger
+        self.assertEqual(self.switch("--paper-decider", "yes", "--paper-venue", "arxiv")[0], 0)
+        self.assertEqual(self.switch("--paper-decider", "no")[0], 0)
+        controls = [event["payload"] for event in Ledger(self.project).read_events()[0] if event["event"] == "control"]
+        self.assertEqual(controls, [
+            {"command": "paper_order", "args": {"paper_order": {"decider": True, "venue": "arxiv"},
+                                                "from": {"decider": True, "venue": None}}, "by": "cli"},
+            {"command": "paper_order", "args": {"paper_order": {"decider": False, "venue": "arxiv"},
+                                                "from": {"decider": True, "venue": "arxiv"}}, "by": "cli"}])
+
     def test_a_venue_alone_on_a_project_with_no_answer_takes_the_recommended_yes(self):
         code, _, err = self.switch("--paper-venue", "nature-methods")
         self.assertEqual(code, 0, err)

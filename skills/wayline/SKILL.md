@@ -16,8 +16,8 @@ or after it by `;`, `&&`, or a pipe. Without `--project .` a verb acts on the ma
 another terminal may have switched. A JSON object a verb takes (a drafted ticket, the intake's spec, the front
 matter) is the verb's own argument, in single quotes: never a heredoc, a redirection, or a file you write, which
 the session's permission rules refuse. Inside those quotes a bare `'` ends the quoting and the command is refused:
-the owner's own words go in the verb's double-quoted flag instead (`--origin` of a drafted ticket, `--intent` of the
-intake), where an apostrophe needs nothing, and any other apostrophe in the JSON is written `\u0027`. A refused
+the owner's own words go in the verb's double-quoted flags instead (a drafted ticket's `--title` and `--origin`, the
+intake's `--intent`, `--data`, and `--constraint`), where an apostrophe needs nothing, and any other apostrophe in the JSON is written `\u0027`. A refused
 command was refused for its form, never because its verb is not allowed: fix the form and run it again, never reword
 the owner to get around it, never tell the owner a verb is not allowed, and never ask them to widen the session's
 permissions.
@@ -39,11 +39,11 @@ work a result out yourself, and never read a run's raw outputs to answer a quest
 - A search of the literature the owner asks for is a `lit` ticket with an empty touch set and no machine criterion:
   the surveyor runs it and returns Introduction passages.
 
-A drafted ticket is one JSON object, the verb's own argument in single quotes, with its origin, the owner's words
-quoted as they said them, in `--origin`'s double quotes:
+A drafted ticket is one JSON object, the verb's own argument in single quotes, with its title in `--title`'s double
+quotes and its origin, the owner's words quoted as they said them, in `--origin`'s:
 
 ```bash
-wayline ticket add '{"title": "Add a CSV export of the results table", "kind": "code", "difficulty": 2, "blocked_by": [], "touches": ["code/export.py"], "acceptance": {"machine": ["test -f code/export.py"]}, "objectives": [], "context_pack": ["research/OBJECTIVES.md"], "demo": "code/export.py writes results.csv from the results table"}' --origin "the owner, in the conversation: \"I'd like the table as a CSV\"" --project .
+wayline ticket add '{"kind": "code", "difficulty": 2, "blocked_by": [], "touches": ["code/export.py"], "acceptance": {"machine": ["test -f code/export.py"]}, "objectives": [], "context_pack": ["research/OBJECTIVES.md"], "demo": "code/export.py writes results.csv from the results table"}' --title "Add the owner's CSV export of the results table" --origin "the owner, in the conversation: \"I'd like the table as a CSV\"" --project .
 ```
 
 `blocked_by` names tickets the project holds as `#<id>`; `objectives` names open objectives it serves, or none; a
@@ -75,7 +75,8 @@ fact you asked the owner for is a question you should have answered yourself.
 Before a paper order, a consolidation, and anything on the irreversible list, say what will happen and what it
 costs, and wait for the owner's yes. A paper order's card is `wayline paper` without `--yes`, which launches nothing. The irreversible list: deleting or overwriting data, spending money or more
 than a budget, changing a goal's measure or the data, a global harness change, after setup changing the stopping
-rule or raising a budget, and making the code repository public. A consolidation prints its cost when run without
+rule or raising a budget, and making the code repository public. Taking over the owner's own public repository as
+the code repository's remote (`--confirm-public`) is their one confirmation, so it is confirmed first too. A consolidation prints its cost when run without
 `--yes`; run it so first, tell the owner, and run it with `--yes` only on their word. A human-only class the owner
 states needs no confirmation: naming a class the decider must leave to them is their word already.
 
@@ -121,7 +122,7 @@ What the owner says or hands over, the rule you follow, and the verbs you run. T
 | merges or renames results, or asks for a result drawn again | record | `wayline result merge <id> <into>`, `wayline result rename <id> "<heading>"`, `wayline result draw <id>` |
 | moves, places, or notes a line of the outline | record | `wayline outline move <item> --before <item>`, `wayline outline place <item> main`, `wayline outline note <item> "<text>"`, `wayline outline heading <section> "<heading>"`, `wayline outline show` |
 | lets the decisions made for them stand, or reverses one | record | `wayline review all stand --shown <ids>`, `wayline review <id> stand`, `wayline review <id> reverse` |
-| asks for work | record | `wayline ticket add '<json>' --origin "<the owner's words>"` |
+| asks for work | record | `wayline ticket add '<json>' --title "<title>" --origin "<the owner's words>"` |
 | comments on how the harness behaved (the procedure is evolve.md) | record | `wayline feedback "<text>"`, `wayline evolve`, `wayline evolve --apply <id>`, `wayline evolve --retrospective` |
 | answers setup's code repository or paper order question, or changes either (setup.md) | record | `wayline switch --code-shape <shape>`, `wayline switch --code-license <spdx>`, `wayline switch --code-remote <owner/name>`, `wayline switch --paper-decider <yes|no>`, `wayline switch --paper-venue <slug>` |
 | sets the stopping rule or a budget during setup, or a setting at any time | record | `wayline switch --stop-when <rule>`, `wayline switch --budget <name>=<hours>`, `wayline switch --autonomy <level>`, `wayline switch --fallback <consent>`, `wayline switch --ladder <consent>`, `wayline switch --plotting <library>`, `wayline switch --environment <kind>` |
@@ -136,7 +137,7 @@ What the owner says or hands over, the rule you follow, and the verbs you run. T
 | asks for the paper compiled for another venue once it is composed (paper.md) | confirm | `wayline paper compile <venue>`, `wayline paper compile <venue> --yes` |
 | gives the paper's front matter, at setup or any time after | record | `wayline paper front '<json>'` |
 | chooses one of the paper's alternatives, a title or another part's (paper.md) | record | `wayline paper choose <part>-<n>` |
-| after setup changes the stopping rule, raises a budget, or makes the code repository public | confirm | `wayline switch --stop-when <rule>`, `wayline switch --budget <name>=<hours>`, `wayline switch --code-visibility public` |
+| after setup changes the stopping rule, raises a budget, or makes the code repository public; or, at any time, has wayline take over their own public repository | confirm | `wayline switch --stop-when <rule>`, `wayline switch --budget <name>=<hours>`, `wayline switch --code-visibility public`, `wayline switch --confirm-public` |
 | asks to promote a local skill, role, or policy into the harness | confirm | `wayline promote skill <name>` |
 
 ## The reference files

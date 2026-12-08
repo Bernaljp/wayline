@@ -19,8 +19,9 @@ raises one, with `wayline switch --budget`.
 **The switches.** `wayline switch --stop-when <rule>` and `wayline switch --budget <name>=<value>` write `harness.json`
 and then journal `control` (`stop_when`, `budget`), so a crash between the two leaves a run that starts from the new
 setting. A value equal to the current one is written and journaled too, `from` equal to it: it is the owner's answer
-to setup's fifth question, which would otherwise live only in the conversation (ticket 126). After setup, changing the rule or raising a budget is on the irreversible list (decision 4): the owner's word
-alone, which the decider is refused and which the switch, the owner's own verb, says when it applies.
+to setup's fifth question, which would otherwise live only in the conversation (ticket 126). After setup, changing the
+rule or raising a budget is on the irreversible list (decision 4): the owner's word alone, which the decider is refused
+and which the switch, the owner's own verb, says when it applies.
 """
 
 import json
@@ -356,7 +357,8 @@ def switch_command(options):
         return 1
     if options.stop_when is not None:
         if not report["changed"]:
-            print("the stopping rule stays %s on %s: the owner's answer is recorded" % (describe_rule(report["to"]), project))
+            print("the stopping rule stays %s on %s: the owner's answer is recorded"
+                  % (describe_rule(report["to"]), project))
             return 0
         print("stopping rule from %s to %s on %s" % (describe_rule(report["from"]), describe_rule(report["to"]), project))
         if report["after_setup"]:
@@ -365,7 +367,8 @@ def switch_command(options):
         def shown(value):
             return "no limit" if value is None else "%g hour(s)" % value
         if not report["changed"]:
-            print("budget %s stays %s on %s: the owner's answer is recorded" % (report["name"], shown(report["to"]), project))
+            print("budget %s stays %s on %s: the owner's answer is recorded"
+                  % (report["name"], shown(report["to"]), project))
             return 0
         print("budget %s from %s to %s on %s" % (report["name"], shown(report["from"]), shown(report["to"]), project))
         if report["raised"] and report["after_setup"]:

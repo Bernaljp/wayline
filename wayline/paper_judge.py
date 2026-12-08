@@ -26,12 +26,13 @@ stops under "Waiting on you" (ticket 117).
 """
 
 import re
+import sys
 from pathlib import Path
 
 from wayline import HARNESS_ROOT, batches, gates, worker
 from wayline.jsonschema import ValidationError, check, load_schema
 from wayline.ledger import DECISION, OUTLINE, PAPER_JUDGED, LedgerError, ledger_for
-from wayline.project import policy_for, read_harness
+from wayline.project import ProjectError, control, find_project, policy_for, read_harness, write_harness
 
 __all__ = ["KEY", "setting", "check_answer", "set_answer", "switch_command", "PaperJudgeError", "checks", "CHECKS", "ENDS", "SCHEMA", "PREFIX", "judge",
            "record_held", "owner_placed", "decision_parts", "judged", "reversed_by_owner", "considered", "choose_alternatives"]
@@ -89,27 +90,26 @@ def check_answer(value, harness_root=HARNESS_ROOT):
 _KEEP = object()  # a part of the answer the switch does not name, which keeps what is recorded
 
 
-def set_answer(project, decider=None, venue=_KEEP, harness_root=HARNESS_ROOT):
+def set_answer(project, decider=_KEEP, venue=_KEEP, by="cli", harness_root=HARNESS_ROOT):
     """`wayline switch --paper-decider yes|no --paper-venue <slug>|none`: setup question 8's answer written to
-    `harness.json` and committed (ticket 126); returns it. A part not given keeps what `setting` reads, so a venue alone
+    `harness.json` and committed, then journaled `control paper_order` with the answer it replaced, as every switch
+    journals its setting (ticket 126); returns it. A part left `_KEEP` keeps what `setting` reads, so a venue alone
     takes the recommended yes."""
-    from wayline.project import write_harness
     with ledger_for(project).lock():
         harness = read_harness(project)
         current = setting(harness)
-        value = check_answer({"decider": current["decider"] if decider is None else decider,
+        value = check_answer({"decider": current["decider"] if decider is _KEEP else decider,
                               "venue": current["venue"] if venue is _KEEP else venue}, harness_root=harness_root)
         write_harness(project, dict(harness, **{KEY: value}), "the paper order's setup answer")
+        control(project, KEY, {KEY: value, "from": current}, by=by)
     return value
 
 
 def switch_command(options):
     """`wayline switch --paper-decider` and `--paper-venue`, from `project.switch_command`'s parsed options."""
-    import sys
-    from wayline.project import ProjectError, find_project
     venue = options.paper_venue
     venue = _KEEP if venue is None else (None if venue.strip().lower() == "none" else venue)
-    decider = None if options.paper_decider is None else options.paper_decider == "yes"
+    decider = _KEEP if options.paper_decider is None else options.paper_decider == "yes"
     try:
         project = find_project(options.project)
         value = set_answer(project, decider=decider, venue=venue)

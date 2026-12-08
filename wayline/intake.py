@@ -40,7 +40,7 @@ from pathlib import Path
 from typing import Optional
 
 from wayline import code_repository
-from wayline.cli import json_text, parse_args
+from wayline.cli import is_json_argument, json_text, parse_args
 from wayline.dossier import EPRINT_HEAD, PDF_HEAD
 from wayline.jsonschema import ValidationError, check, load_schema
 from wayline.ledger import Ledger
@@ -1029,7 +1029,7 @@ def _load_json(source, stdin, flag):
     try:
         return json.loads(text)
     except ValueError as failure:
-        shown = "the spec given" if str(source).lstrip().startswith("{") else source
+        shown = "the spec given" if is_json_argument(source) else source
         raise IntakeError("%s %s is not JSON: %s" % (flag, shown, failure)) from None
 
 

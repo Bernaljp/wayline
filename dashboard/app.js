@@ -4352,6 +4352,7 @@ const CARD_LABELS = {
   'consolidate': 'Consolidate a section',
   'paper': 'Order the paper',
   'public': 'Make the code repository public',
+  'take_over': 'Take over your public repository',
   'compile': 'Compile for another venue',
   'plotting': 'Set the plotting library',
 };
