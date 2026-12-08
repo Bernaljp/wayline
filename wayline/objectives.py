@@ -35,13 +35,14 @@ from wayline.gates import TIMEOUT_EXIT_CODE, run_shell
 from wayline.jsonschema import ValidationError, load_schema, validate
 from wayline.ledger import K_BY, K_ID, K_MEASURE, K_PROPOSAL, K_STATUS, K_TEXT, OBJECTIVE, PAYLOAD_ENUMS, Ledger
 from wayline.project import ProjectError, find_project, policy_for
+from wayline.worker import IMPORT_PATH_VAR
 
 __all__ = [
     "OBJECTIVES_JSON", "OBJECTIVES_MD", "STATUSES", "BY", "ARTIFACT", "ObjectiveError", "MeasureCheck", "metric_value",
     "run_on_sample", "normalize_measure", "check_measure", "read_objectives", "open_objectives", "add_objective",
     "add_measure", "change_objective", "render_objectives", "describe_measure", "objective_command", "ticket_goal", "served",
     "OPEN", "is_open", "named", "check_named", "check_goal", "ObjectivesUnreadable", "reframe_objective", "following",
-    "set_aside",
+    "set_aside", "import_path",
 ]
 
 OBJECTIVES_JSON = "objectives.json"
@@ -51,6 +52,10 @@ BY = PAYLOAD_ENUMS[(OBJECTIVE, K_BY)]
 ARTIFACT = "{artifact}"
 OPEN = "open"  # the status of an objective pursued now: the only one a claim, a ticket, or the pick order counts
 MEASURE_OPTIONAL = ("target", "held_out_split", "baseline", "dataset_or_split", "min_seeds")
+
+# The words that may carry the assignments in front of a measure's `eval_command` (ticket 133).
+_ENV_WORDS = ("env", "/usr/bin/env", "/bin/env")
+_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 
 _NUMBER = r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?"
 _ID = re.compile(r"^O([1-9][0-9]*)\Z")
@@ -244,6 +249,40 @@ def is_open(objective):
 def open_objectives(project):
     """The objectives pursued now."""
     return [objective for objective in read_objectives(project) if is_open(objective)]
+
+
+def import_path(project):
+    """The project's import path: every `PYTHONPATH` entry its measures' `eval_command` assign in front, once each, in order.
+
+    A measure is the project's own statement of how its code is run (`PYTHONPATH=src python3 -m toy.eval`), so the
+    launcher puts these entries into a worker's environment and no command needs the assignment (ticket 133). Only
+    the assignments ahead of the command count, after an optional `env`; an entry with a shell expansion in it is
+    left out, since only a shell knows what it names. Every objective's measure counts, open or not; a project with
+    no measure, or an objectives file that cannot be read, has none.
+    """
+    try:
+        records = read_objectives(project)
+    except ObjectivesUnreadable:
+        return ()
+    entries = []
+    for objective in records:
+        command = ((objective or {}).get("measure") or {}).get("eval_command")
+        try:
+            words = shlex.split(command) if isinstance(command, str) else []
+        except ValueError:
+            continue
+        if words and words[0] in _ENV_WORDS:
+            words = words[1:]
+        for word in words:
+            if not _ASSIGNMENT.match(word):
+                break
+            name, value = word.split("=", 1)
+            if name != IMPORT_PATH_VAR:
+                continue
+            for entry in value.split(os.pathsep):
+                if entry and "$" not in entry and "`" not in entry and entry not in entries:
+                    entries.append(entry)
+    return tuple(entries)
 
 
 def named(objectives, identifier):

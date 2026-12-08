@@ -10,12 +10,12 @@ On the toy's live run (ticket 122, `docs/verification/m8.md`), experiment ticket
 
 **Blocked by:** None - can start immediately.
 
-**Status:** ready-for-agent
+**Status:** done
 
 **GitHub:** [#340](https://github.com/Bernaljp/wayline/issues/340) (mirror; the local file is the source)
 
 **Milestone:** after M8 (v1.1.x). **Spec:** Implementation Decisions 4 (guards and permissions), 7 (the launcher and the roles); ticket 122's live record.
 
-- [ ] A worker launched on a project whose measure names `PYTHONPATH=src` can run the package's module under `dontAsk`; checked live once and recorded, and the argv or environment covered by a test.
-- [ ] The role prompts say how to report a refused command.
-- [ ] `python -m unittest` passes.
+- [x] A worker launched on a project whose measure names `PYTHONPATH=src` can run the package's module under `dontAsk`; checked live once and recorded, and the argv or environment covered by a test.
+- [x] The role prompts say how to report a refused command.
+- [x] `python -m unittest` passes.
