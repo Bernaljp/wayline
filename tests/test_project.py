@@ -295,14 +295,14 @@ class InitIdempotenceTest(ProjectTestCase):
     def test_a_deleted_gitignore_entry_comes_back_under_its_own_header(self):
         project = self.temp / "existing"
         project.mkdir()
-        (project / ".gitignore").write_text("# wayline\n.worktrees/\nresults/\n\n# mine\n*.pyc\n", encoding="utf-8")
+        (project / ".gitignore").write_text("# wayline\n.worktrees/\nresults/\n\n# mine\n*.log\n", encoding="utf-8")
         init_project(project, harness_root=self.fake_harness())
         lines = (project / ".gitignore").read_text(encoding="utf-8").splitlines()
         header = lines.index("# wayline")
         mine = lines.index("# mine")
         for entry in GITIGNORE_ENTRIES:
             self.assertTrue(header < lines.index(entry) < mine, "%s landed outside the wayline block" % entry)
-        self.assertEqual(lines[-1], "*.pyc")
+        self.assertEqual(lines[-1], "*.log")
 
     def test_a_claude_md_block_with_no_closing_marker_is_repaired_in_one_run(self):
         harness = self.fake_harness()

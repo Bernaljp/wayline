@@ -18,6 +18,10 @@ from tests import reading_fixture
 from tests.test_paper_reading import ReadingCase
 
 CHROMIUM = find_chromium()
+# A reload marks the page it leaves, and a wait after it starts with RELOADED: until the new document replaces the old,
+# the old one still shows the view the wait looks for, and a query made then finds the page half gone.
+RELOAD = "window.waylineBeforeReload = true; location.reload()"
+RELOADED = "!window.waylineBeforeReload && "
 
 # What the page shows: the route, the view, the viewer, and how wide the page is laid out.
 SHOWN = """(() => ({
@@ -94,8 +98,8 @@ class RoutingTest(RoutesTestCase):
         self.page.wait_for("document.body.dataset.view === 'research' && location.hash.endsWith('/research')")
         self.page.evaluate("history.forward()")
         self.page.wait_for("document.body.dataset.view === 'run'")
-        self.page.evaluate("location.reload()")
-        self.page.wait_for("document.readyState === 'complete' && document.body.dataset.view === 'run'")
+        self.page.evaluate(RELOAD)
+        self.page.wait_for(RELOADED + "document.readyState === 'complete' && document.body.dataset.view === 'run'")
         self.page.click("document.querySelector('#views a[data-route=\"projects\"]')")
         self.page.wait_for("document.body.dataset.view === 'projects' && document.querySelector('#projects-body li.project-row')")
 
@@ -265,8 +269,8 @@ class ReadingRouteTest(BrowserCase, ReadingCase):
     def open(self, route=""):
         self.page.goto("http://%s:%d/?token=%s%s" % (self.host, self.port, self.token, route))
 
-    def drawn(self):
-        self.page.wait_for("document.body.dataset.view === 'reading' && " + SENTENCE % "results.s1")
+    def drawn(self, after_reload=False):
+        self.page.wait_for((RELOADED if after_reload else "") + "document.body.dataset.view === 'reading' && " + SENTENCE % "results.s1")
 
     def test_the_main_text_reads_as_prose_with_its_math_and_no_tags(self):
         self.open(self.route("paper/read"))
@@ -290,8 +294,8 @@ class ReadingRouteTest(BrowserCase, ReadingCase):
         self.page.wait_for("document.getElementById('reading-article').dataset.lens === 'check'")
         self.assertEqual(self.page.evaluate("getComputedStyle(%s).textDecorationStyle" % (SENTENCE % "results.s2")), "wavy", "a failed check")
         self.assertIn("a check failed it", self.page.evaluate("document.getElementById('reading-legend').innerText"))
-        self.page.evaluate("location.reload()")
-        self.drawn()
+        self.page.evaluate(RELOAD)
+        self.drawn(after_reload=True)
         self.assertEqual(self.page.evaluate("document.getElementById('reading-article').dataset.lens"), "check")
 
     def test_paper_links_to_the_reading_view_and_back_returns_to_paper(self):

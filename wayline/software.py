@@ -55,6 +55,7 @@ from wayline.tools import (
     install_micromamba, record_entry, run_tool, tool_entry, tools_home,
 )
 from wayline import tools as toolbox
+from wayline.project import commit_paths
 
 __all__ = [
     "SOFTWARE", "OCTAVE", "R", "JULIA", "MATLAB", "PYTHON", "PROJECT_TOOLS", "LICENSED", "LANGUAGES", "JULIA_VERSION", "UNPACKED",
@@ -411,6 +412,9 @@ def install_packages(project, language, names, code_dir=None, root=None, run=run
         environment = _octave_packages(project, names, lock, root, tools, run)
     if not lock.is_file():
         raise ToolsError("the %s packages were installed but %s was not written" % (language, lock))
+    if lock.resolve().is_relative_to(project / CODE):
+        # The lock in the project's own code/ is committed here (ticket 127); a worktree's is its ticket's to commit.
+        commit_paths(project, [lock.resolve().relative_to(project).as_posix()], "the %s packages' lock" % language)
     return {"language": language, "environment": str(environment), "lock": str(lock), "packages": names}
 
 

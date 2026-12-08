@@ -105,9 +105,7 @@ def set_plotting(project, library, by="cli", root=None, run=run_tool, echo=None)
     Returns `{from, to, changed, conductor, installed}`.
     """
     from wayline import project as projects
-    from wayline.jsonschema import check, load_schema
-    from wayline.ledger import Ledger, atomic_write
-    import json
+    from wayline.ledger import Ledger
 
     if by not in BY:
         raise projects.ProjectError("the plotting library is the owner's word alone (from the conversation or the dashboard); "
@@ -131,9 +129,7 @@ def set_plotting(project, library, by="cli", root=None, run=run_tool, echo=None)
         report["from"], report["changed"] = setting(harness), harness.get("plotting") != library
         if not report["changed"]:
             return report
-        updated = dict(harness, plotting=library)
-        check(updated, load_schema("harness"), name=projects.HARNESS_JSON)
-        atomic_write(project / projects.HARNESS_JSON, json.dumps(updated, ensure_ascii=False, indent=2) + "\n")
+        projects.write_harness(project, dict(harness, plotting=library), "plotting %s" % library)
         projects.control(project, "plotting", {"plotting": library, "from": report["from"]}, by=by)
     return report
 

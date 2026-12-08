@@ -33,7 +33,7 @@ from pathlib import Path
 
 from wayline import real_backend
 from wayline.jsonschema import ValidationError, check, load_schema
-from wayline.ledger import CODE_PUSHED, Ledger, atomic_write
+from wayline.ledger import CODE_PUSHED, Ledger
 from wayline.tools import ToolsError, failure_line, run_recorded, run_tool
 
 __all__ = [
@@ -147,12 +147,12 @@ def _merged(project, value):
 
 def _write_record(project, value):
     """Merge `value` into `code_repository` and write `harness.json` checked against its schema, under the ledger's lock."""
-    from wayline.project import HARNESS_JSON
+    from wayline.project import write_harness
 
     project = Path(project)
     with Ledger(project).lock():
         harness = _merged(project, value)
-        atomic_write(project / HARNESS_JSON, json.dumps(harness, ensure_ascii=False, indent=2) + "\n")
+        write_harness(project, harness, "the code repository")
     return harness[KEY]
 
 

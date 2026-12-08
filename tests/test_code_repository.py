@@ -102,8 +102,8 @@ class AbsorbTheSyntheticRepositoryTest(CodeRepositoryCase):
         for subject in ("Add the order parameter", "Port the order parameter to MATLAB",
                         "Use a 512-sample window for colony synchrony"):
             self.assertIn(subject, subjects)
-        # Only the record in harness.json is left to commit, as every setting intake writes is.
-        self.assertEqual(git(self.project, "status", "--porcelain"), "M harness.json")
+        # The record in harness.json is committed with it, as every setting intake writes is (ticket 127).
+        self.assertEqual(git(self.project, "status", "--porcelain"), "")
 
     def test_no_gitlink_and_no_nested_git(self):
         self.absorb()
@@ -345,7 +345,7 @@ class NestedCloneTest(CodeRepositoryCase):
         self.assertFalse((self.project / "code" / ".git").exists())
         self.assertEqual(git(self.project, "status", "--porcelain", "--untracked-files=all", "--", ".clones", "code"), "")
         self.assertIn(".clones/", git(self.project, "show", "main:.gitignore").splitlines())
-        self.assertEqual(git(self.project, "status", "--porcelain"), "M harness.json", "the .gitignore entry is committed")
+        self.assertEqual(git(self.project, "status", "--porcelain"), "", "the .gitignore entry and the record are committed")
 
     def test_a_failed_absorption_puts_the_clone_back(self):
         again = self.temp / "again"

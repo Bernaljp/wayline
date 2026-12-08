@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -38,6 +39,19 @@ def open_goal(project, question="Do the products raise the held-out AUROC?", met
     if objective["measure"] is None:
         raise AssertionError("the goal's measure was not accepted: %s" % check.reason)
     return objective
+
+
+def git(where, *args):
+    """One git command in `where` under a test identity, checked: its stdout."""
+    return subprocess.run(["git", "-C", str(where), "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                          capture_output=True, text=True, check=True).stdout
+
+
+def git_repository(where):
+    """Make `where` a repository on `main` holding everything in it, as an owner's project or one `init` laid out."""
+    git(where, "init", "-q", "-b", "main")
+    git(where, "add", "-A")
+    git(where, "commit", "-q", "-m", "the project")
 
 
 class ProjectTestCase(unittest.TestCase):

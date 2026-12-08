@@ -70,6 +70,16 @@ headed `Setup N/10`, with a recommendation:
 A question with nothing to ask is said in one line so you see it was not skipped. Setup ends when the graph is
 confirmed, and the run starts on your yes.
 
+You never run git. A file you save for the session to record (a measure, a sample, an intake spec, data) goes under
+the project's `owner/`, which `init`'s `.gitignore` keeps out of the tree with `__pycache__/` and `*.pyc`; data
+handed over there is recorded by its absolute path, where every worker reads it. What wayline writes outside
+`research/` it commits itself: `harness.json` after every verb and dashboard action that writes it (the intake, the
+switches, the budget and stopping-rule cards, the code repository), what `init` wrote into a repository you already
+had (once the intake runs), the `.gitignore` entries a later verb adds, the documentation site's starting files, a
+package lock in `code/`, and the figure role's `figures/`. When git refuses such a commit (a pre-commit hook, say),
+the file stays written and the verb or the card says so, with git's reason and the one command that commits it. A
+change of your own outside `research/` still refuses the run, which names each path and that command.
+
 How the autonomies differ at setup:
 
 - `interactive`: you confirm the spec and the graph in the conversation.

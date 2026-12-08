@@ -73,14 +73,14 @@ from wayline import HARNESS_ROOT, decisions, figure_checks, figures, gates, work
 from wayline.cli import parse_args
 from wayline.jsonschema import load_schema, validate
 from wayline.ledger import FIGURE_RESULT, Ledger
-from wayline.project import ProjectError, find_project, policy_for, read_harness
+from wayline.project import ProjectError, commit_paths, find_project, policy_for, read_harness
 from wayline.provenance import read_manifest, sha256_of
 from wayline.replay import replay
 from wayline.tickets import TicketError, read_tickets
 
 __all__ = [
     "DESIGNER", "CRITIC", "PAPER_TICKET", "RUBRIC", "HONESTY_RULES", "FigureError", "classify_shape", "claim_families",
-    "take_candidates", "margin_of", "make", "resume_figure", "read_result", "figure_command",
+    "take_candidates", "margin_of", "make", "resume_figure", "read_result", "figure_directory", "figure_command",
 ]
 
 DESIGNER = "figure-designer"
@@ -498,7 +498,7 @@ class _Run:
         self.checks = checks
         self.notify = notify
         self.say = say
-        self.directory = FIGURES + "/" + self.figure_id
+        self.directory = figure_directory(self.figure_id)
         self.ticket = _ticket_id(request)
         self.equations = []
         self.prior_verdicts = {}  # equation id -> the sub-verdict an earlier pass took on this same drawing
@@ -1369,7 +1369,15 @@ def _run(project, request, result, harness_root, policy, autonomy, checks, notif
         if stop.status == "blocked" and result.get("selected") and not result.get("final"):
             result["status"] = "selected"  # picked, and waiting to be finished: `resume_figure` finishes it
             reason = "the pick stands; the finish did not run: %s" % stop.reason
-    return write_result(project, result, reason, notify=notify, policy=policy, harness_root=harness_root), reason
+    written = write_result(project, result, reason, notify=notify, policy=policy, harness_root=harness_root)
+    # Its directory lies outside research/, where no wave commit reaches: committed here, by every caller (ticket 127).
+    commit_paths(project, [figure_directory(result["figure_id"])], "the figure role's %s" % result["figure_id"])
+    return written, reason
+
+
+def figure_directory(figure_id):
+    """Where the figure role keeps one figure, relative to the project: `figures/<figure id>`."""
+    return "%s/%s" % (FIGURES, figure_id)
 
 
 def make(project, request, *, harness_root=None, policy=None, autonomy=None, checks=None, notify=None, say=None):

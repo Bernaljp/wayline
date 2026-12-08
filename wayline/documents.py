@@ -56,7 +56,7 @@ from wayline import __version__
 from wayline.cli import parse_args
 from wayline.ledger import DOCUMENT, K_BY, K_CONVERTER, K_ID, K_KIND, K_TITLE, K_VERSION, PAYLOAD_ENUMS, Ledger, now_ts
 from wayline.office import UNREADABLE, OfficeError, docx_text, read_docx, read_xlsx
-from wayline.project import ProjectError, find_project, write_gitignore
+from wayline.project import ProjectError, ensure_gitignore, find_project
 from wayline.tools import ToolOutput, Tools, ToolsError, failure_line, run_recorded, run_tool
 
 __all__ = [
@@ -908,7 +908,7 @@ def add_document(project, path, kind=None, by=None, tools=None, run=None, name=N
     if by not in BY:
         raise DocumentError("a document is sorted by one of %s, got %r" % (", ".join(BY), by))
     kind = kind or guess_kind(path, tools, run)
-    write_gitignore(project)
+    ensure_gitignore(project, "a document")  # a project laid out before an entry existed gets it, committed (ticket 127)
     if kind == REFERENCE:
         return _to_intake(project, path, name, by)
     data = path.read_bytes()

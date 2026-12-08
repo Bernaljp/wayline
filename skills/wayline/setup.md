@@ -24,6 +24,10 @@ Methods or a supplement, a spreadsheet, a referee report or an editor's letter, 
 needs tidying first. Take references as bare identifiers (a DOI, an arXiv id, an exact title), the owner's plan as
 the plan, and a collaborator's list of experiments as a critique.
 
+A file you ask the owner to save for a verb to read (a measure, a sample artifact, an intake spec) goes under the
+project's `owner/`, which `init` ignores. Never ask the owner to run git: every verb that writes `harness.json`
+commits it, and a run refused for a change outside `research/` names each path and the one command that commits it.
+
 `wayline intake` writes `research/INTAKE.md` (intent, references, data, code, constraints, autonomy, radius, and
 the human-only classes) and the settings in `harness.json`. It takes information only: an objective or a goal is
 `wayline objective add`'s, and a spec carrying `goal` is refused. Ask, in one round with a recommendation each,

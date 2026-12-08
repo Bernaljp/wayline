@@ -48,9 +48,9 @@ from urllib.parse import unquote, urlsplit
 from wayline import fetch
 from wayline.cli import parse_args
 from wayline.code_dossier import python_inventory
-from wayline.jsonschema import ValidationError, check as check_schema, load_schema
+from wayline.jsonschema import ValidationError
 from wayline.ledger import atomic_write, now_ts
-from wayline.project import HARNESS_JSON, ProjectError, find_project, is_project, policy_for
+from wayline.project import HARNESS_JSON, ProjectError, commit_paths, find_project, is_project, policy_for, write_harness
 
 __all__ = [
     "CHECKS", "CHECKS_JSON", "DEFAULT_LAYOUT", "DEFAULT_THEME", "HTML_DIR", "PARTS", "SITE_INDEX",
@@ -277,10 +277,9 @@ def init(root, theme=None, package=None):
     if chosen != recorded:
         harness["docs"] = chosen
         try:
-            check_schema(harness, load_schema("harness"), name=str(harness_path))
+            write_harness(root, harness, "the documentation site's settings", commit=False)
         except ValidationError as failure:
             raise DocsError(str(failure)) from None
-        atomic_write(harness_path, json.dumps(harness, indent=2) + "\n")
         written.append(HARNESS_JSON)
     for relative, text in _skeleton(root, chosen):
         path = root / relative
@@ -289,6 +288,10 @@ def init(root, theme=None, package=None):
         path.parent.mkdir(parents=True, exist_ok=True)
         atomic_write(path, text)
         written.append(relative)
+    if written and (root / ".git").is_dir():
+        # On the project's own checkout nothing else commits them, and harness.json among them refuses the next run
+        # (ticket 127); a worktree's (`.git` is a file there) are its ticket's to commit.
+        commit_paths(root, written, "the documentation site's settings and starting files")
     return written
 
 

@@ -185,8 +185,8 @@ from wayline.ledger import (
 )
 from wayline.jsonschema import ValidationError
 from wayline.project import (
-    UPGRADE_HINT, ProjectError, ask_falls_back_at, check_policy, consent_for, fallback_consent, falls_back_now, find_project,
-    journal_written_answers, policy_for, read_harness, rung_label,
+    HARNESS_JSON, UPGRADE_HINT, ProjectError, ask_falls_back_at, check_policy, commit_command, commit_harness, consent_for,
+    fallback_consent, falls_back_now, find_project, journal_written_answers, policy_for, read_harness, rung_label,
 )
 
 __all__ = [
@@ -425,8 +425,10 @@ def refuse_to_start(project, harness_root=None):
                         "run git -C %s switch %s" % (branch.stdout.strip(), MAIN, MAIN, project, MAIN))
     dirty = dirty_outside_research(project)
     if dirty:
-        problems.append("%s has %d change(s) outside research/ (%s); commit or stash them, then run again"
-                        % (project, len(dirty), ", ".join(dirty[:5]) + (", ..." if len(dirty) > 5 else "")))
+        # What the harness writes outside research/ it commits itself (ticket 127); a change left is the owner's,
+        # each path named with the one command that commits them all.
+        problems.append("%s has %d change(s) outside research/ (%s); commit them, then run again: %s"
+                        % (project, len(dirty), ", ".join(dirty), commit_command(project, dirty)))
     pinned = evolve.pin_problem(project, harness_root)
     if pinned:
         problems.append(pinned)
@@ -6701,17 +6703,15 @@ class Conductor:
         return attempt.worktree
 
     def _commit_harness_json(self, attempt):
-        """Commit a `harness.json` the owner's switches left uncommitted, before a ticket that edits it leaves or rejoins `main`.
+        """Commit a `harness.json` left uncommitted, before a ticket that edits it leaves or rejoins `main`.
 
-        `wayline switch` writes the file and commits nothing, and a harness ticket whose touch set names it (a local
-        policy change, ticket 45) would otherwise branch from a stale copy and meet a fast-forward git refuses.
+        Every writer commits the file itself (`project.write_harness`, ticket 127); what is left is an owner's hand edit
+        or a commit git refused. A harness ticket whose touch set names the file (a local policy change, ticket 45)
+        would otherwise branch from a stale copy and meet a fast-forward git refuses.
         """
-        if "harness.json" not in (attempt.ticket.get("touches") or []):
+        if HARNESS_JSON not in (attempt.ticket.get("touches") or []):
             return
-        with self.ledger.lock():
-            if self._git(self.project, "status", "--porcelain", "--", "harness.json").stdout.strip():
-                self._git(self.project, "add", "--", "harness.json")
-                self._git(self.project, "commit", "-q", "-m", "wayline: harness.json as the owner's switches left it", "--", "harness.json")
+        commit_harness(self.project, "as it stood before ticket %d" % attempt.id)
 
     def _remove_worktree(self, identifier, branch=True):
         record = self._global_change(identifier)

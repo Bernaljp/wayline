@@ -33,6 +33,19 @@ refuses a project made before it, which keeps its old tag or starts again on the
 project from the old one's materials), every verb that writes to it refuses with the same message, and the dashboard
 lists it read-only, marked with its tag.
 
+- Setup ends ready to run (ticket 127; Implementation Decisions 3, 5, and 17). What the harness writes outside
+  `research/` on the project's checkout it commits itself, by path, as `upgrade` commits its pin
+  (`project.commit_paths`): `harness.json` through one writer, `project.write_harness`, which every verb and
+  dashboard action that writes it uses (the intake, every `wayline switch`, the code repository's record, `docs
+  init`); the files `init` wrote into a repository the owner already had, at the intake (`project.commit_layout`);
+  the `.gitignore` entries `document add` and `absorb --code` add (`project.ensure_gitignore`); the documentation
+  site's starting files on the project's checkout; a package lock in the project's `code/`; and the figure role's
+  `figures/<figure id>/` from every caller. A commit git refuses keeps the write, and the verb's output and the
+  dashboard action's `uncommitted` name the file, git's reason, and the command that commits it. `init`'s
+  `.gitignore` adds `__pycache__/`, `*.pyc`, and `owner/`, where the owner hands files over during setup; data handed
+  over there is recorded by its absolute path. `run`'s refusal of a dirty tree names every path and the one command
+  that commits them, staged renames and removals included (`project.commit_command`). A setup of routed verbs, on a
+  fresh project or the owner's own repository, is followed by `wayline run --detach` with no git command run by hand.
 - The manifest follows a changed artifact (ticket 138; Implementation Decisions 2, 9, and 17). A manifest entry
   records `commit` when git tracks its bytes, and an integration that changes a file the manifest registers for an
   earlier run registers it for its own attempt (`provenance.follow_integration`); the earlier run's entry stays, and a

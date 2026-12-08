@@ -57,6 +57,7 @@ the body), and `choose` (`wayline paper choose <part>-<n>`).
 """
 
 import argparse
+import contextvars
 import hashlib
 import json
 import os
@@ -79,7 +80,7 @@ from wayline.ledger import TICKET_LAUNCHED, TICKET_NEEDS_HUMAN, TICKET_RESULT, L
 from wayline.project import (
     FINDINGS, HARNESS_JSON, NEEDS_HUMAN_NOTES, RESEARCH, ProjectError, active_path, answer, control, home, is_project, policy_for, rung_label,
     read_active, read_harness, read_jobs, read_projects, set_autonomy, set_ladder_changes, set_model_fallback, set_pacing, set_plotting,
-    old_project_problem, research_version, status_view, steer_ticket, switch_project,
+    old_project_problem, research_version, status_view, steer_ticket, switch_project, uncommitted,
 )
 from wayline.provenance import MANIFEST as MANIFEST_JSON, read_manifest, sha256_of
 from wayline.tickets import answered_entry, answered_graph, frontier, read_ticket, read_tickets, tickets_dir
@@ -1973,6 +1974,19 @@ def _string(fields, key, required=True):
 def run_action(name, project, body, headers=None, server=None, on_failure=None):
     """Take one action on one project: `(status, report)`, the report being what the verb's function returned.
 
+    What the action wrote and git refused to commit is added to a report that is a dict as `uncommitted`, one line per
+    refusal naming the paths, git's reason, and the command that commits them (ticket 127). The rest is `_action`'s.
+    """
+    with uncommitted() as left:
+        status, report = _action(name, project, body, headers, server, on_failure)
+    if left and isinstance(report, dict):
+        report = dict(report, uncommitted=list(left))
+    return status, report
+
+
+def _action(name, project, body, headers=None, server=None, on_failure=None):
+    """Take one action on one project: `(status, report)`, the report being what the verb's function returned.
+
     `body` is the raw request body. The functions are the ones the verbs call, told `by="dashboard"`
     wherever the journal records who asked: `project.answer`, `set_autonomy`, `control`,
     `switch_project`, `steer_ticket`, `set_pacing`, `set_model_fallback`, `set_ladder_changes`, `documents.drop_document`
@@ -2255,9 +2269,11 @@ def _on_a_thread(server, project, name, work, on_failure=None):
     outcome = {"replied": False}
     reply_lock = threading.Lock()
 
+    context = contextvars.copy_context()  # what the work leaves uncommitted reaches the action's report (ticket 127)
+
     def run():
         try:
-            outcome["report"] = work()
+            outcome["report"] = context.run(work)
         except Exception as failure:
             with reply_lock:
                 outcome["failure"] = failure
