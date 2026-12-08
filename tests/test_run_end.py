@@ -295,7 +295,8 @@ class RuleEndTest(GatesRunCase):
         self.close_the_objective()
         self.started()
         with mock.patch.object(Conductor, "_start", lambda self, picks, result: None):
-            self.conduct(verifier=failing_on(ORIGINAL), waves=1)  # the conductor dies with the scope-down filed
+            # The conductor dies with the scope-down filed: the claim's verdict launched in a slot, then carried (ticket 129).
+            self.conduct(verifier=failing_on(ORIGINAL), waves=2)
         self.assertEqual(self.ended(), [])
         self.assertTrue(run_end.scope_downs(self.project))
         reason, why = tick.relaunch_decision(self.project, self.ledger, self.conductor.policy, None, time.time())
@@ -308,20 +309,23 @@ class RuleEndTest(GatesRunCase):
         self.assertIn("objectives_closed", why)
 
     def test_a_replayed_wave_takes_no_gate_twice(self):
+        """A conductor that dies with a gate's session returned and not carried: the next re-adopts it (ticket 129)."""
         self.close_the_objective()
-        self.conduct(verifier=failing_on(ORIGINAL), writer=[narrowed(3)], waves=1)  # dies with the scope-down's result
+        self.conduct(verifier=failing_on(ORIGINAL), writer=[narrowed(3)], waves=1)  # dies with the claim's verdict uncarried
         gated = lambda: [payload for payload in self.verdicts() if payload["subject"].startswith("research/REPORT.md#")]
-        taken = gated()
-        self.assertEqual([payload["verdict_type"] for payload in taken], ["claim_support", "kill_argument"])
-        self.conduct(verifier=failing_on(ORIGINAL), waves=1)  # a new conductor replays the journal and carries it
-        self.assertEqual(gated(), taken, "no gate is taken again")
-        self.assertEqual(len(run_end.scope_downs(self.project)), 1, "no scope-down is filed again")
-        self.assertIn(self.ticket(3)["status"], ("done", "accepted"), "the replayed wave carried the scope-down")
-        self.assertEqual(self.ended(), [])
-        self.conduct(verifier=failing_on(ORIGINAL))
-        self.assertEqual(self.ended(), ["objectives_closed"])
-        self.assertEqual([payload["verdict_type"] for payload in gated()][2:], ["claim_support", "kill_argument"],
+        self.assertEqual(gated(), [])
+        launched = [event["payload"] for event in self.events("slot_session") if event["payload"]["action"] == "launched"]
+        self.assertEqual([payload["kind"] for payload in launched], ["claim"])
+        self.conduct(verifier=failing_on(ORIGINAL), writer=[narrowed(3)])  # a new conductor replays the journal and carries it
+        readopted = [event["payload"] for event in self.events("slot_session") if event["payload"]["action"] == "readopted"]
+        self.assertEqual([(payload["kind"], payload["subject"]) for payload in readopted], [("claim", launched[0]["subject"])])
+        self.assertEqual([payload["verdict_type"] for payload in gated()],
+                         ["claim_support", "kill_argument", "claim_support", "kill_argument"],
                          "after the scope-down only the narrowed claim and the changed report are owed a gate")
+        claim_calls = [call for call in self.calls if call.request.role == "verifier" and "- subject: the claim " in call.request.prompt]
+        self.assertEqual(len(claim_calls), 1, "the claim it re-adopted was not judged again; only the narrowed one was")
+        self.assertEqual(len(run_end.scope_downs(self.project)), 1, "no scope-down is filed again")
+        self.assertEqual(self.ended(), ["objectives_closed"])
 
 
 class OnceEndTest(GatesRunCase):

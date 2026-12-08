@@ -656,7 +656,7 @@ class ConductorVerdictTest(ConductorCase):
             self.conductor.action = schedule.NORMAL
             # The verdicts run beside the waves, one after the other (ticket 129): the next waves carry them.
             later = [self.conductor.wave()]
-            while self.conductor.judging:
+            while self.conductor.in_slots:
                 self.conductor.settle()
                 later.append(self.conductor.wave())
         self.assertEqual(self.ticket()["status"], "accepted")

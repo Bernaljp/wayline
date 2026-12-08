@@ -580,6 +580,33 @@ class ConductorDecidesTest(ConductedCase):
     def decider_calls(self):
         return [call for call in self.fake.calls if call.request.role == decider.DECIDER]
 
+    def test_a_decider_session_a_dead_conductor_launched_is_readopted_and_never_launched_twice(self):
+        """Ticket 129: a restart re-adopts the decider on ticket 2 as it re-adopts a worker, and carries its answer once."""
+        self.script()
+        run_dir = self.project / "research" / "sessions" / "decider" / "ticket-2" / "1"
+        run_dir.mkdir(parents=True)
+        stream = run_dir / "stream.jsonl"
+        stream.write_text(json.dumps({"type": "system", "subtype": "init", "session_id": "s-decider",
+                                      "model": worker.RESOLVED_MODELS["opus"]}) + "\n", encoding="utf-8")
+        self.ledger.append_event("slot_session", {"action": "launched", "kind": "decision", "subject": "2", "pid": 515151,
+                                                  "run_dir": str(run_dir)}, ticket=2)
+        self.fake.alive[515151] = True
+        driven = self.conductor()
+        self.addCleanup(driven.settle, 30)
+        driven.wave()
+        self.assertIn("re-adopted its session (pid 515151)", self.out.getvalue())
+        self.assertEqual(self.decider_calls(), [], "the session still runs: nothing is launched in its place")
+        with open(stream, "a", encoding="utf-8") as handle:
+            handle.write(json.dumps({"type": "result", "subtype": "success", "is_error": False, "num_turns": 5, "duration_ms": 30000,
+                                     "usage": {}, "permission_denials": [], "session_id": "s-decider",
+                                     "structured_output": envelope("one line").structured_output}) + "\n")
+        self.fake.alive[515151] = False
+        carried = driven.wave()
+        self.assertEqual(carried.decided, [2])
+        decided = [event for event in self.events("decision") if event["payload"].get("decided_by") == "decider"]
+        self.assertEqual([(event["ticket"], event["session_id"]) for event in decided], [(2, "s-decider")])
+        self.assertEqual(self.decider_calls(), [])
+
     def test_the_decider_answers_ticket_two_beside_the_first_wave_and_the_branch_it_paused_launches_when_it_is_carried(self):
         self.script()
         self.fake.script(envelope("one line", rationale="INTAKE.md asks for a report read at a glance"), role=decider.DECIDER)

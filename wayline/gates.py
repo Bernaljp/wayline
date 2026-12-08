@@ -765,7 +765,7 @@ def findings_text(findings, empty="no finding was named"):
 def verdict(subject_kind, subject, question, paths, scope_limit, *, project, author_model,
             verdict_type, ticket=None, harness_root=HARNESS_ROOT, policy=None, ledger=None,
             cwd=None, memo=None, run_dir=None, role=VERIFIER, fall_back=None, rung=None, code_rule=None, inherited=None,
-            objectives=None, told=None, on_start=None, adopted=None):
+            objectives=None, told=None):
     """One Type-B verdict, journaled: every verdict in the harness comes through here.
 
     A verdict is journaled because its session id and its model are the whole of what makes it
@@ -776,10 +776,14 @@ def verdict(subject_kind, subject, question, paths, scope_limit, *, project, aut
                          author_model=author_model, verdict_type=verdict_type, ticket=ticket,
                          harness_root=harness_root, policy=policy, cwd=cwd, memo=memo,
                          run_dir=run_dir, role=role, fall_back=fall_back, rung=rung, code_rule=code_rule, inherited=inherited,
-                         objectives=objectives, told=told, on_start=on_start, adopted=adopted)
-    ledger_for(ledger or Path(project).resolve()).append_event(
-        VERDICT, taken.payload, ticket=taken.ticket, session_id=taken.session_id)
+                         objectives=objectives, told=told)
+    journal_verdict(ledger or project, taken)
     return taken
+
+
+def journal_verdict(project_or_ledger, taken):
+    """The `verdict` event of one taken verdict, with its session and its model."""
+    ledger_for(project_or_ledger).append_event(VERDICT, taken.payload, ticket=taken.ticket, session_id=taken.session_id)
 
 
 def verdict_for(ask, **context):
@@ -795,11 +799,49 @@ def verdict_for(ask, **context):
                    objectives=ask.objective_proposals, **context)
 
 
-def take_verdict(subject_kind, subject, question, paths, scope_limit, *, project, author_model,
-                 verdict_type, ticket=None, harness_root=HARNESS_ROOT, policy=None,
-                 cwd=None, memo=None, run_dir=None, role=VERIFIER, fall_back=None, rung=None, code_rule=None, inherited=None,
-                 objectives=None, told=None, on_start=None, adopted=None):
-    """One verifier session, validated but not journaled; `verdict` is this plus the journal.
+def session_for(ask, **context):
+    """The `VerdictSession` one `Ask` asks for, as `verdict_for` turns an ask into the call of the gate."""
+    return VerdictSession(ask.subject_kind, ask.subject, ask.question, ask.paths, ask.scope_limit,
+                          author_model=ask.author_model, verdict_type=ask.verdict_type,
+                          ticket=ask.ticket, role=ask.role, rung=ask.rung, code_rule=ask.code_rule, inherited=ask.inherited,
+                          objectives=ask.objective_proposals, **context)
+
+
+@dataclass
+class Resume:
+    """What a session's answer asks for when it cannot be taken yet: its one resume, with `message` (ticket 129)."""
+
+    message: str
+
+
+def take(session, on_start=None):
+    """Run a session to its answer, blocking: launch it, and resume it as often as its `read` asks.
+
+    `session` is a `VerdictSession` or a `decider.DecisionSession`: a `request`, and `read(envelope)`, which returns the
+    answer or a `Resume`. This is what every caller that waits on its session does; the conductor launches and polls
+    the same session beside its wave instead (ticket 129).
+    """
+    envelope = worker.launch(session.request, on_start=on_start)
+    while True:
+        answer = session.read(envelope)
+        if not isinstance(answer, Resume):
+            return answer
+        envelope = worker.resume(session.request, envelope.session_id, answer.message, on_start=on_start)
+
+
+def take_verdict(subject_kind, subject, question, paths, scope_limit, **context):
+    """One verifier session, validated but not journaled; `verdict` is this plus the journal (`VerdictSession`).
+
+    The one caller that stops here rather than going through `verdict` is the kill argument's
+    first thread: a rejection memo is one thread's case against the work, not a judgment of it,
+    and journaling it as a `verdict` would leave a failing Type-B verdict in the ledger against
+    a paper the second thread went on to clear.
+    """
+    return take(VerdictSession(subject_kind, subject, question, paths, scope_limit, **context))
+
+
+class VerdictSession:
+    """One verifier session, launched by its caller and read step by step (ticket 129): `request`, then `read`.
 
     `role` names the judging role, the verifier unless a decision names another; whichever it
     is, its sidecar has to carry `may_judge`, and it runs on the verifier's tier for the author.
@@ -809,144 +851,101 @@ def take_verdict(subject_kind, subject, question, paths, scope_limit, *, project
     context, never a resume of the authoring session or a subagent inside it. A verifier on Fable is
     taken on Opus at the table's effort when `fall_back` is true (`verdict_tier`); `fall_back=None`
     reads the hold from the journal and raises `FableHeld` before a session is spent when the verdict
-    waits (decision 15). A depth spot-check that would run on Haiku is refused.
+    waits (decision 15). A depth spot-check that would run on Haiku is refused. Everything that can be
+    refused is refused here, before a session is spent.
 
-    The session is given the paths and the one question; a session that
-    returns something the `verdict` schema refuses is resumed once with the reason, and a second
+    The session is given the paths and the one question; `read(envelope)` returns the `Verdict`, or a
+    `Resume` the first time the session returns something the `verdict` schema refuses, and a second
     unusable answer raises rather than counting as a fail. A verdict nobody could take is not a
     verdict against the subject. A session a usage window refused is never resumed, since a resume
-    would be refused the same way: it raises `UsageLimited`, and the verdict is launched again,
-    fresh, once the window allows (decision 15).
-
-    The one caller that stops here rather than going through `verdict` is the kill argument's
-    first thread: a rejection memo is one thread's case against the work, not a judgment of it,
-    and journaling it as a `verdict` would leave a failing Type-B verdict in the ledger against
-    a paper the second thread went on to clear.
+    would be refused the same way: `read` raises `UsageLimited`, and the verdict is launched again,
+    fresh, once the window allows (decision 15). `resumed` says the session's one resume is spent.
 
     `code_rule` is a ticket's parameters and not_methods the question listed (ticket 107): an answer that does not judge
     every one of them is resumed like any other unusable answer. `inherited` is the ticket's verdicts on inherited claims
     (ticket 97), held the same way: each one judged, and one that does not hold fails the verdict. `objectives` is the
     ticket's objective proposals waiting for their judgment (ticket 91): each one judged, an upheld `answer` written and
     passing the numbers and locator checks (`objective_changes.answer_problem`); one not upheld fails nothing.
-
-    `on_start(Started)` fires when each of its sessions' processes exists, the launch and its resume (ticket 129: the
-    conductor keeps where to find a verdict in flight, for the conductor after a restart). `adopted` is an `Adopted`
-    session a conductor that died launched: nothing is launched, its stream is waited on and read as the launch's would
-    have been, and it is resumed once only when it was not itself the resume.
     """
-    if verdict_type not in VERDICT_TYPES:
-        raise GateError("verdict_type is one of %s, got %r" % (", ".join(VERDICT_TYPES), verdict_type))
-    if subject_kind not in SUBJECT_KINDS:
-        raise GateError("subject_kind is one of %s, got %r" % (", ".join(SUBJECT_KINDS), subject_kind))
-    if not str(subject or "").strip() or not str(question or "").strip() or not str(scope_limit or "").strip():
-        raise GateError("a verdict needs a subject, a question, and a scope limit; got %r, %r, %r"
-                        % (subject, question, scope_limit))
-    project = Path(project).resolve()
-    policy = policy_for(project, harness_root) if policy is None else policy
-    what = "the %s verdict on the %s %s" % (verdict_type, subject_kind, subject)
-    model, effort, fallback_from = verdict_tier(policy, author_model,
-                                                _fall_back_for(project, policy, author_model, fall_back, what))
-    if verdict_type == DEPTH_SPOT_CHECK and model == pacing.HAIKU:
-        raise GateError("%s would run on haiku, and a depth spot-check never goes to Haiku (decision 15); "
-                        "policy.verifier gives haiku for an author on %s" % (what, author_model))
-    role = worker.read_role(role, harness_root, project)
-    if role.may_judge is not True:
-        raise GateError("%s: the %s role has to carry may_judge, and a Type-B verdict comes "
-                        "from nothing else" % (role.source, role.name))
-    run_dir = Path(run_dir) if run_dir else verdict_dir(project, subject_kind, subject)
-    cwd = Path(cwd) if cwd else project
-    prompt = verdict_prompt(role, subject_kind, subject, question, paths, scope_limit, cwd=cwd, memo=memo, told=told)
-    request = worker.LaunchRequest(
-        role=role.name, model=model, effort=effort, prompt=prompt,
-        agent_json=role.agent_json(model, effort, _budget(policy, "max_turns")),
-        allowed_tools=list(role.allowed_tools),
-        disallowed_tools=list(role.disallowed_tools),
-        settings_path=write_worker_settings(run_dir / "settings.json", harness_root),
-        add_dirs=[str(Path(harness_root).resolve()), str(project)],
-        cwd=cwd,
-        env=verdict_env(project, run_dir),
-        schema_path=Path(harness_root).resolve() / "schemas" / (VERDICT_SCHEMA + ".json"),
-        max_minutes=_budget(policy, "max_minutes"),
-    )
-    if adopted is None:
-        envelope, resumable = worker.launch(request, on_start=on_start), True
-    else:
-        if adopted.max_minutes is None:
-            adopted.max_minutes = request.max_minutes
-        envelope, resumable = adopted.wait(request.schema_path), not adopted.resumed
-    raise_if_refused(envelope, model, what)
-    heard = list(envelope.rate_limit_events)
-    answer_check = None
-    if objectives:
+
+    def __init__(self, subject_kind, subject, question, paths, scope_limit, *, project, author_model,
+                 verdict_type, ticket=None, harness_root=HARNESS_ROOT, policy=None,
+                 cwd=None, memo=None, run_dir=None, role=VERIFIER, fall_back=None, rung=None, code_rule=None, inherited=None,
+                 objectives=None, told=None):
+        if verdict_type not in VERDICT_TYPES:
+            raise GateError("verdict_type is one of %s, got %r" % (", ".join(VERDICT_TYPES), verdict_type))
+        if subject_kind not in SUBJECT_KINDS:
+            raise GateError("subject_kind is one of %s, got %r" % (", ".join(SUBJECT_KINDS), subject_kind))
+        if not str(subject or "").strip() or not str(question or "").strip() or not str(scope_limit or "").strip():
+            raise GateError("a verdict needs a subject, a question, and a scope limit; got %r, %r, %r"
+                            % (subject, question, scope_limit))
+        self.project = project = Path(project).resolve()
+        policy = policy_for(project, harness_root) if policy is None else policy
+        self.what = "the %s verdict on the %s %s" % (verdict_type, subject_kind, subject)
+        self.subject_kind, self.subject, self.verdict_type, self.ticket, self.rung = subject_kind, str(subject), verdict_type, ticket, rung
+        self.code_rule, self.inherited, self.objectives = code_rule, inherited, objectives
+        self.model, effort, self.fallback_from = verdict_tier(policy, author_model,
+                                                              _fall_back_for(project, policy, author_model, fall_back, self.what))
+        if verdict_type == DEPTH_SPOT_CHECK and self.model == pacing.HAIKU:
+            raise GateError("%s would run on haiku, and a depth spot-check never goes to Haiku (decision 15); "
+                            "policy.verifier gives haiku for an author on %s" % (self.what, author_model))
+        role = worker.read_role(role, harness_root, project)
+        if role.may_judge is not True:
+            raise GateError("%s: the %s role has to carry may_judge, and a Type-B verdict comes "
+                            "from nothing else" % (role.source, role.name))
+        run_dir = Path(run_dir) if run_dir else verdict_dir(project, subject_kind, subject)
+        cwd = Path(cwd) if cwd else project
+        prompt = verdict_prompt(role, subject_kind, subject, question, paths, scope_limit, cwd=cwd, memo=memo, told=told)
+        self.request = worker.LaunchRequest(
+            role=role.name, model=self.model, effort=effort, prompt=prompt,
+            agent_json=role.agent_json(self.model, effort, _budget(policy, "max_turns")),
+            allowed_tools=list(role.allowed_tools),
+            disallowed_tools=list(role.disallowed_tools),
+            settings_path=write_worker_settings(run_dir / "settings.json", harness_root),
+            add_dirs=[str(Path(harness_root).resolve()), str(project)],
+            cwd=cwd,
+            env=verdict_env(project, run_dir),
+            schema_path=Path(harness_root).resolve() / "schemas" / (VERDICT_SCHEMA + ".json"),
+            max_minutes=_budget(policy, "max_minutes"),
+        )
+        self.resumed = False
+        self.heard = []
+
+    def _answer_check(self, text):
         from wayline import objective_changes  # the objective changes module reads the objectives, which import this module
+        return objective_changes.answer_problem(self.project, text)
 
-        def answer_check(text):
-            return objective_changes.answer_problem(project, text)
-    problem = _unusable(envelope, code_rule, inherited, objectives, answer_check)
-    if problem is not None and envelope.session_id and resumable:
-        envelope = worker.resume(request, envelope.session_id, RESUME_VERDICT % problem, on_start=on_start)
-        raise_if_refused(envelope, model, what)
-        heard += envelope.rate_limit_events
-        problem = _unusable(envelope, code_rule, inherited, objectives, answer_check)
-    judgments = list((envelope.structured_output or {}).get("objective_judgments") or []) if objectives else []
-    if problem is not None and objectives and _unusable(envelope, code_rule, inherited, objectives, None) is None:
-        # Only an upheld answer's text failed code's checks, twice: the verdict on the work stands, and that proposal is
-        # taken as not upheld with why, rather than losing the verdict over a proposal (ticket 91).
-        judgments, problem = _answers_not_upheld(judgments, objectives, answer_check), None
-    if problem is not None:
-        raise GateError("%s could not be taken: %s" % (what, problem))
-    returned = envelope.structured_output
-    return Verdict(
-        subject_kind=subject_kind, subject=str(subject), verdict_type=verdict_type,
-        passed=bool(returned["pass"]), question_limit=returned["question_limit"],
-        findings=list(returned.get("findings") or []),
-        session_id=envelope.session_id, model=envelope.model, ticket=ticket, fallback_from=fallback_from,
-        proposals=list(returned.get("proposals") or []), rung=rung, code_rule=returned.get("code_rule"),
-        inherited=returned.get("inherited"),
-        objective_judgments=judgments,
-        objective_proposals=list(returned.get("objective_proposals") or []),
-        # What the verifier's own session ran on, when the result named another model than it was launched with
-        # (decision 16): a verdict stands or falls on who read the work, so the journal says which model did.
-        model_ran=None if worker.ran_as_asked(model, envelope) else worker.model_ran(envelope),
-        rate_limit_events=heard,
-    )
-
-
-@dataclass
-class Adopted:
-    """A verdict session a conductor launched and died before it returned, taken up by the next one (ticket 129).
-
-    `run_dir` is the verdict's session directory, the one its process names in `WAYLINE_RUN`; `stream` is the stream
-    of the session itself, the launch's or its `resume-<k>`'s, and `resumed` says it is the resume. `wait` reads the
-    stream until its result or the process is gone, holding a session nobody's launcher times to `max_minutes` from
-    `started_at` (epoch seconds) as a re-adopted worker is held (SIGTERM, then SIGKILL past `STOP_WAIT_S`), and returns
-    its envelope, validated against `schema_path`.
-    """
-
-    pid: Optional[int]
-    run_dir: Path
-    stream: Path
-    resumed: bool = False
-    started_at: Optional[float] = None
-    max_minutes: Optional[float] = None
-    poll_s: float = 1.0
-
-    STOP_WAIT_S = 15
-
-    def alive(self):
-        return self.pid is not None and worker.pid_alive(self.pid, self.run_dir)
-
-    def wait(self, schema_path):
-        tail, terminated = worker.StreamTail(self.stream), None
-        while tail.read().result is None and self.alive():
-            if terminated is None and self.started_at is not None and self.max_minutes \
-                    and time.time() - self.started_at > self.max_minutes * 60:
-                worker.terminate(self.pid, self.run_dir)
-                terminated = time.monotonic()
-            elif terminated is not None and time.monotonic() - terminated > self.STOP_WAIT_S:
-                worker.terminate(self.pid, self.run_dir, hard=True)
-            time.sleep(self.poll_s)
-        return worker.read_envelope(self.stream, schema_path, record=True)
+    def read(self, envelope):
+        """The `Verdict` this envelope carries, or a `Resume` for the session's one resume; raises when it is neither."""
+        raise_if_refused(envelope, self.model, self.what)
+        self.heard += list(envelope.rate_limit_events)
+        answer_check = self._answer_check if self.objectives else None
+        problem = _unusable(envelope, self.code_rule, self.inherited, self.objectives, answer_check)
+        if problem is not None and envelope.session_id and not self.resumed:
+            self.resumed = True
+            return Resume(RESUME_VERDICT % problem)
+        judgments = list((envelope.structured_output or {}).get("objective_judgments") or []) if self.objectives else []
+        if problem is not None and self.objectives and _unusable(envelope, self.code_rule, self.inherited, self.objectives, None) is None:
+            # Only an upheld answer's text failed code's checks, twice: the verdict on the work stands, and that proposal is
+            # taken as not upheld with why, rather than losing the verdict over a proposal (ticket 91).
+            judgments, problem = _answers_not_upheld(judgments, self.objectives, answer_check), None
+        if problem is not None:
+            raise GateError("%s could not be taken: %s" % (self.what, problem))
+        returned = envelope.structured_output
+        return Verdict(
+            subject_kind=self.subject_kind, subject=self.subject, verdict_type=self.verdict_type,
+            passed=bool(returned["pass"]), question_limit=returned["question_limit"],
+            findings=list(returned.get("findings") or []),
+            session_id=envelope.session_id, model=envelope.model, ticket=self.ticket, fallback_from=self.fallback_from,
+            proposals=list(returned.get("proposals") or []), rung=self.rung, code_rule=returned.get("code_rule"),
+            inherited=returned.get("inherited"),
+            objective_judgments=judgments,
+            objective_proposals=list(returned.get("objective_proposals") or []),
+            # What the verifier's own session ran on, when the result named another model than it was launched with
+            # (decision 16): a verdict stands or falls on who read the work, so the journal says which model did.
+            model_ran=None if worker.ran_as_asked(self.model, envelope) else worker.model_ran(envelope),
+            rate_limit_events=list(self.heard),
+        )
 
 
 def _budget(policy, key):
@@ -1326,25 +1325,52 @@ def kill_argument(paths, *, project, author_model, subject_kind="paper", subject
     files none, and its standing points go to the next build's writer (`wayline.builds`, ticket 117). `told` reaches
     both threads beside the paths: a build of the paper tells them the general report's last verdict.
     """
-    paths = [str(item) for item in (paths or [])]
-    if not paths:
-        raise GateError("a kill argument is run against paths; none were given")
-    project = Path(project).resolve()
-    subject = str(subject or paths[0])
-    run_dir = verdict_dir(project, subject_kind, subject)
-    policy = policy_for(project, harness_root) if policy is None else policy
-    fall_back = _fall_back_for(project, policy, author_model, fall_back,
-                               "the kill argument on the %s %s" % (subject_kind, subject))
-    common = dict(project=project, author_model=author_model, harness_root=harness_root,
-                  policy=policy, cwd=cwd, fall_back=fall_back, told=told)
-    memo = take_verdict(subject_kind, subject, MEMO_QUESTION, paths, MEMO_SCOPE,
-                        verdict_type=KILL_MEMO, run_dir=run_dir / "memo", **common)
-    adjudication = verdict(subject_kind, subject, ADJUDICATION_QUESTION, paths, ADJUDICATION_SCOPE,
-                           verdict_type=KILL_ARGUMENT, run_dir=run_dir / "adjudication",
-                           memo=memo.findings, ledger=ledger, **common)
-    if not adjudication.passed:
-        (file or _file_writing_ticket)(project, ledger, adjudication, paths, memo)
-    return adjudication
+    gate = KillArgument(paths, project=project, author_model=author_model, subject_kind=subject_kind, subject=subject,
+                        harness_root=harness_root, policy=policy, cwd=cwd, fall_back=fall_back, file=file, told=told)
+    memo = take(gate.memo_session())
+    return gate.conclude(take(gate.adjudication_session(memo)), ledger)
+
+
+class KillArgument:
+    """The kill argument's two threads, taken by a caller step by step (`kill_argument` blocks on them; the conductor
+    launches each beside its wave, ticket 129): `memo_session()`, then `adjudication_session(memo)`, then `conclude`.
+
+    Whether a verifier on Fable falls back is decided once, here, before the memo is spent (`FableHeld` when it waits).
+    """
+
+    def __init__(self, paths, *, project, author_model, subject_kind="paper", subject=None, harness_root=HARNESS_ROOT,
+                 policy=None, cwd=None, fall_back=None, file=None, told=None, run_dir=None):
+        self.paths = [str(item) for item in (paths or [])]
+        if not self.paths:
+            raise GateError("a kill argument is run against paths; none were given")
+        self.project = Path(project).resolve()
+        self.subject_kind, self.subject = subject_kind, str(subject or self.paths[0])
+        self.run_dir = Path(run_dir) if run_dir else verdict_dir(self.project, subject_kind, self.subject)
+        policy = policy_for(self.project, harness_root) if policy is None else policy
+        fall_back = _fall_back_for(self.project, policy, author_model, fall_back,
+                                   "the kill argument on the %s %s" % (subject_kind, self.subject))
+        self.common = dict(project=self.project, author_model=author_model, harness_root=harness_root,
+                           policy=policy, cwd=cwd, fall_back=fall_back, told=told)
+        self.file = file or _file_writing_ticket
+        self.memo = None
+
+    def memo_session(self):
+        return VerdictSession(self.subject_kind, self.subject, MEMO_QUESTION, self.paths, MEMO_SCOPE,
+                              verdict_type=KILL_MEMO, run_dir=self.run_dir / "memo", **self.common)
+
+    def adjudication_session(self, memo):
+        self.memo = memo
+        return VerdictSession(self.subject_kind, self.subject, ADJUDICATION_QUESTION, self.paths, ADJUDICATION_SCOPE,
+                              verdict_type=KILL_ARGUMENT, run_dir=self.run_dir / "adjudication", memo=memo.findings,
+                              **self.common)
+
+    def conclude(self, adjudication, ledger=None, journal=True):
+        """The adjudication journaled (unless `journal` is false: it is already) and, on a fail, the scope-down filed."""
+        if journal:
+            journal_verdict(ledger or self.project, adjudication)
+        if not adjudication.passed:
+            self.file(self.project, ledger, adjudication, self.paths, self.memo)
+        return adjudication
 
 
 def _file_writing_ticket(project, ledger, adjudication, paths, memo):

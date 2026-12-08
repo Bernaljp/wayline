@@ -304,7 +304,7 @@ class ConductorVerdictFallbackTest(FallbackCase):
         driven = self.conductor()
         self.script(1)
         self.fake.script(passing(), role="verifier")
-        taken = gates.verdict_for
+        taken = gates.session_for
         met = []
 
         def gate(ask, **context):
@@ -313,13 +313,15 @@ class ConductorVerdictFallbackTest(FallbackCase):
                 raise gates.FableHeld("held since the wave read the consent")
             return taken(ask, **context)
 
-        with mock.patch.object(gates, "verdict_for", side_effect=gate):
+        with mock.patch.object(gates, "session_for", side_effect=gate):
             drive(driven)
         self.assertEqual(met, ["diff"])
         self.assertIn("its diff verdict waits for Fable's weekly window", driven.out.getvalue())
         self.assertNotIn("could not be taken", driven.out.getvalue())
-        # Queued again, not dropped: the wave that carried the hold launched it as soon as the hold allowed, which the mock's did.
-        self.assertEqual(self.statuses(), {1: "accepted"})
+        self.assertEqual((self.verifier_calls(), self.statuses()), ([], {1: "done"}), "still queued, not dropped")
+        driven.wave()  # the next wave takes it, beside the wave (ticket 129), and the one after carries it
+        driven.settle()
+        self.assertEqual(driven.wave().accepted, [1])
         self.assertEqual(len(self.verifier_calls()), 1)
 
     def test_a_restart_takes_under_auto_the_verdict_a_conductor_held_under_wait(self):

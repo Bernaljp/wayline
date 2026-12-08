@@ -184,6 +184,10 @@ _Avoid_: scope, creativity
 The max-effort session that resolves open decisions after the autonomy switch.
 _Avoid_: PI, orchestrator
 
+**Verdict slot**:
+One of `max_parallel_verdicts` places beside the wave where a Type-B gate's session or a decider session runs while the wave goes on; the wave polls it as it polls a worker.
+_Avoid_: judging, background verdict
+
 **Registry**:
 The generated index of skills and roles, global and local, with capability summaries and outcome records.
 _Avoid_: catalog, manifest

@@ -1422,11 +1422,70 @@ def verify_claims(project, *, harness_root=HARNESS_ROOT, policy=None, seed=None,
     the fallback consent `auto`; otherwise it waits, listed under `waiting`, for a later pass (decision 15).
     A claim that already has a verdict is not read again, whatever model took it. A failing claim files
     one `writing` ticket, unless an open one for the same claim is already there. Returns what happened,
-    as a dict.
+    as a dict. `claim_verdicts` and `ClaimVerdict.take` are its two halves, which the conductor takes apart
+    to run each claim's session beside its wave (ticket 129).
     """
     project = Path(project).resolve()
     book = Ledger(project)
     policy = policy_for(project, harness_root) if policy is None else policy
+    owed, outcome = claim_verdicts(project, policy=policy, seed=seed, document=document, prose_author=prose_author,
+                                   chosen=chosen, text=text, scope_down=scope_down)
+    for item in owed:
+        taken = gates.verdict(CLAIM, item.subject, item.question, item.paths, CLAIM_SCOPE, project=project,
+                              author_model=item.author, verdict_type=gates.CLAIM_SUPPORT, harness_root=harness_root,
+                              policy=policy, ledger=book, fall_back=item.fall_back, told=item.told)
+        item.take(taken, outcome)
+    return outcome
+
+
+@dataclass
+class ClaimVerdict:
+    """One claim owed its verdict, as `claim_verdicts` draws it: what its session is asked, and what its answer files.
+
+    `take(verdict, outcome)` records the journaled verdict in `outcome` (`verify_claims`'s dict) and, for a failing
+    claim, files its scope-down when the pass files them; it returns the ticket it filed, if any.
+    """
+
+    project: Path
+    claim: object
+    subject: str
+    question: str
+    paths: list
+    author: str
+    from_finding: bool
+    told: object
+    fall_back: object
+    document: str
+    scope_down: bool
+    context: object
+
+    def take(self, verdict, outcome):
+        if verdict.fallback_from:
+            outcome["fell_back"].append(self.subject)
+        if verdict.passed:
+            outcome["passed"].append(self.subject)
+            return None
+        outcome["failed"].append(self.subject)
+        if not self.scope_down:
+            return None
+        narrowed = _finding_ids(self.context) if self.document == REPORT_PATH else {}
+        filed = _claim_ticket(self.project, Ledger(self.project), self.claim, self.subject, verdict, self.from_finding,
+                              self.document, narrowed.get(self.claim.digest, ()))
+        if filed is not None:
+            outcome["tickets"].append(filed)
+        return filed
+
+
+def claim_verdicts(project, *, policy, seed=None, document=REPORT_PATH, prose_author=None, chosen=None, text=None,
+                   scope_down=True):
+    """The claims of `document` owed a verdict now, as `ClaimVerdict`s, and the pass's outcome dict so far.
+
+    The sample is drawn (or `chosen` taken), a claim already verdicted is counted and passed over, and while Fable's
+    weekly window is held a claim whose verifier is Fable is listed under `waiting` (decision 15): whether the pass falls
+    back is decided once, so a hold that begins or ends during it cannot split the claims between Fable and Opus.
+    """
+    project = Path(project).resolve()
+    book = Ledger(project)
     try:
         text = (project / document).read_text(encoding="utf-8") if text is None else text
     except OSError:
@@ -1441,47 +1500,32 @@ def verify_claims(project, *, harness_root=HARNESS_ROOT, policy=None, seed=None,
     verdicted = {(event.get("payload") or {}).get("subject") for event in context.events
                  if event.get("event") == ledger.VERDICT and (event.get("payload") or {}).get("subject_kind") == CLAIM}
     authors = _finding_authors(context)
-    narrowed = None  # `{sentence hash: finding ids}`, built at the first failing claim of the general report
     writer_model = prose_author or _role_tier(policy, WRITER)[0]  # the paper's writer; every claim of the report is a finding's
     outcome = {"claims": len(claims), "sampled": len(chosen), "already_verdicted": 0, "passed": [], "failed": [], "tickets": [],
                "waiting": [], "fell_back": []}
     try:
-        # Decided once for the pass, so a hold that begins or ends during it cannot split the claims between Fable and Opus.
         fall_back, held = gates.fallback_now(project, "the claim verdicts"), False
     except gates.FableHeld:
         fall_back, held = False, True
     index = identifier_index(project)
     manifest = read_manifest(book)
+    owed = []
     for claim in chosen:
         subject = claim_subject(claim, document)
         if subject in verdicted:
             outcome["already_verdicted"] += 1
             continue
-        from_finding = claim.digest in authors
         author = authors.get(claim.digest) or writer_model
         if held and gates.verifies_on_fable(policy, author):
             outcome["waiting"].append(subject)
             continue
-        taken = gates.verdict(
-            CLAIM, subject, CLAIM_QUESTION % one_line(claim.text), claim_paths(claim, index), CLAIM_SCOPE,
-            project=project, author_model=author, verdict_type=gates.CLAIM_SUPPORT, harness_root=harness_root,
-            policy=policy, ledger=book, fall_back=fall_back, told=pinned_note(project, claim.text, manifest),
-        )
         verdicted.add(subject)
-        if taken.fallback_from:
-            outcome["fell_back"].append(subject)
-        if taken.passed:
-            outcome["passed"].append(subject)
-            continue
-        outcome["failed"].append(subject)
-        if not scope_down:
-            continue
-        if narrowed is None:
-            narrowed = _finding_ids(context) if document == REPORT_PATH else {}
-        filed = _claim_ticket(project, book, claim, subject, taken, from_finding, document, narrowed.get(claim.digest, ()))
-        if filed is not None:
-            outcome["tickets"].append(filed)
-    return outcome
+        owed.append(ClaimVerdict(
+            project=project, claim=claim, subject=subject, question=CLAIM_QUESTION % one_line(claim.text),
+            paths=claim_paths(claim, index), author=author, from_finding=claim.digest in authors,
+            told=pinned_note(project, claim.text, manifest), fall_back=fall_back, document=document, scope_down=scope_down,
+            context=context))
+    return owed, outcome
 
 
 def _finding_authors(context):

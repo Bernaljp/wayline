@@ -204,6 +204,26 @@ def sample_new(project, text, document, *, harness_root=HARNESS_ROOT, policy=Non
     sampled is not drawn again. `claims` in what it returns maps each judged subject to its sentence. A build's failing
     claim files no scope-down (`scope_down=False`): its points go to the next build."""
     project = Path(project).resolve()
+    policy = policy_for(project, harness_root) if policy is None else policy
+    owed, outcome = owed_claims(project, text, document, harness_root=harness_root, policy=policy, classifier=classifier,
+                                prose_author=prose_author, scope_down=scope_down)
+    if not owed:
+        return outcome
+    judged = provenance.verify_claims(project, harness_root=harness_root, policy=policy, chosen=[item.claim for item in owed],
+                                      document=document, text=text, prose_author=prose_author, scope_down=scope_down)
+    for key in ("passed", "failed", "tickets", "waiting", "fell_back"):
+        outcome[key] = judged[key]
+    return outcome
+
+
+def owed_claims(project, text, document, *, harness_root=HARNESS_ROOT, policy=None, classifier=None, prose_author=None,
+                scope_down=True):
+    """The claims of `text` drawn and still owed their verdict, as `provenance.ClaimVerdict`s, with the outcome so far.
+
+    `sample_new` takes them one after another; the conductor runs each beside its wave instead (ticket 129). Claims a
+    held Fable window keeps waiting are listed in the outcome's `waiting`.
+    """
+    project = Path(project).resolve()
     book = Ledger(project)
     policy = policy_for(project, harness_root) if policy is None else policy
     outcome = _outcome()
@@ -230,12 +250,11 @@ def sample_new(project, text, document, *, harness_root=HARNESS_ROOT, policy=Non
             and provenance.claim_subject(claim, document) not in judged]
     outcome["claims"] = {provenance.claim_subject(claim, document): claim.text for claim in owed}
     if not owed:
-        return outcome
-    judged = provenance.verify_claims(project, harness_root=harness_root, policy=policy, chosen=owed, document=document,
-                                      text=text, prose_author=prose_author, scope_down=scope_down)
-    for key in ("passed", "failed", "tickets", "waiting", "fell_back"):
-        outcome[key] = judged[key]
-    return outcome
+        return [], outcome
+    items, judged = provenance.claim_verdicts(project, policy=policy, chosen=owed, document=document, text=text,
+                                              prose_author=prose_author, scope_down=scope_down)
+    outcome["waiting"] = judged["waiting"]
+    return items, outcome
 
 
 # --- the scope-downs ----------------------------------------------------------------------------------------
@@ -420,6 +439,21 @@ def kill_argument(project, *, harness_root=HARNESS_ROOT, policy=None, fall_back=
     Returns the adjudication's verdict, or None when none is owed. Both threads are the verifier for the report's
     writer, as for its prose claims; a fail files the one scope-down `_file_kill_scope_down` writes, unless one is open.
     """
+    gate = kill_steps(project, harness_root=harness_root, policy=policy, fall_back=fall_back, events=events)
+    if gate is None:
+        return None
+    memo = gates.take(gate.memo_session())
+    return gate.conclude(gates.take(gate.adjudication_session(memo)))
+
+
+def kill_paths(project):
+    """The paths both threads of the kill argument on the general report read."""
+    return _kill_paths(project)
+
+
+def kill_steps(project, *, harness_root=HARNESS_ROOT, policy=None, fall_back=None, events=None, cwd=None, run_dir=None):
+    """The kill argument on the general report as a `gates.KillArgument` its caller takes step by step, or None when none
+    is owed (the conductor runs each thread beside its wave, reading `cwd`, ticket 129)."""
     project = Path(project).resolve()
     subject = kill_owed(project, events)
     if subject is None:
@@ -428,9 +462,9 @@ def kill_argument(project, *, harness_root=HARNESS_ROOT, policy=None, fall_back=
     author = provenance._role_tier(policy, provenance.WRITER)[0]
     # Its findings' tags name the runs they were filed against, older runs among them: both threads are told which bytes
     # each changed tag pins (ticket 138).
-    return gates.kill_argument(_kill_paths(project), project=project, author_model=author, subject_kind=REPORT_SUBJECT,
-                               subject=subject, harness_root=harness_root, policy=policy, fall_back=fall_back,
-                               file=_file_kill_scope_down, told=provenance.pinned_note(project, report_text(project) or ""))
+    return gates.KillArgument(_kill_paths(project), project=project, author_model=author, subject_kind=REPORT_SUBJECT,
+                              subject=subject, harness_root=harness_root, policy=policy, fall_back=fall_back, cwd=cwd, run_dir=run_dir,
+                              file=_file_kill_scope_down, told=provenance.pinned_note(project, report_text(project) or ""))
 
 
 def _file_kill_scope_down(project, ledger, adjudication, paths, memo):

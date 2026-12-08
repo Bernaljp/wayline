@@ -33,19 +33,23 @@ refuses a project made before it, which keeps its old tag or starts again on the
 project from the old one's materials), every verb that writes to it refuses with the same message, and the dashboard
 lists it read-only, marked with its tag.
 
-- Verdicts off the wave's path (ticket 129; Implementation Decisions 5, 11, and 14). A verdict, and the decider on a
-  decision ticket or a parked proposal, is a session the wave launches and polls as it does a worker's, under a slot
-  count of its own, `policy.max_parallel_verdicts` (2, new in the policy table), and the wave goes on reading results,
-  launching jobs, and launching tickets while it runs. On ticket 122's live run a worker's `running` result waited 58
-  minutes for its GPU jobs behind five verdict and decider sessions taken one at a time inside the wave. A ticket's
-  verdicts still run one after another and it is accepted only once all of them passed; pacing holds the whole queue and
-  the hold on Fable's window holds a ticket's verdicts whole, as before, and a session already running finishes. Where
-  a verdict's session runs is kept in `verdict-session.json` beside the attempt's session, so a conductor restarted while
-  it runs re-adopts it by its stream and pid (`gates.Adopted`), and launches it again, fresh, only when it died without
-  its answer. The decider on an empty frontier's tickets and on the paper order still runs in the wave, where nothing
-  else is launchable. For the stall rule a verdict that passed is progress, and a settling wave in which a ticket is
-  still in its verdicts or a job is running is journaled with `waiting: true` (a new key of `wave`) and counts neither
-  way, so verdict-only waves no longer start a stall replan.
+- Verdicts off the wave's path (ticket 129; Implementation Decisions 2, 5, 11, and 14). A ticket's verdict, the decider
+  on a decision ticket, a parked proposal, or an empty frontier, and the run-end gates' sampled claim verdicts and kill
+  argument each run in a verdict slot (CONTEXT.md), under `policy.max_parallel_verdicts` (2, new in the policy table):
+  the wave launches the session, polls it as it polls a worker, and goes on reading results, launching jobs, and
+  launching tickets while it runs. On ticket 122's live run a worker's `running` result waited 58 minutes for its GPU
+  jobs behind five verdict and decider sessions taken one at a time inside the wave. A ticket's verdicts still run one
+  after another and it is accepted only once all of them passed; pacing holds the whole queue and the hold on Fable's
+  window holds a ticket's verdicts whole, as before, and a session already running finishes. A verdict reads a fixed
+  tree, `main` as it stood checked out under `.worktrees/` with its paths copied over it, so an integration cannot change
+  what it reads. Each slot's session is journaled (`slot_session`, a new event): a conductor restarted while one runs
+  re-adopts it as it re-adopts a worker, resumes it once by its session id when it died, and carries an answer the
+  journal already holds without journaling it again; a run-end gate's session is stopped and drawn again. The
+  launches are steps a caller drives (`gates.VerdictSession`, `gates.KillArgument`, `decider.DecisionSession`,
+  `provenance.claim_verdicts`), which the blocking callers take with `gates.take`. For the stall rule a verdict that
+  passed is progress, and a settling wave in which a session runs in a slot or a job runs within its `wallclock_minutes`
+  is journaled with `waiting: true` (a new key of `wave`) and counts neither way; a verdict only queued behind a hold,
+  or a job past its bound, does not stop a stall replan.
 - Setup ends ready to run (ticket 127; Implementation Decisions 3, 5, and 17). What the harness writes outside
   `research/` on the project's checkout it commits itself, by path, as `upgrade` commits its pin
   (`project.commit_paths`): `harness.json` through one writer, `project.write_harness`, which every verb and

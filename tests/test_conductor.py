@@ -97,7 +97,7 @@ def drive(conductor, waves=None):
     results = []
     while True:
         results.append(conductor.wave())
-        if results[-1].ended or not (conductor.flight or conductor.judging) or (waves is not None and len(results) >= waves):
+        if results[-1].ended or not (conductor.flight or conductor.in_slots) or (waves is not None and len(results) >= waves):
             return results
         conductor.settle()
 

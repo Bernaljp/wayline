@@ -589,6 +589,32 @@ class OrderRunTest(DrawingRunCase):
     def index(self, predicate):
         return next(number for number, event in enumerate(self.events()) if predicate(event))
 
+    def test_the_paper_is_composed_only_once_no_session_runs_in_a_verdict_slot(self):
+        """Ticket 129: the paper's builds and their gates run in the wave (`builds.take`), so the order composes only at a rest
+        point where nothing else moves: no ticket runs, and no verdict or decider session is in a slot."""
+        import threading
+        from wayline.conductor import SlotKey, _SlotSession
+        self.ledger.append_event("run_started", {"resume": False, "harness_tag": None, "autonomy": "interactive",
+                                                 "radius": "moderate", "pid": 1})
+        with worker.use_fake() as fake:
+            fake.script(respond=self.plotter(), role="plotter")
+            fake.script(respond=Writer(self.project), role="writer")
+            gates_pass(fake)
+            driven = self.conductor()
+            gate = threading.Event()
+            slot = _SlotSession(SlotKey("proposal", "p1"), "the decider on parked proposal p1", None,
+                                lambda slot, answer, result: None, thread=threading.Thread(target=gate.wait, args=(30,)))
+            slot.thread.start()
+            driven.in_slots[slot.key] = slot
+            paper.order(self.project, start=None)
+            for _ in range(4):
+                driven.wave()
+            self.assertIn("waits for the sessions in its verdict slots: the decider on parked proposal p1", driven.out.getvalue())
+            self.assertFalse([event for event in self.order_events() if event["payload"]["action"] == "composed"])
+            gate.set()
+            slot.thread.join(30)
+            self.until(driven, lambda: any(event["payload"]["action"] == "composed" for event in self.order_events()))
+
     def test_running_tickets_finish_nothing_new_launches_the_results_are_drawn_and_the_run_resumes(self):
         self.ledger.append_event("run_started", {"resume": False, "harness_tag": None, "autonomy": "interactive",
                                                  "radius": "moderate", "pid": 1})

@@ -21,7 +21,7 @@ from wayline.ledger import (
     JOB_LAUNCHED, JOB_RETRIED, JOB_WAITING, PACING, PAUSED, RUN_ENDED, RUN_STARTED, STALL, SWITCHED,
     TICKET_ACCEPTED, TICKET_BLOCKED, TICKET_CANCELLED, TICKET_CREATED, TICKET_DONE, TICKET_FAILED,
     TICKET_LAUNCHED, TICKET_NEEDS_HUMAN, TICKET_RERUN, TICKET_RESULT, TICKET_RESUMED, TICKET_SESSION,
-    UNPAUSED, VERDICT, WAVE, PROGRESS, DISCARDED, DIFFICULTY_RAISED, CODE_PUSHED, PAPER_ORDER,
+    UNPAUSED, VERDICT, WAVE, SLOT_SESSION, PROGRESS, DISCARDED, DIFFICULTY_RAISED, CODE_PUSHED, PAPER_ORDER,
 )
 # The model a `paused` and an `unpaused` name for the hold on Fable's weekly window, the fallback consents a `control` may set,
 # and the window a ticket's origin names when it is the ask of decision 15.
@@ -377,12 +377,26 @@ class View:
     paper_order: Optional[dict] = None
     # Every `paper_order` payload in journal order, which `open_paper_order` reads (ticket 117).
     _paper_orders: list = field(default_factory=list, repr=False)
+    # The sessions in verdict slots no wave has carried yet (ticket 129), by `(kind, subject)`: the `launched` payload with
+    # the latest `run_dir` and `pid` a resume or a re-adoption journaled, `resumed` the reasons it was resumed for, and
+    # `ts` when its latest session started. A restart re-adopts them, as it re-adopts workers.
+    slot_sessions: dict = field(default_factory=dict)
+    # Every `verdict` journaled, as `(session id, subject, verdict type)`, and the session id of every `decision`: a session
+    # whose answer is already in the journal is carried from it, never journaled twice (ticket 129).
+    journaled_verdicts: set = field(default_factory=set)
+    journaled_decisions: set = field(default_factory=set)
+    # When each job was last launched or retried, which its `wallclock_minutes` counts from (ticket 129).
+    job_starts: dict = field(default_factory=dict)
 
     def apply(self, event):
         """Fold one journal record into the view; returns the view."""
         name = event.get("event")
         payload = event.get("payload") or {}
         identifier = _int(payload.get("ticket", event.get("ticket")))
+        if name == VERDICT and event.get("session_id"):
+            self.journaled_verdicts.add((event["session_id"], payload.get("subject"), payload.get("verdict_type")))
+        elif name == DECISION and event.get("session_id"):
+            self.journaled_decisions.add(event["session_id"])
         if identifier is not None and (name in STATUS_AFTER or name in (TICKET_SESSION, TICKET_RESULT)):
             self._ticket_event(self.tickets.setdefault(identifier, TicketView(identifier)), name, payload, event.get("ts"))
         if name == TICKET_FAILED and identifier is not None and payload.get("next") != "resume":
@@ -462,6 +476,8 @@ class View:
         elif name == VERDICT and identifier is not None:
             self.verdicts.setdefault(identifier, []).append(
                 {"verdict_type": payload.get("verdict_type"), "pass": payload.get("pass")})
+        elif name == SLOT_SESSION:
+            self._slot_session(payload, event.get("ts"))
         elif name == FINDING and payload.get("id"):
             self.findings.add(payload["id"])
         elif name == PROGRESS and payload.get("run_id"):
@@ -547,6 +563,24 @@ class View:
         elif command == "pacing":
             self.thresholds.update({key: args[key] for key in ("stop_at", "cheap_at") if key in args})
 
+    def _slot_session(self, payload, ts):
+        key = (payload.get("kind"), str(payload.get("subject")))
+        action = payload.get("action")
+        if action == "ended":
+            self.slot_sessions.pop(key, None)
+            return
+        known = self.slot_sessions.get(key)
+        if action == "launched" and (known is None or known.get("step") != payload.get("step")):
+            self.slot_sessions[key] = dict(payload, resumed=[], ts=ts)  # a fresh session, or the next step of the same slot
+            return
+        if known is None:
+            return
+        if action == "launched":
+            known.update(run_dir=payload.get("run_dir"), pid=payload.get("pid"), ts=ts, resumed=[])  # launched again in place
+        elif action == "resumed":
+            known.update(run_dir=payload.get("run_dir"), pid=payload.get("pid"), ts=ts)
+            known["resumed"] = known["resumed"] + [payload.get("reason")]
+
     def _job(self, name, payload, event):
         job = payload.get("job") or event.get("job")
         if not job:
@@ -558,6 +592,8 @@ class View:
         record["status"] = JOB_STATUS_AFTER[name]
         if _int(payload.get("attempt")) is not None:
             record["attempt"] = payload["attempt"]
+        if name in (JOB_LAUNCHED, JOB_RETRIED):
+            self.job_starts[job] = event.get("ts")  # its wallclock bound counts from here (ticket 129)
         if name == JOB_LAUNCHED and payload.get("environment"):
             record["environment"] = payload["environment"]  # where it runs to its end, whatever a later move says (ticket 83)
         if name == JOB_FINISHED:

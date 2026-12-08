@@ -88,6 +88,7 @@ JOB_CANCELLED = "job_cancelled"
 JOB_WAITING = "job_waiting"
 MANIFEST = "manifest"
 WAVE = "wave"
+SLOT_SESSION = "slot_session"  # a verdict or decider session in a verdict slot launched, re-adopted, resumed, or ended (ticket 129)
 STALL = "stall"
 PROMOTED = "promoted"
 DEMOTED = "demoted"
@@ -216,6 +217,8 @@ K_SIZE = "size"
 K_NUMBER = "number"
 K_OUTCOMES = "outcomes"
 K_PROGRESSED = "progressed"
+K_RUN_DIR = "run_dir"  # `slot_session`: the session's own directory, the launch's or its `resume-<k>`'s (ticket 129)
+K_FALL_BACK = "fall_back"  # `slot_session`: whether the verdict or the decider was taken on Opus in place of Fable (ticket 129)
 K_WAITING = "waiting"  # a settling wave with a ticket in its verdicts or a job running, which the stall counter skips (ticket 129)
 K_WAVES = "waves"
 K_SLUG = "slug"
@@ -350,6 +353,8 @@ EVENTS = {
     JOB_WAITING: (K_JOB, K_TICKET, K_REASON),
     MANIFEST: (K_PATH, K_SHA256, K_SIZE, K_JOB, K_RUN_ID),
     WAVE: (K_NUMBER, K_OUTCOMES, K_PROGRESSED, K_WAITING),
+    SLOT_SESSION: (K_ACTION, K_KIND, K_SUBJECT, K_STEP, K_ATTEMPT, K_PID, K_RUN_DIR, K_WORKTREE, K_FALL_BACK, K_SESSION_ID,
+                   K_REASON),
     STALL: (K_WAVES, K_ACTION),
     PROMOTED: (K_SLUG, K_FROM_LEVEL, K_TO_LEVEL, K_TRIGGER),
     DEMOTED: (K_SLUG, K_FROM_LEVEL, K_TO_LEVEL, K_TRIGGER),
@@ -407,6 +412,9 @@ PAYLOAD_ENUMS = {
     # Why a ticket was handed to a person when the escalation chain named it (decision 16); absent for any other hand-off.
     (TICKET_NEEDS_HUMAN, K_REASON): ("top_rung",),
     (VERDICT, K_SUBJECT_KIND): ("ticket", "claim", "figure", "spec", "dossier", "paper", "report"),
+    (SLOT_SESSION, K_ACTION): ("launched", "readopted", "resumed", "ended"),
+    (SLOT_SESSION, K_KIND): ("verdict", "decision", "proposal", "frontier", "claim", "kill"),
+    (SLOT_SESSION, K_REASON): ("invalid_answer", "died", "timeout", "carried", "superseded"),
     (PROPOSAL_PARKED, K_REASON): ("radius", "duplicate", "cap", "blockers", "touches"),
     (DECISION, K_DECIDED_BY): ("human", "decider", "conductor"),
     (DECISION, K_FALLBACK_FROM): ("fable",),
