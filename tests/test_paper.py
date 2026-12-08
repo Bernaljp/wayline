@@ -430,6 +430,14 @@ class FrontMatterTest(PaperCase):
         for named in ("paper-c-source", "counts.csv", "GSE1"):
             self.assertNotIn(named, said)
 
+    def test_the_front_matter_given_inline_as_the_argument_is_recorded(self):
+        """Ticket 126: under `dontAsk` a heredoc is refused, so the session hands the object as the verb's argument."""
+        code, out, err = self.verb("front", json.dumps({"authors": [{"name": "Ada Lovelace", "affiliations": ["Analytical Engines Ltd"],
+                                                                      "corresponding": True}]}), stdin="")
+        self.assertEqual(code, 0, err)
+        self.assertIn("front matter recorded", out)
+        self.assertEqual(paper.read_front(self.project)["authors"][0]["name"], "Ada Lovelace")
+
     def test_front_matter_outside_its_schema_is_refused(self):
         code, _, err = self.verb("front", "-", stdin=json.dumps({"authors": [{"name": ""}]}))
         self.assertEqual(code, 2)

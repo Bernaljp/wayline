@@ -157,11 +157,13 @@ TEXT_TYPE = "text/plain; charset=utf-8"
 # The two after them are the editor's saves (ticket 113): `edit`, a section or the outline, and `reason`, one parameter's.
 # The last four are ticket 121's, each the function a verb calls: `compile` (`wayline paper compile <venue> --yes`, a card's
 # Confirm), `plotting` (`wayline switch --plotting`, Run's select), `reference` (`wayline reference <slug> <answer>`, the
-# hand-over form), and `choose` (`wayline paper choose <part>-<n>`, an alternative chosen in Paper).
+# hand-over form), and `choose` (`wayline paper choose <part>-<n>`, an alternative chosen in Paper). `take_over` is ticket
+# 126's, a card's Confirm: `wayline switch --code-remote <owner/name> --confirm-public`, the owner's own public repository.
 ACTIONS = ("answer", "autonomy", "pause", "resume", "switch", "cancel", "rerun", "pacing", "model_fallback", "ladder_changes", "intake", "feedback",
            "mark", "run", "stop_when", "budget", "consolidate", "paper", "public",
            "edit", "reason",
-           "compile", "plotting", "reference", "choose")
+           "compile", "plotting", "reference", "choose",
+           "take_over")
 ACTION_ROUTE = re.compile(r"^/api/projects/(?P<project>[^/]+)/actions/(?P<name>[^/]+)/?$")
 # The chat (ticket 114): a message posted, and the owner's Confirm or Not now on one message's card.
 CHAT_ROUTE = re.compile(r"^/api/projects/(?P<project>[^/]+)/chat/?$")
@@ -2127,7 +2129,7 @@ def _edit(name, project, body):
 
 # The actions a chat's card runs on the owner's Confirm (ticket 114), each the function its confirmed verb calls; `compile`,
 # a compilation for another venue, is ticket 121's.
-CARD_ACTIONS = ("run", "stop_when", "budget", "consolidate", "paper", "public", "compile")
+CARD_ACTIONS = ("run", "stop_when", "budget", "consolidate", "paper", "public", "compile", "take_over")
 
 
 def _card_action(name, project, body, server, on_failure=None):
@@ -2149,6 +2151,13 @@ def _card_action(name, project, body, server, on_failure=None):
         from wayline import code_repository
         _fields(body)
         return HTTPStatus.OK, {"code_repository": code_repository.make_public(project, by="owner")}
+    if name == "take_over":
+        # `wayline switch --code-remote <owner/name> --confirm-public`: the owner's one confirmation (ticket 126).
+        from wayline import code_repository
+        fields = _fields(body, ("remote",), ("shape", "license"))
+        return HTTPStatus.OK, {"code_repository": code_repository.switch_answer(
+            project, remote=_string(fields, "remote"), shape=fields.get("shape"), license=fields.get("license"),
+            confirm_public=True, by="dashboard")}
     if name == "run":
         _fields(body)
         return _start_run(project)

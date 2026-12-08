@@ -136,5 +136,5 @@ reading view at that sentence; a sentence the current version no longer holds is
 `wayline outline place <item> main`, `wayline outline note <item> "<text>"`, `wayline outline heading <section> "<heading>"`,
 `wayline reference` (what waits on you) and `wayline reference <slug> <doi|title|file.pdf|"leave it">`,
 `wayline paper` (the card), `wayline paper --yes` (with `--for <venue>`), `wayline paper compile <venue>`,
-`wayline paper builds more|keep|objectives`, `wayline paper choose <part>-<n>`, `wayline paper front -`, and
+`wayline paper builds more|keep|objectives`, `wayline paper choose <part>-<n>`, `wayline paper front '<json>'`, and
 `wayline mark <batch> --defaults`.

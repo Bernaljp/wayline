@@ -20,6 +20,10 @@ confirmed once when it is public. Code, never a worker, pushes `code/`'s split a
 changed it (`push_if_changed`, which the conductor calls and journals as `code_pushed`). Making the
 repository public is on the irreversible list and is the owner's word only (`make_public`).
 
+The setup's answer comes through `wayline switch` (`switch_answer`; ticket 126): `--code-shape`, `--code-license`,
+`--code-remote`, and `--code-visibility` each carry one part, so the question is recorded without the intake's spec
+sent again, and a later flag alone keeps what the first answer settled.
+
 `git` is plain `git` here, run through the runner so a test can read back what ran; `gh` is resolved
 through its `tools.json` record like every recorded tool (seam 6).
 """
@@ -28,18 +32,20 @@ import json
 import os
 import re
 import shutil
+import sys
 import tempfile
 from pathlib import Path
 
 from wayline import real_backend
 from wayline.jsonschema import ValidationError, check, load_schema
 from wayline.ledger import CODE_PUSHED, Ledger
+from wayline.project import ProjectError, control, find_project
 from wayline.tools import ToolsError, failure_line, run_recorded, run_tool
 
 __all__ = [
     "CODE", "CLONES", "SHAPES", "VISIBILITIES", "HOWS", "CodeRepositoryError", "record", "absorb_clone", "inherited_license",
     "split", "check_answer", "ANSWER_FIELDS", "settle", "push", "push_if_changed", "make_public", "main_commit",
-    "head_commit", "absorbed_clone", "CodePushRejected", "last_push", "push_tag",
+    "head_commit", "absorbed_clone", "CodePushRejected", "last_push", "push_tag", "switch_answer", "switch_command",
 ]
 
 CODE = "code"
@@ -547,6 +553,57 @@ def settle(project, answer, run=run_tool, tools=None, push_url=_push_url):
     if visibility == "public" and not public_already:
         settled = make_public(project, by="owner", run=run, tools=tools)
     return settled
+
+
+def switch_answer(project, shape=None, license=None, remote=None, visibility=None, confirm_public=False, by="cli",
+                  run=run_tool, tools=None, push_url=_push_url):
+    """`wayline switch --code-shape|--code-license|--code-remote|--code-visibility`: the setup question's answer from
+    its own flags (ticket 126), settled as `settle` settles one, then journaled `control code_repository` with the
+    record it replaced, as every switch journals its setting; returns `harness.json`'s `code_repository`.
+
+    A part not given keeps what is recorded: the shape the first answer named, the license, the remote. The first
+    answer names the shape, and a remote other than the recorded one is refused, since `settle` keeps a remote once made.
+    `confirm_public`, the owner's one confirmation that their own public repository may be taken over, is refused under
+    `WAYLINE_CHAT` as making the repository public is: in the dashboard's chat it is a card the owner confirms.
+    """
+    if confirm_public and os.environ.get("WAYLINE_CHAT"):
+        raise CodeRepositoryError("taking over the owner's public repository is their one confirmation: in the dashboard's "
+                                  "chat it is a card the owner confirms, never a chat session's to do")
+    current = record(project)
+    shape = shape or current.get("shape")
+    if not shape:
+        raise CodeRepositoryError("the code repository's first answer names its shape: --code-shape %s" % "|".join(SHAPES))
+    recorded = (current.get("remote") or {}).get("repository")
+    if remote and recorded and _github_name(remote) != _github_name(recorded):
+        raise CodeRepositoryError("the code repository already has its remote, %s, which wayline keeps: it never moves "
+                                  "code/ to another" % recorded)
+    answer = {"shape": shape}
+    for key, value in (("license", license), ("remote", remote), ("visibility", visibility)):
+        if value is not None:
+            answer[key] = value
+    if confirm_public:
+        answer["confirm_public"] = True
+    settled = settle(project, answer, run=run, tools=tools, push_url=push_url)
+    control(project, KEY, {KEY: settled, "from": current}, by=by)
+    return settled
+
+
+def switch_command(options):
+    """`wayline switch --code-*`, from `project.switch_command`'s parsed options."""
+    try:
+        project = find_project(options.project)
+        settled = switch_answer(project, shape=options.code_shape, license=options.code_license, remote=options.code_remote,
+                                visibility=options.code_visibility, confirm_public=options.confirm_public)
+    except (CodeRepositoryError, ProjectError) as failure:
+        print("wayline switch: %s" % failure, file=sys.stderr)
+        return 2
+    except (ValidationError, ToolsError, OSError) as failure:
+        print("wayline switch: %s" % failure, file=sys.stderr)
+        return 1
+    remote = settled.get("remote") or {}
+    print("code repository  %s, %s, license %s, on %s" % (settled.get("shape"), settled.get("visibility"),
+                                                         settled.get("license") or "none named", remote.get("repository") or "no remote"))
+    return 0
 
 
 def _remote(run, tools, project, answer, upstream, push_url):

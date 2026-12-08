@@ -17,6 +17,7 @@ import time
 import unittest
 import zipfile
 from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
 from unittest import mock
 
 from tests import compile_fixture as fixture
@@ -369,8 +370,9 @@ class LateTest(CardsCase):
 
 class TokenTest(CardsCase):
     def test_the_whitelist_grows_by_exactly_these_actions_each_refused_without_the_token(self):
-        self.assertEqual(ACTIONS[-len(NEW_ACTIONS):], NEW_ACTIONS)
-        self.assertEqual(len(ACTIONS), 21 + len(NEW_ACTIONS))
+        self.assertEqual(ACTIONS[-len(NEW_ACTIONS) - 1:-1], NEW_ACTIONS)
+        self.assertEqual(ACTIONS[-1], "take_over", "ticket 126's card, after these")
+        self.assertEqual(len(ACTIONS), 21 + len(NEW_ACTIONS) + 1)
         before, harness = self.journal(), (self.project / "harness.json").read_bytes()
         bodies = {"compile": {"venue": "nature"}, "plotting": {"library": "altair"}, "reference": {"slug": "lost-work", "answer": "leave it"},
                   "choose": {"alternative": "title-2"}}
@@ -501,6 +503,19 @@ class ChatCardFieldsTest(unittest.TestCase):
         self.assertIn("compile needs venue", self.card("compile", {}))
         self.assertTrue(self.card("paper", {"venue": "../etc"}))
         self.assertTrue(self.card("compile", {"venue": 3}))
+
+    def test_the_take_over_card_adopts_the_owners_public_repository_on_their_confirm(self):
+        """Ticket 126's review: `--confirm-public` is a card, whose Confirm settles the remote with the confirmation."""
+        from wayline import chat, code_repository, dashboard
+        schema = json.loads((HARNESS_ROOT / "schemas" / "chat_reply.json").read_text(encoding="utf-8"))
+        self.assertIn("take_over", schema["properties"]["card"]["properties"]["action"]["enum"])
+        self.assertIn("take_over", chat.CARD_ACTIONS)
+        self.assertIn('`take_over` {"remote"', chat.SYSTEM_PROMPT)
+        with mock.patch.object(code_repository, "switch_answer", return_value={"shape": "package"}) as answered:
+            status, body = dashboard._card_action("take_over", Path("/nowhere"), json.dumps({"remote": "owner/name", "shape": "package"}).encode(), None)
+        self.assertEqual(status, 200)
+        answered.assert_called_once_with(Path("/nowhere"), remote="owner/name", shape="package", license=None,
+                                         confirm_public=True, by="dashboard")
 
     def test_the_schema_and_the_sessions_card_list_name_compile_and_the_venue(self):
         from wayline import chat
