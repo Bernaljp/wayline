@@ -263,7 +263,8 @@ def answer_problem(project, text):
         found = resolver.problem("%s:%s" % (kind, rest))
         if found is not None:
             return "its tag {%s:%s} does not resolve: %s" % (kind, rest, found[1])
-    outcome = numbers.check([{"text": text, "provenance": []}], numbers.reader(project), exempt=numbers.spec_parameters(project))
+    outcome = numbers.check([{"text": text, "provenance": []}], numbers.reader(project), exempt=numbers.spec_parameters(project),
+                            read_run=provenance.run_reader(project))
     unmatched = [(number, sentence) for sentence in outcome.unmatched for number in sentence.unmatched]
     if unmatched:
         return "its number(s) %s are at none of the res: locators their sentence ends with" % ", ".join(

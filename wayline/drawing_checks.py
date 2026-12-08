@@ -17,7 +17,8 @@ whatever library drew it:
 - `generator_clean`: no unused import or variable (`ruff`, F401 and F841), and the script exits 0 in the clean room;
   Python only, so another script is not run;
 - `regenerates`: the rerun drew the same plot;
-- `provenance`: every artifact the plot reads is in `research/manifest.json` and still has its hash;
+- `provenance`: every artifact the plot reads is in `research/manifest.json` and holds the bytes a run registered, the
+  run named (ticket 138: a file a later integration changed is registered for that run too);
 
 and the five readability checks of `wayline.plot_checks`. The numbers check closes the list: every number its
 Purpose, Data, and What it shows quote must be a value `numbers.json` holds (`numbers_problems`). A check that cannot
@@ -288,21 +289,34 @@ def generator_clean(script_path, room):
 
 
 def check_provenance(project, inputs, manifest):
-    """Every artifact a plot reads is manifested and still has the manifest's hash."""
+    """Every artifact a plot reads is manifested and holds the bytes a run registered.
+
+    `manifest` maps a path to its entries (one entry, or a list in manifest order: a file a later integration changed
+    has one per run, ticket 138). The plot read the project's file, so the check passes on the run whose bytes it
+    holds now, and says which run that is.
+    """
     from wayline.provenance import sha256_of
     if not inputs:
         return outcome("provenance", False, "the plot names no input: nothing traces it to a run")
-    problems = []
+    problems, read = [], []
     for relative in inputs:
-        entry = manifest.get(relative)
+        entries = manifest.get(relative)
+        entries = [entries] if isinstance(entries, dict) else list(entries or [])
         path = Path(project) / relative
-        if entry is None:
+        if not entries:
             problems.append("%s is not in research/manifest.json" % relative)
-        elif not path.is_file():
+            continue
+        if not path.is_file():
             problems.append("%s is not a file in the project" % relative)
-        elif sha256_of(path) != entry.get("sha256"):
-            problems.append("%s no longer has the hash the manifest holds for run %s" % (relative, entry.get("run_id")))
-    detail = _shorten(problems) if problems else "%d input(s), each manifested with its hash" % len(inputs)
+            continue
+        digest = sha256_of(path)
+        holding = [entry for entry in entries if entry.get("sha256") == digest]
+        if not holding:
+            problems.append("%s holds bytes no run registered (the manifest holds it for run %s)"
+                            % (relative, ", ".join(str(entry.get("run_id")) for entry in entries)))
+        else:
+            read.append("%s as run %s registered it" % (relative, holding[-1].get("run_id")))
+    detail = _shorten(problems) if problems else "%d input(s), each manifested with its hash: %s" % (len(inputs), _shorten(read))
     return outcome("provenance", not problems, detail)
 
 

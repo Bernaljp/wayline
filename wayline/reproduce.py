@@ -149,8 +149,14 @@ def _launches(events):
 def _cited_entries(finding, manifest):
     """The manifest entries a finding cites, leaving out a discarded change's (under `.worktrees/`), whose code `main` lacks."""
     by_path = {entry["path"]: entry for entry in manifest.get("entries", [])}
-    paths = [locator.partition("#")[0] for locator in provenance._cited(finding)]
-    return [by_path[path] for path in paths if path in by_path and not path.startswith(".worktrees/")]
+    found = []
+    for locator, tag in zip(provenance._cited(finding), provenance.finding_tags(finding, manifest)):
+        path = str(locator).partition("#")[0]
+        run = tag[len("res:"):].partition("/")[0]  # the run the path was filed against (ticket 138)
+        entry = provenance.run_entry(manifest, run, path) or by_path.get(path)
+        if entry is not None and not path.startswith(".worktrees/"):
+            found.append(entry)
+    return found
 
 
 def _outputs(project, manifest, run_id, job):

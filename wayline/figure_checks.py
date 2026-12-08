@@ -1493,7 +1493,10 @@ def check_provenance(context):
     inputs = context.final.get("inputs") or []
     if not inputs:
         return check_outcome("provenance", False, "final.inputs is empty: nothing traces the figure to a run")
-    manifest = {entry["path"]: entry for entry in read_manifest(context.project).get("entries", [])}
+    # By path and run: a file a later integration changed has an entry per run (ticket 138).
+    entries = read_manifest(context.project).get("entries", [])
+    manifest = {entry["path"]: entry for entry in entries}
+    by_run = {(entry["path"], entry.get("run_id")): entry for entry in entries}
     problems = []
     for entry in inputs:
         relative, digest, run_id = entry.get("path"), entry.get("sha256"), entry.get("run_id")
@@ -1505,7 +1508,7 @@ def check_provenance(context):
             problems.append("%s does not match its sha256" % relative)
         if not RUN_ID_RE.match(run_id or ""):
             problems.append("%s names run %r, not t<ticket>-a<attempt>" % (relative, run_id))
-        manifested = manifest.get(Path(relative).as_posix())
+        manifested = by_run.get((Path(relative).as_posix(), run_id)) or manifest.get(Path(relative).as_posix())
         if manifested is None:
             problems.append("%s is not in research/manifest.json" % relative)
         elif manifested.get("sha256") != digest or manifested.get("run_id") != run_id:

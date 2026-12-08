@@ -430,6 +430,13 @@ class _Context:
             self.files[relative] = text
         return self.files[relative]
 
+    def run_file(self, run, relative):
+        """The text run `run` registered at `relative` (`provenance.run_text`), read once per view."""
+        key = (run, relative)
+        if key not in self.files:
+            self.files[key] = provenance.run_text(self.project, run, relative, self.manifest)
+        return self.files[key]
+
     def _openable(self, relative):
         return relative if relative and self.read_file(relative) is not None else None
 
@@ -446,11 +453,13 @@ class _Context:
             ticket = _RUN_TICKET.match(run)
             found.update(run=run, ticket=int(ticket.group(1)) if ticket else None, path=path, locator=locator)
             if (run, path) in self.manifested:
-                text = self.read_file(path)
+                # The run's bytes, never a later run's file at the same path (ticket 138); the viewer opens the file only
+                # while it still holds them.
+                text = self.run_file(run, path)
                 if text is not None:
                     found["values"] = numbers.values_at(text, path, locator) or []
                     found["held"] = held_at(text, path, locator)
-                    found["open"] = path
+                    found["open"] = path if self.read_file(path) == text else None
         elif kind == "code":
             path = parts["path"] if parts["path"].startswith(provenance.CODE_DIR + "/") else "%s/%s" % (provenance.CODE_DIR, parts["path"])
             text = self.read_file(path)

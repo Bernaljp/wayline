@@ -23,9 +23,10 @@ A verifier that could not be taken (a usage window, a held Fable window under th
 failed) lists the sentence in the tail and fails nothing: a closed window is no verdict on the worker's numbers. A verdict
 the gate refuses outright fails it, so the refusal is seen; a sentence a verifier already passed is not judged again.
 
-A `res` tag names a run: its file is read only while the manifest still holds that run's file at its path (or it is the
-attempt's own run, whose files are in its worktree), and a sentence ending with only `ref`, `code`, or `doc` tags names
-no run artifact, so its numbers are not read here.
+A `res` tag names a run: its file is read as that run registered it (`provenance.run_reader`: the working tree's file
+while it holds those bytes, else the commit they were registered at, ticket 138), or in the worktree for the attempt's
+own run, and a sentence ending with only `ref`, `code`, or `doc` tags names no run artifact, so its numbers are not
+read here.
 """
 
 import csv
@@ -234,11 +235,13 @@ def _locators(sentence_text, finding, own_tags):
     return [(None,) + tuple(str(item).partition("#")[::2]) for item in _cited(finding) if "#" in str(item)]
 
 
-def check(findings, read, exempt=(), runs=None, own_run=None):
+def check(findings, read, exempt=(), runs=None, own_run=None, read_run=None):
     """The Type-A numbers check over a result's findings: every sentence holding a number, and which numbers match.
 
-    `runs` maps a manifested path to the run whose file it holds now; a `res` tag naming another run (not `own_run`, the
-    attempt's own, whose files are in its worktree) is not read, since the file at its path is no longer that run's.
+    `read_run` (`provenance.run_reader`) reads a `res` tag naming another run than `own_run` (the attempt's own, whose
+    files are in its worktree): that run's bytes, never a later run's file at the same path (ticket 138). Without it,
+    `runs` maps a manifested path to the run whose file it holds now, and a tag naming another run is not read, since the
+    file at its path is no longer that run's.
     A sentence of a finding that carries tags of its own and ends with no `res` tag (a reference's number, `ref` tagged)
     names no run artifact, so the check does not read it.
     """
@@ -259,9 +262,12 @@ def check(findings, read, exempt=(), runs=None, own_run=None):
             for run, path, locator in locators:
                 found = locate(path)
                 shown.append("%s#%s" % (found if found is not None else path, locator))
-                if run is not None and run != own_run and runs.get(path) not in (None, run):
+                if run is not None and run != own_run and read_run is not None:
+                    text = read_run(run, path)  # that run's bytes, wherever the file has gone since
+                elif run is not None and run != own_run and runs.get(path) not in (None, run):
                     continue  # the file at that path is another run's now
-                text = read(path)
+                else:
+                    text = read(path)
                 held = values_at(text, path, locator) if text is not None else None
                 values.extend(held or [])
             outcome.sentences.append(Sentence(index, sentence.text, [number.raw for number in written],
@@ -306,12 +312,13 @@ def judge(project, outcome, *, ticket, author_model, fall_back=None, policy=None
     one the gate refuses outright (a verifier table it cannot read) fails it, so the refusal is seen.
     """
     from wayline import gates, worker
-    from wayline.provenance import ProvenanceError, one_line
+    from wayline.provenance import ProvenanceError, one_line, pinned_note, read_manifest
     options = {"policy": policy, "ledger": ledger, "cwd": cwd}
     if harness_root is not None:
         options["harness_root"] = harness_root
     judged = Judged(outcome)
     passed = _passed_before(project, ledger) if outcome.unmatched else set()
+    manifest = read_manifest(project) if outcome.unmatched else None
     for sentence in outcome.unmatched:
         digest = hashlib.sha256(sentence.text.encode("utf-8")).hexdigest()[:16]
         subject = "ticket %s#numbers-%s" % (ticket, digest)
@@ -321,7 +328,8 @@ def judge(project, outcome, *, ticket, author_model, fall_back=None, policy=None
         try:
             taken = gates.verdict("claim", subject, QUESTION % (one_line(sentence.text), ", ".join(sentence.unmatched)),
                                   sentence.locators or ["the finding's provenance"], SCOPE, project=project, author_model=author_model,
-                                  verdict_type=gates.NUMBERS_MATCH, ticket=ticket, fall_back=fall_back, **options)
+                                  verdict_type=gates.NUMBERS_MATCH, ticket=ticket, fall_back=fall_back,
+                                  told=pinned_note(project, sentence.text, manifest), **options)
         except (gates.FableHeld, gates.UsageLimited, worker.LaunchError, OSError) as failure:
             judged.judged.append((sentence, None, "no verdict could be taken: %s" % failure))
             continue

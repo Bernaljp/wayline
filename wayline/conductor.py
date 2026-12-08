@@ -3086,6 +3086,8 @@ class Conductor:
                 self.say("  ticket %d: %s is undone on main already; nothing to revert" % (attempt.id, span))
                 return None
             self._git(self.project, "commit", "-q", "-m", REVERT_MESSAGE % (attempt.id, span))
+            # The entries its integration gave the files it changed go with the change (ticket 138).
+            _provenance().unfollow_revert(self.ledger, span, "t%d-a%d" % (attempt.id, attempt.number))
         self.say("  ticket %d: reverted %s on main; the branch %s keeps the change" % (attempt.id, span, BRANCH % attempt.id))
         return None
 
@@ -4729,7 +4731,7 @@ class Conductor:
         """The numbers check (decision 17; ticket 90) over the result's findings as one acceptance result; none without a finding.
 
         Every number in a finding must match a value at its sentence's `res` locators, read in the ticket's worktree and
-        then the project, a tag naming another run only while the manifest still holds that run's file at its path. Each
+        then the project, a tag naming another run against that run's bytes (`provenance.run_reader`, ticket 138). Each
         sentence code cannot match goes to a fresh verifier through `self.numbers_verifier`; a failing verdict sends the
         worker back with the sentence. A verifier launches only when every other verdict would (pacing `normal` and no
         hold on launches); otherwise the sentences are listed, never failed.
@@ -4738,9 +4740,8 @@ class Conductor:
         if not findings:
             return []
         from wayline import provenance  # the provenance module pulls in the gates and the report
-        runs = {entry.get("path"): entry.get("run_id") for entry in provenance.read_manifest(self.ledger).get("entries", [])}
         outcome = numbers.check(findings, numbers.reader(attempt.worktree, self.project), numbers.spec_parameters(self.project),
-                                runs=runs, own_run="t%d-a%d" % (attempt.id, attempt.number))
+                                own_run="t%d-a%d" % (attempt.id, attempt.number), read_run=provenance.run_reader(self.project))
         if outcome.unmatched and (self.action != schedule.NORMAL or self._holds_launches()):
             judged = numbers.Judged(outcome, [(sentence, None, "the run holds its verdicts now, so no verifier was launched")
                                               for sentence in outcome.unmatched])
@@ -4947,6 +4948,8 @@ class Conductor:
             base = self._head(self.project)
             merge = self._git(self.project, "merge", "--ff-only", BRANCH % attempt.id, ok=None)
             commit = attempt.commit = self._head(self.project) if merge.returncode == 0 else None
+            if commit is not None and commit != base:
+                self._follow_manifest(attempt, base, commit)
         if commit is not None and attempt.result.get("status") == "running" and self._goal_ticket(attempt.ticket):
             # Its jobs are judged after this fast-forward, and a discard reverts `base..commit` (ticket 39).
             self.ledger.write_json(self._integration_record(attempt.id, attempt.number), {"base": base, "commit": commit})
@@ -4969,6 +4972,19 @@ class Conductor:
         self.say("  integrated %s into main as %s%s" % (BRANCH % attempt.id, commit[:12],
                                                         " (resolved by the integrator)" if resolved_by == INTEGRATOR else ""))
         return "done"
+
+    def _follow_manifest(self, attempt, base, commit):
+        """A file the fast-forward changed that the manifest registers for an earlier run gains this attempt's entry, the
+        earlier run's bytes staying reachable through their commit (ticket 138): a `res` tag resolves against the run it
+        names. A manifest that cannot be followed is said and leaves the integration standing."""
+        try:
+            followed = _provenance().follow_integration(self.ledger, base, commit, "t%d-a%d" % (attempt.id, attempt.number), attempt.id)
+        except (ValueError, OSError) as failure:
+            self.say("  ticket %d: the manifest could not follow the files it changed: %s" % (attempt.id, failure))
+            return
+        if followed:
+            self.say("  ticket %d changed %s, which an earlier run registered: the manifest keeps both runs' bytes"
+                     % (attempt.id, ", ".join(entry["path"] for entry in followed)))
 
     def _rebase(self, attempt):
         """`git rebase main` in the worktree: None when it is clean, else the `_Conflict`, with no rebase left in progress.

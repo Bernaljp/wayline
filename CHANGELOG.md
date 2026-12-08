@@ -51,6 +51,17 @@ lists it read-only, marked with its tag.
   showcase records it (`COVERAGE`), its browser test screenshots it at desktop and phone width in light and dark, and
   a later `--snapshot` keeps `research/.cache/claims.json`, which tells an untagged claim from a sentence that is none.
 
+- The manifest follows a changed artifact (ticket 138; Implementation Decisions 2, 9, and 17). A manifest entry
+  records `commit` when git tracks its bytes, and an integration that changes a file the manifest registers for an
+  earlier run registers it for its own attempt (`provenance.follow_integration`), the earlier run's entry staying,
+  its bytes read back with `git show <commit>:<path>` (`provenance.run_bytes`). A `res` tag resolves against the
+  bytes of the run it names, never the working tree's: the linter keeps both runs, a finding is tagged with the run
+  it was filed against, the numbers check and the reading view read that run's bytes, a drawing's provenance check
+  passes on the run whose bytes its input holds and names it, and the claim verdicts, the numbers verifier, and the
+  paper's kill argument and independent read are told which bytes each changed tag pins and the commit to read them
+  at (the verifier's prompt says so too). On the toy's live run (ticket 122) R4's and R6's drawings and the paper's
+  first build failed on files later tickets had only moved on.
+
 - Harness sessions start none of the owner's MCP servers or plugins (ticket 130; Implementation Decisions 3, and 5
   for the `/usage` reading). Every launch line (`worker.build_argv`: a ticket's worker, a verdict, the decider, the
   chat, every other role, and each resume) and the tick's `/usage` reading pass `--strict-mcp-config --mcp-config

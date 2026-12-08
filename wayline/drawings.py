@@ -687,11 +687,12 @@ def _style(project):
 
 
 def _manifest(project):
+    """`{path: [entry, ...]}`, each path's entries in manifest order: a file a later run changed has one per run (ticket 138)."""
     from wayline.provenance import read_manifest
     found = {}
     for entry in read_manifest(project).get("entries", []):
         if entry.get("path"):
-            found[entry["path"]] = entry
+            found.setdefault(entry["path"], []).append(entry)
     return found
 
 
