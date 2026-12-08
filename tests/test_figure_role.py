@@ -11,13 +11,13 @@ import io
 import json
 import re
 import shutil
-import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
 from tests.paths import FIXTURES_DIR, HARNESS_ROOT, LEDGER_FIXTURE
+from tests.projects import git, git_repository
 from wayline import changes, cli, decisions, figure_checks, figure_role, figures, worker
 from wayline.jsonschema import load_schema, validate
 from wayline.ledger import DECISION, Ledger
@@ -812,19 +812,14 @@ class VerbTest(FigureRoleCase):
 
     def test_the_verb_commits_the_figures_directory(self):
         # Ticket 127: the figure role's outputs lie outside research/ and would refuse the next run uncommitted.
-        def git(*args):
-            return subprocess.run(["git", "-C", str(self.project), "-c", "user.name=t", "-c", "user.email=t@t", *args],
-                                  capture_output=True, text=True, check=True).stdout
-        git("init", "-q", "-b", "main")
-        git("add", "-A")
-        git("commit", "-q", "-m", "the project")
+        git_repository(self.project)
         self.happy_path()
         path = self.temp / "request.json"
         path.write_text(json.dumps(self.request), encoding="utf-8")
         with contextlib.redirect_stdout(io.StringIO()), mock.patch.object(figure_role.figure_checks, "run_checks", passing_checks):
             self.assertEqual(cli.main(["figure", "make", str(path), "--project", str(self.project)]), 0)
-        self.assertTrue(git("ls-files", "--", "figures/fig1").strip())
-        self.assertEqual(git("status", "--porcelain", "--untracked-files=all", "--", "figures/fig1"), "")
+        self.assertTrue(git(self.project, "ls-files", "--", "figures/fig1").strip())
+        self.assertEqual(git(self.project, "status", "--porcelain", "--untracked-files=all", "--", "figures/fig1"), "")
 
     def test_a_request_the_schema_refuses_is_refused_before_anything_runs(self):
         with self.assertRaises(figure_role.FigureError):

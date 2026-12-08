@@ -43,12 +43,12 @@ from wayline import code_repository
 from wayline.cli import parse_args
 from wayline.dossier import EPRINT_HEAD, PDF_HEAD
 from wayline.jsonschema import ValidationError, check, load_schema
-from wayline.ledger import Ledger, atomic_write
+from wayline.ledger import Ledger
 from wayline.pacing import ASK, CONSENTS
 from wayline.project import (
-    AUTONOMY, DEFAULT_HUMAN_ONLY as DEFAULT_CLASSES, HARNESS_JSON, LADDER_CHANGES, LADDER_CONSENTS, MODEL_FALLBACK,
-    UNSET_CONSENT, ProjectError, commit_harness, find_project, human_only_class, read_harness, set_ladder_changes,
-    set_model_fallback,
+    AUTONOMY, DEFAULT_HUMAN_ONLY as DEFAULT_CLASSES, HAND_OVER, HARNESS_JSON, LADDER_CHANGES, LADDER_CONSENTS, MODEL_FALLBACK,
+    UNSET_CONSENT, ProjectError, commit_layout, find_project, human_only_class, read_harness, set_ladder_changes,
+    set_model_fallback, write_harness,
 )
 from wayline.tickets import section
 from wayline.tools import run_tool
@@ -387,12 +387,18 @@ def _first_pages(path):
 def _data_line(pointer, project, base):
     path = _as_path(pointer, base)
     if path is not None and path.exists():
-        shown = _shown(path, project)
+        # A file handed over under owner/ is outside git, so no worktree has it: its absolute path, which a worker reads
+        # through its add-dir on the project, is what the line records (ticket 127).
+        handed = path.resolve().is_relative_to(Path(project).resolve() / HAND_OVER)
+        shown = str(path.resolve()) if handed else _shown(path, project)
         if path.is_dir():
             count = sum(1 for child in path.rglob("*") if child.is_file())
-            return "`%s` (a directory, %d file%s)" % (shown, count, "" if count == 1 else "s")
-        return "`%s` (a file, %s)" % (shown, _size(path.stat().st_size))
+            return "`%s` (a directory, %d file%s%s)" % (shown, count, "" if count == 1 else "s", _HANDED if handed else "")
+        return "`%s` (a file, %s%s)" % (shown, _size(path.stat().st_size), _HANDED if handed else "")
     return pointer.strip()
+
+
+_HANDED = "; handed over under owner/, kept out of git: read it at this path"
 
 
 def _the_clone(text, project, base):
@@ -636,9 +642,11 @@ def take_intake(project, spec, base=None, run=run_tool, tools=None, push_url=Non
         updated["code_repository"] = code_repository.record(project)
     ledger = Ledger(project)
     with ledger.lock():
-        atomic_write(project / HARNESS_JSON, json.dumps(updated, ensure_ascii=False, indent=2) + "\n")
+        write_harness(project, updated, "the intake's settings")
         ledger.write_markdown(INTAKE_MD, render(gathered, updated, classes))
-        commit_harness(project, "the intake's settings")
+        # On a repository the owner already had, init left its files uncommitted: the intake, which starts setup, commits
+        # them by path, so the run that ends it is not refused for them (ticket 127).
+        commit_layout(project)
     if spec.get("model_fallback"):
         # `harness.json` says it already; a run still open that heard another consent is told as the switch tells it.
         set_model_fallback(project, spec["model_fallback"])

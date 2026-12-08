@@ -250,7 +250,12 @@ def main(argv=None):
     if refusal is not None:
         print("wayline %s: %s" % (verb.name, refusal), file=sys.stderr)
         return 2
-    return exit_code(verb.name, verb.handler(args[1:]))
+    from wayline.project import uncommitted  # the project module imports this one
+    with uncommitted() as left:
+        result = verb.handler(args[1:])
+    for line in left:  # what the verb wrote and git refused to commit: the write stands, and the owner is told (ticket 127)
+        print("wayline %s: %s" % (verb.name, line))
+    return exit_code(verb.name, result)
 
 
 def refuse_in_chat(args):

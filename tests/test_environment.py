@@ -20,7 +20,7 @@ from pathlib import Path
 from unittest import mock
 
 from tests.paths import FIXTURES_DIR
-from tests.projects import ProjectTestCase
+from tests.projects import git, ProjectTestCase
 from tests.test_software import RECORDED, WRITTEN, ProjectMachine, experiment_ticket
 from wayline import environment, project, replay, resources, software
 from wayline import tools as toolbox
@@ -219,6 +219,12 @@ class VenvMoveTest(EnvironmentTestCase):
         self.assertEqual(self.harness()["environment"], "venv")
         self.assertEqual(self.controls(), [{"command": "environment", "args": {"environment": "venv", "from": "shared"}, "by": "cli"}])
         self.assertEqual(environment.setting(self.project), "venv")
+
+    def test_the_move_commits_harness_json(self):
+        # Ticket 127: every writer of harness.json commits it, so the next run is not refused for it.
+        self.move("venv")
+        self.assertEqual(git(self.project, "status", "--porcelain", "--", "harness.json"), "")
+        self.assertIn("wayline: harness.json, environment venv", git(self.project, "log", "-1", "--format=%s", "--", "harness.json"))
 
     def test_a_failed_check_changes_nothing_and_names_the_failing_step(self):
         machine = EnvironmentMachine(python="3.11.9")

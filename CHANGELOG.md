@@ -35,13 +35,17 @@ lists it read-only, marked with its tag.
 
 - Setup ends ready to run (ticket 127; Implementation Decisions 3, 5, and 17). What the harness writes outside
   `research/` on the project's checkout it commits itself, by path, as `upgrade` commits its pin
-  (`project.commit_paths`, `project.commit_harness`): `harness.json` after the intake, every `wayline switch` and its
-  dashboard action (autonomy, fallback and ladder consents, pacing, the stopping rule, a budget, the environment, the
-  plotting library), and the code repository's record; `docs init` on the project's checkout; a package lock in the
-  project's `code/`; and the figure role's `figures/<figure id>/` at a paper order and from `wayline figure`. `init`'s
-  `.gitignore` adds `__pycache__/`, `*.pyc`, and `owner/`, where the owner hands files over during setup. `run`'s
-  refusal of a dirty tree names every path and the one command that commits them (`conductor.commit_line`). A setup of
-  routed verbs is now followed by `wayline run --detach` with no git command run by hand.
+  (`project.commit_paths`): `harness.json` through one writer, `project.write_harness`, which every verb and
+  dashboard action that writes it uses (the intake, every `wayline switch`, the code repository's record, `docs
+  init`); the files `init` wrote into a repository the owner already had, at the intake (`project.commit_layout`);
+  the `.gitignore` entries `document add` and `absorb --code` add (`project.ensure_gitignore`); the documentation
+  site's starting files on the project's checkout; a package lock in the project's `code/`; and the figure role's
+  `figures/<figure id>/` from every caller. A commit git refuses keeps the write, and the verb's output and the
+  dashboard action's `uncommitted` name the file, git's reason, and the command that commits it. `init`'s
+  `.gitignore` adds `__pycache__/`, `*.pyc`, and `owner/`, where the owner hands files over during setup; data handed
+  over there is recorded by its absolute path. `run`'s refusal of a dirty tree names every path and the one command
+  that commits them, staged renames and removals included (`project.commit_command`). A setup of routed verbs, on a
+  fresh project or the owner's own repository, is followed by `wayline run --detach` with no git command run by hand.
 - Reading the paper with its provenance (ticket 141; Implementation Decision 17). The Paper view's parts and each
   compilation link a reading view, `#/<project>/paper/read`: the current version's title, abstract, and main text
   (`paper.MAIN_TEXT`) as prose with KaTeX math and the tags hidden, each heading's objective or result id a quiet

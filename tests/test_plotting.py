@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 from unittest import mock
 
-from tests.projects import ProjectTestCase
+from tests.projects import git, git_repository, ProjectTestCase
 from tests.test_results import file
 from tests.test_software import ProjectMachine
 from tests.test_tools import read_json
@@ -137,6 +137,16 @@ class SwitchTest(PlottingCase):
             code = cli.main(["switch", "--plotting", "ggplot2", "--project", str(self.project)])
         self.assertEqual(code, 0)
         self.assertEqual(self.harness()["plotting"], "ggplot2")
+
+
+class CommitTest(PlottingCase):
+    def test_the_switch_commits_harness_json(self):
+        # Ticket 127: every writer of harness.json commits it, so the next run is not refused for it.
+        git_repository(self.project)
+        self.record("altair")
+        self.switch("altair")
+        self.assertEqual(git(self.project, "status", "--porcelain", "--", "harness.json"), "")
+        self.assertIn("wayline: harness.json, plotting altair", git(self.project, "log", "-1", "--format=%s"))
 
 
 class InstallTest(PlottingCase):

@@ -29,7 +29,7 @@ from pathlib import Path
 from wayline.cli import parse_args
 from wayline.jsonschema import ValidationError, check, load_schema
 from wayline.ledger import ledger_for, now_ts
-from wayline.project import ProjectError, find_project, write_gitignore
+from wayline.project import ProjectError, ensure_gitignore, find_project
 
 __all__ = [
     "CodeDossierError", "REFS", "CODE_DIR", "LOG_MAX",
@@ -614,8 +614,8 @@ def absorb_code(project, slug, url, sha, ledger=None):
     ledger = ledger_for(ledger if ledger is not None else project)
     dest = ledger.research / REFS / slug / CODE_DIR
     # The clone is a repository of its own: unignored, a wave commit would record it as an empty
-    # gitlink. A project laid out before the entry existed gets it here, beside `source/`.
-    write_gitignore(ledger.research.parent)
+    # gitlink. A project laid out before the entry existed gets it here, beside `source/`, committed (ticket 127).
+    ensure_gitignore(ledger.research.parent, "absorb --code")
     clone_at_sha(url, sha, dest)
     dossier = code_dossier(slug, url, sha, dest)
     path = write_code_dossier(ledger, dossier)

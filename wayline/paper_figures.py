@@ -42,7 +42,7 @@ from wayline.ledger import PAPER_STARTED, ledger_for
 
 __all__ = [
     "FigurePlanError", "PANELS_PER_PAGE", "AS_PLANNED", "TO_SUPPLEMENT", "SPLIT", "DROP", "NO_FIGURE", "FROM_NOTHING", "is_figure_ref",
-    "build", "batch_items", "plan_lines", "request_for", "figure_id", "make_figures", "commit_outputs", "write", "label", "writer_lines",
+    "build", "batch_items", "plan_lines", "request_for", "figure_id", "make_figures", "write", "label", "writer_lines",
     "report_lines", "display_limit", "by_first_citation", "plan_ids", "relabel",
 ]
 
@@ -537,18 +537,6 @@ def make_figures(project, plan, previous=None, *, harness_root=None, policy=None
         status = (entry["result"] or {}).get("status") or "not made"
         say("  paper figure %s (%s): %s%s" % (figure["id"], identifier, status, ", reused" if entry["reused"] else ""))
     return made
-
-
-def commit_outputs(project, made, order):
-    """Commit the figure role's directories `make_figures` wrote under `figures/` on the project's checkout (ticket 127).
-
-    They lie outside `research/`, where no wave commit reaches, and left uncommitted they refuse the next run. Returns
-    the commit, or None when nothing changed."""
-    from wayline import figure_role
-    from wayline.project import commit_paths
-    folders = sorted({"%s/%s" % (figure_role.FIGURES, entry["figure_id"]) for entry in made.values()
-                      if entry.get("figure_id") and (Path(project) / figure_role.FIGURES / entry["figure_id"]).is_dir()})
-    return commit_paths(project, folders, "wayline: the figure role's figures for paper order %s" % order)
 
 
 def _copy(book, source, relative):

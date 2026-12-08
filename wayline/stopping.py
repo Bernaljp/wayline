@@ -29,14 +29,13 @@ import sys
 from pathlib import Path
 
 from wayline import goal as goals
-from wayline.jsonschema import check, load_schema
 from wayline.ledger import (
-    JOB_CANCELLED, JOB_FAILED, JOB_FINISHED, JOB_LAUNCHED, RUN_STARTED, Ledger, atomic_write,
+    JOB_CANCELLED, JOB_FAILED, JOB_FINISHED, JOB_LAUNCHED, RUN_STARTED, Ledger,
 )
 from wayline.objectives import OPEN, following, is_open
 from wayline.pacing import epoch
 from wayline.jsonschema import ValidationError
-from wayline.project import HARNESS_JSON, ProjectError, commit_harness, control, find_project, read_harness
+from wayline.project import ProjectError, control, find_project, read_harness, write_harness
 
 __all__ = [
     "OBJECTIVES", "FRONTIER", "RULES", "BUDGETS", "OBJECTIVES_CLOSED", "GOAL_REACHED", "BUDGET_SPENT", "FRONTIER_EMPTY",
@@ -265,11 +264,6 @@ def parse_rule(text):
     return [part.strip() for part in text.split(",") if part.strip()]
 
 
-def _write_harness(project, harness):
-    check(harness, load_schema("harness"), name=HARNESS_JSON)
-    atomic_write(Path(project) / HARNESS_JSON, json.dumps(harness, ensure_ascii=False, indent=2) + "\n")
-
-
 def set_stop_when(project, rule, by="cli"):
     """`wayline switch --stop-when`: write the stopping rule to `harness.json`, then journal `control stop_when`.
 
@@ -295,9 +289,8 @@ def set_stop_when(project, rule, by="cli"):
         report = {"from": before, "to": rule, "changed": before != rule, "after_setup": after_setup(events)}
         if before == rule:
             return report
-        _write_harness(project, dict(harness, stop_when=rule))
+        write_harness(project, dict(harness, stop_when=rule), "stopping rule %s" % (rule if isinstance(rule, str) else ",".join(rule)))
         control(project, "stop_when", {"stop_when": rule, "from": before}, by=by)
-        commit_harness(project, "stopping rule %s" % (rule if isinstance(rule, str) else ",".join(rule)))
     return report
 
 
@@ -326,9 +319,8 @@ def set_budget(project, name, value, by="cli"):
         if before == value:
             return report
         budgets[name] = value
-        _write_harness(project, dict(harness, budgets=budgets))
+        write_harness(project, dict(harness, budgets=budgets), "budget %s=%s" % (name, "none" if value is None else "%g" % value))
         control(project, "budget", {"name": name, "value": value, "from": before}, by=by)
-        commit_harness(project, "budget %s=%s" % (name, "none" if value is None else "%g" % value))
     return report
 
 

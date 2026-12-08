@@ -15,8 +15,9 @@ from pathlib import Path
 from unittest import mock
 
 from tests.paths import FIXTURES_DIR, HARNESS_ROOT
+from tests.projects import git, git_repository
 from tests.test_paper import PaperCase, Writer, assert_no_record_text, asked, close_as_passed
-from wayline import batches, figure_checks, figure_role, paper, paper_figures, worker
+from wayline import batches, figure_checks, figure_role, paper, paper_figures, tick, worker
 from wayline.worker import Envelope
 
 SAMPLES = FIXTURES_DIR / "plots" / "samples"
@@ -464,16 +465,22 @@ class ComposeFiguresTest(PlannedFigureCase):
 
     def test_the_figure_roles_outputs_are_committed_at_the_order(self):
         # Ticket 127: order 1's figures/paper-r*-supplement/ left uncommitted refused the tick's relaunch for order 2.
-        def git(*args):
-            return subprocess.run(["git", "-C", str(self.project), "-c", "user.name=t", "-c", "user.email=t@t", *args],
-                                  capture_output=True, text=True, check=True).stdout
-        git("init", "-q", "-b", "main")
-        git("add", "-A")
-        git("commit", "-q", "-m", "the project")
+        git_repository(self.project)
         self.compose_with_figures()
         for folder in ("figures/paper-r1-main", "figures/paper-r1-supplement"):
-            self.assertTrue(git("ls-files", "--", folder).strip(), folder)
-            self.assertEqual(git("status", "--porcelain", "--untracked-files=all", "--", folder), "", folder)
+            self.assertTrue(git(self.project, "ls-files", "--", folder).strip(), folder)
+            self.assertEqual(git(self.project, "status", "--porcelain", "--untracked-files=all", "--", folder), "", folder)
+
+    def test_the_tick_relaunches_for_a_second_order_after_the_first_ones_figures(self):
+        # Ticket 127, the toy's third refusal: order 2 from the phone, and "3 change(s) outside research/" from order 1.
+        git_repository(self.project)
+        self.compose_with_figures()
+        self.assertTrue((self.project / "figures" / "paper-r1-supplement").is_dir())
+        paper.order(self.project, start=None)
+        self.assertEqual(paper.open_order(self.project)["order"], 2)
+        with tick.use_fake_systemd(self.temp / "machine") as manager:
+            said = tick.relaunch(self.project)  # what the tick calls for the open order; it raises when the run would refuse
+        self.assertEqual(len(manager.commands("systemd-run")), 1, said)
 
     def test_each_supplementary_table_of_one_result_gets_its_own_number_and_file_pair(self):
         self.drawn("R1", [(1, "keep"), (2, "keep"), (3, None)], tables=[(1, "keep"), (2, None), (3, None)])

@@ -159,7 +159,6 @@ import argparse
 import functools
 import json
 import os
-import shlex
 import shutil
 import subprocess
 import sys
@@ -182,15 +181,15 @@ from wayline.ledger import (
 )
 from wayline.jsonschema import ValidationError
 from wayline.project import (
-    UPGRADE_HINT, ProjectError, ask_falls_back_at, check_policy, consent_for, fallback_consent, falls_back_now, find_project,
-    journal_written_answers, policy_for, read_harness, rung_label,
+    HARNESS_JSON, UPGRADE_HINT, ProjectError, ask_falls_back_at, check_policy, commit_command, commit_harness, consent_for,
+    fallback_consent, falls_back_now, find_project, journal_written_answers, policy_for, read_harness, rung_label,
 )
 
 __all__ = [
     "ConductorError", "Conductor", "WaveResult", "Tier", "tier_for", "rung_tier", "rung_of", "rung_label", "ladder", "fallback_tier",
     "rung_family", "stepped_down", "FLOOR_RUNG",
     "porcelain_entries",
-    "dirty_outside_research", "commit_line", "refuse_to_start", "run_command", "WORKTREES", "RESEARCH", "BRANCH",
+    "dirty_outside_research", "refuse_to_start", "run_command", "WORKTREES", "RESEARCH", "BRANCH",
 ]
 
 MAIN = "main"
@@ -393,13 +392,6 @@ def dirty_outside_research(project):
                    if path != RESEARCH and not path.startswith(RESEARCH + "/")})
 
 
-def commit_line(project, paths):
-    """The one shell line that commits `paths` on the project's checkout, untracked ones included, quoted for a shell."""
-    where, named = shlex.quote(str(project)), " ".join(shlex.quote(path) for path in paths)
-    return "git -C %s add -- %s && git -C %s commit -m %s -- %s" % (
-        where, named, where, shlex.quote("the owner's changes outside research/"), named)
-
-
 def refuse_to_start(project, harness_root=None):
     """Every reason this run must not start, with what to do about it; () when there is none.
 
@@ -426,7 +418,7 @@ def refuse_to_start(project, harness_root=None):
         # What the harness writes outside research/ it commits itself (ticket 127); a change left is the owner's,
         # each path named with the one command that commits them all.
         problems.append("%s has %d change(s) outside research/ (%s); commit them, then run again: %s"
-                        % (project, len(dirty), ", ".join(dirty), commit_line(project, dirty)))
+                        % (project, len(dirty), ", ".join(dirty), commit_command(project, dirty)))
     pinned = evolve.pin_problem(project, harness_root)
     if pinned:
         problems.append(pinned)
@@ -6517,17 +6509,15 @@ class Conductor:
         return attempt.worktree
 
     def _commit_harness_json(self, attempt):
-        """Commit a `harness.json` the owner's switches left uncommitted, before a ticket that edits it leaves or rejoins `main`.
+        """Commit a `harness.json` left uncommitted, before a ticket that edits it leaves or rejoins `main`.
 
-        `wayline switch` writes the file and commits nothing, and a harness ticket whose touch set names it (a local
-        policy change, ticket 45) would otherwise branch from a stale copy and meet a fast-forward git refuses.
+        Every writer commits the file itself (`project.write_harness`, ticket 127); what is left is an owner's hand edit
+        or a commit git refused. A harness ticket whose touch set names the file (a local policy change, ticket 45)
+        would otherwise branch from a stale copy and meet a fast-forward git refuses.
         """
-        if "harness.json" not in (attempt.ticket.get("touches") or []):
+        if HARNESS_JSON not in (attempt.ticket.get("touches") or []):
             return
-        with self.ledger.lock():
-            if self._git(self.project, "status", "--porcelain", "--", "harness.json").stdout.strip():
-                self._git(self.project, "add", "--", "harness.json")
-                self._git(self.project, "commit", "-q", "-m", "wayline: harness.json as the owner's switches left it", "--", "harness.json")
+        commit_harness(self.project, "as it stood before ticket %d" % attempt.id)
 
     def _remove_worktree(self, identifier, branch=True):
         record = self._global_change(identifier)

@@ -687,9 +687,8 @@ def move(project, kind, by="cli", run=run_tool, tools=None, which=shutil.which, 
     Returns `{from, to, changed, conductor, record}`; raises `MoveError` naming the failing step
     otherwise, with `harness.json`, the journal, and the old environment as they were.
     """
-    from wayline.jsonschema import check, load_schema
-    from wayline.ledger import Ledger, atomic_write, conductor_holder
-    from wayline.project import HARNESS_JSON, ProjectError, commit_harness, control, read_harness
+    from wayline.ledger import Ledger, conductor_holder
+    from wayline.project import ProjectError, control, read_harness, write_harness
 
     project = Path(project).resolve()
     if kind not in KINDS:
@@ -753,11 +752,8 @@ def move(project, kind, by="cli", run=run_tool, tools=None, which=shutil.which, 
             _write_records(project, stored)
             harness = read_harness(project)
             if harness.get("environment") != kind:
-                updated = dict(harness, environment=kind)
-                check(updated, load_schema("harness"), name=HARNESS_JSON)
-                atomic_write(project / HARNESS_JSON, json.dumps(updated, ensure_ascii=False, indent=2) + "\n")
+                write_harness(project, dict(harness, environment=kind), "environment %s" % kind)
             control(project, "environment", {"environment": kind, "from": before}, by=by)
-            commit_harness(project, "environment %s" % kind)
     report.update({"changed": True, "record": build.record})
     return report
 
