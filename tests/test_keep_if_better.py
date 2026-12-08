@@ -529,6 +529,56 @@ class ShortOrUnmeasuredTest(GoalTicketCase):
         self.assertEqual(self.payload("discarded")["best"], 0.95)
 
 
+class UncheckedGoalTest(GoalTicketCase):
+    """Ticket 125: a goal stated with no sample is checked by code on the first artifact a goal ticket of it produces."""
+
+    def objective(self):
+        return self.ledger.read_json("objectives.json")["objectives"][0]
+
+    def objective_events(self):
+        return [event["payload"] for event in self.events("objective")]
+
+    def sent_back(self):
+        """The decision tickets an unchecked goal's failed check opened (the run's end may ask about the open objective too)."""
+        return [fields for fields in tickets.read_tickets(self.project) if (fields.get("origin") or "").startswith("objective O1")]
+
+    def test_a_command_that_prints_the_metric_there_checks_the_goal_and_keep_if_better_runs(self):
+        self.set_goal(unchecked=True)
+        self.conduct((finding_result(), seeds(0.90, 0.91, 0.92)))
+        self.assertNotIn("unchecked", self.objective()["measure"], "the goal stands checked")
+        self.assertEqual(self.objective_events()[-1], {"id": "O1", "text": self.objective()["text"], "status": "open",
+                                                       "measure": "auroc", "by": "code"})
+        self.assertTrue(self.payload("progress")["kept"])
+        self.assertAlmostEqual(self.payload("progress")["value"], 0.91)
+        self.assertEqual(self.ticket()["status"], "done")
+        self.assertEqual(self.sent_back(), [])
+
+    def test_a_command_that_prints_no_number_there_sends_the_goal_back_to_the_owner(self):
+        self.set_goal(unchecked=True, eval_command="echo done")
+        self.conduct((finding_result(), seeds(0.90, 0.91, 0.92)))
+        self.assertIsNone(self.objective()["measure"], "the goal's measure is taken off; the objective stays one, open")
+        self.assertEqual(self.objective()["status"], "open")
+        self.assertEqual(self.objective_events()[-1]["by"], "code")
+        decision = self.sent_back()
+        self.assertEqual(len(decision), 1)
+        self.assertEqual(decision[0]["kind"], "decision")
+        self.assertTrue(decision[0]["human_only"], "a goal's measure is the owner's to give")
+        self.assertIn("O1", decision[0]["title"])
+        self.assertTrue([text for event, text, _ in self.recorder.sent if event == "decision_opened" and "O1" in text],
+                        "the owner is told")
+        self.assertNotIn("progress", self.sequence(), "nothing measured it")
+        self.assertNotIn("ticket_failed", self.sequence(), "the ticket goes on as one of an objective without a measure")
+        self.assertIn("integrated", self.sequence())
+        self.assertEqual(self.ticket()["status"], "done")
+
+    def test_a_checked_goal_whose_command_measures_nothing_still_fails_the_ticket(self):
+        self.set_goal(eval_command="echo done")
+        self.conduct((finding_result(), seeds(0.9, 0.9, 0.9)))
+        self.assertIn("keep-if-better measured nothing", self.events("ticket_failed")[0]["payload"]["reason"])
+        self.assertEqual(self.sent_back(), [], "a checked goal is not sent back")
+        self.assertIsNotNone(self.objective()["measure"])
+
+
 class GoalReachedTest(GoalTicketCase):
     def test_code_writes_the_goal_reached_and_the_rule_ends_the_run_goal_reached(self):
         self.set_goal(target=0.9)

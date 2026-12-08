@@ -51,6 +51,19 @@ lists it read-only, marked with its tag.
   showcase records it (`COVERAGE`), its browser test screenshots it at desktop and phone width in light and dark, and
   a later `--snapshot` keeps `research/.cache/claims.json`, which tells an untagged claim from a sentence that is none.
 
+- A goal from the conversation (ticket 125; Implementation Decisions 1 and 17). The owner states a goal in words and
+  a session holding only the routed verbs records it, with no file written: `wayline objective add` takes the
+  measure field by field (`--metric`, `--direction`, `--target`, `--split`, `--eval-command`, `--min-seeds`) as well
+  as `--measure <file>`, and the new `wayline objective goal <O>` gives an open objective without a measure its goal,
+  so a question and its number stay one objective (refused for a closed objective or a second measure). With no
+  `--sample` the measure is recorded unchecked (`unchecked: true` in `objectives.json`, said in `OBJECTIVES.md`); the
+  conductor runs its command on the first seed artifact a goal ticket of it produces, and the goal stands checked
+  (journaled `objective` `by: code`), or, when the command prints no number there, the measure is taken off and one
+  human-only decision ticket (`objectives.send_back`) asks the owner for a command that prints the metric, pausing the
+  goal's other tickets; that ticket itself goes on without keep-if-better. The `wayline` skill's routing table and
+  setup reference name the new form, and the dashboard's chat may run it. On the toy's live setup (ticket 122) the
+  owner had to write `owner/measure.json` and train a sample by hand, and the goal became a second objective.
+
 - Harness sessions start none of the owner's MCP servers or plugins (ticket 130; Implementation Decisions 3, and 5
   for the `/usage` reading). Every launch line (`worker.build_argv`: a ticket's worker, a verdict, the decider, the
   chat, every other role, and each resume) and the tick's `/usage` reading pass `--strict-mcp-config --mcp-config

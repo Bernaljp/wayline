@@ -188,7 +188,7 @@ class LaunchRequestTest(ChatCase):
         skill = "/%s/**" % (HARNESS_ROOT / "skills" / "wayline").resolve()
         self.assertEqual(reads[3:], ["Read(%s)" % skill, "Grep(%s)" % skill, "Glob(%s)" % skill], "and on the skill's own files")
         self.assertTrue(bash and all(tool.startswith("Bash(wayline ") and tool.endswith(":*)") for tool in bash), bash)
-        for verb in ("status", "objective add", "answer", "mark", "passage add --section", "ticket add", "switch --autonomy", "intake"):
+        for verb in ("status", "objective add", "objective goal", "answer", "mark", "passage add --section", "ticket add", "switch --autonomy", "intake"):
             self.assertIn("Bash(wayline %s:*)" % verb, request.allowed_tools)
         for tool in ("Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch", "mcp__*", "Agent"):
             self.assertNotIn(tool, request.allowed_tools)
@@ -375,6 +375,18 @@ class CommandGuardTest(ChatCase):
     def test_a_routed_verb_runs(self):
         code, said = self.run_verb("status", "--project", str(self.project))
         self.assertEqual(code, 0, said)
+
+    def test_the_chat_records_a_goal_stated_in_words_with_no_file(self):
+        """Ticket 125: a question, then its number on the same objective, from the routed verbs alone."""
+        from wayline.objectives import read_objectives
+        code, said = self.run_verb("objective", "add", "Do pairwise products raise held-out AUROC?", "--project", str(self.project))
+        self.assertEqual(code, 0, said)
+        identifier = read_objectives(self.project)[-1]["id"]
+        code, said = self.run_verb("objective", "goal", identifier, "--metric", "auroc", "--direction", "up", "--target", "0.82",
+                                   "--eval-command", "python src/toy/eval.py {artifact}", "--project", str(self.project))
+        self.assertEqual(code, 0, said)
+        recorded = read_objectives(self.project)[-1]
+        self.assertEqual((recorded["id"], recorded["measure"]["metric"], recorded["measure"]["unchecked"]), (identifier, "auroc", True))
 
     def test_making_the_code_repository_public_is_refused_under_the_chat_whatever_carried_it(self):
         from unittest import mock

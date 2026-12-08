@@ -2927,7 +2927,14 @@ class Conductor:
         else:
             artifacts = goals.seed_artifacts(outputs, root)
             try:
-                values = goals.evaluate(goal["measure"], artifacts, self.project, self._timeout())
+                if objectives.is_unchecked(goal["measure"]) and artifacts:
+                    first = self._check_unchecked(attempt, goal, artifacts[0])
+                    if first is None:
+                        return None  # sent back to the owner: the ticket goes on as one of an objective without a measure
+                    values = first + (goals.evaluate(goal["measure"], artifacts[1:], self.project, self._timeout())
+                                      if artifacts[1:] else ())
+                else:
+                    values = goals.evaluate(goal["measure"], artifacts, self.project, self._timeout())
             except goals.GoalError as failure:
                 fail("keep-if-better measured nothing: %s" % failure)
                 return "failed"
@@ -2949,6 +2956,28 @@ class Conductor:
         self.ledger.write_json(self._judgment_record(attempt.id, attempt.number), record)
         attempt.judgment = judgment
         return judgment
+
+    def _check_unchecked(self, attempt, goal, artifact):
+        """An unchecked goal's check on the first seed artifact a goal ticket of it produced (ticket 125).
+
+        Its reading, a one-value tuple, once the command printed the metric there: the goal stands checked, journaled
+        `by: code`. None once it measured nothing there: the goal goes back to the owner as a decision ticket and its
+        measure is taken off (`objectives.send_back`).
+        """
+        try:
+            first = goals.evaluate(goal["measure"], [artifact], self.project, self._timeout())
+        except goals.GoalError as failure:
+            report = objectives.send_back(self.project, goal["id"], str(failure), attempt.id, attempt.number,
+                                          artifact=artifact, notify=self.notify)
+            self._tail()
+            self.say("  ticket %d: %s's unchecked goal measured nothing on its first artifact (%s); decision ticket %d asks "
+                     "the owner, and the ticket goes on without keep-if-better" % (attempt.id, goal["id"], failure, report["ticket"]))
+            return None
+        objectives.checked_on_artifact(self.project, goal["id"])
+        self._tail()
+        self.say("  ticket %d: %s's goal is checked: its command printed `%s` on %s" % (
+            attempt.id, goal["id"], goal["measure"]["metric"], artifact))
+        return first
 
     def _read_judgment(self, attempt):
         try:

@@ -9,9 +9,13 @@ objective is never deleted: it is answered, parked, dropped, or reframed (its su
 ## Recording one
 
 Say what you want answered: "I want to know whether the pairwise products help". The session records it and reads
-back `O3`. For a goal, give the measure as a file and a sample artifact: the measure is recorded only once its command
-printed the metric on the sample; otherwise the objective is kept without one and you are told why. A run cannot go
-`autonomous` while no objective is open.
+back `O3`. For a goal, say its number in words: "held-out AUROC of at least 0.82, measured with `src/toy/eval.py`".
+The session records the measure field by field, on the question it measures, so the question and its number stay one
+objective; nobody writes a file. Hand over a measure file or a sample artifact if you have one: a sample is checked
+at once, and a command that prints no number on it keeps the objective without a measure, telling you why. With no
+sample the goal is recorded **unchecked**: code runs its command on the first artifact a ticket of that goal
+produces, and if the command prints no number there, the measure is taken off and a decision ticket asks you for one
+that works. A run cannot go `autonomous` while no objective is open.
 
 ## Changing one
 
@@ -54,7 +58,9 @@ under `autonomous` the decider picks replan or answer.
 
 ## Verbs the session runs
 
-`wayline objective add "<question>"` (with `--measure <file> --sample <artifact>` for a goal),
+`wayline objective add "<question>"` (for a goal, with `--metric`, `--direction`, `--target`, `--split`,
+`--eval-command`, and `--min-seeds`, or `--measure <file>`, and `--sample <artifact>` when there is one),
+`wayline objective goal <O>` (the same measure, on an objective already recorded),
 `wayline objective answer`, `wayline objective park`, `wayline objective drop`, `wayline objective reframe`,
 `wayline objective reopen`, `wayline specify --amend <O>`, `wayline mark`, `wayline switch --stop-when <rule>`,
 `wayline switch --budget <name>=<hours>`, and `wayline status` (each goal's best kept value, the rule, and the
