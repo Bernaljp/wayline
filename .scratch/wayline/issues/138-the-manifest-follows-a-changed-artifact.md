@@ -16,11 +16,11 @@ The run's own retrospective proposed the same (change record 005, "keep the mani
 
 **Blocked by:** None - can start immediately.
 
-**Status:** ready-for-agent
+**Status:** done
 
 **GitHub:** [#345](https://github.com/Bernaljp/wayline/issues/345) (mirror; the local file is the source)
 
 **Milestone:** after M8 (v1.1.x). **Spec:** Implementation Decisions 2 (the manifest), 9 (the provenance linter), 17 (drawings; the paper's builds and gates); ticket 122's live record.
 
-- [ ] Over a temporary project: a run registers a file, a later integration changes it, and a `{res:}` tag naming the first run still resolves to the first run's bytes; the drawing and the paper read checks pass on it.
-- [ ] `python -m unittest` passes.
+- [x] Over a temporary project: a run registers a file, a later integration changes it, and a `{res:}` tag naming the first run still resolves to the first run's bytes; the drawing and the paper read checks pass on it.
+- [x] `python -m unittest` passes.

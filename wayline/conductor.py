@@ -3178,6 +3178,8 @@ class Conductor:
                 self.say("  ticket %d: %s is undone on main already; nothing to revert" % (attempt.id, span))
                 return None
             self._git(self.project, "commit", "-q", "-m", REVERT_MESSAGE % (attempt.id, span))
+            # The entries its integration gave the files it changed go with the change (ticket 138).
+            _provenance().drop_reverted_run(self.ledger, span, goals.run_id(attempt.id, attempt.number))
         self.say("  ticket %d: reverted %s on main; the branch %s keeps the change" % (attempt.id, span, BRANCH % attempt.id))
         return None
 
@@ -4872,7 +4874,7 @@ class Conductor:
             return []
         classes = self.classifier(_provenance().result_sentences(result))
         lint = _provenance().lint_result(self.project, result, classes, code_root=attempt.worktree,
-                                               run_id="t%d-a%d" % (attempt.id, attempt.number))
+                                               run_id=goals.run_id(attempt.id, attempt.number))
         lines = ["%s (%s): %s%s; %s" % (problem["problem"], problem["passage"], problem["sentence"],
                                         " tag `%s`" % problem["tag"] if problem["tag"] else "", problem["detail"])
                  for problem in lint.problems]
@@ -4884,7 +4886,7 @@ class Conductor:
         """The numbers check (decision 17; ticket 90) over the result's findings as one acceptance result; none without a finding.
 
         Every number in a finding must match a value at its sentence's `res` locators, read in the ticket's worktree and
-        then the project, a tag naming another run only while the manifest still holds that run's file at its path. Each
+        then the project, a tag naming another run against that run's bytes (`provenance.run_reader`, ticket 138). Each
         sentence code cannot match goes to a fresh verifier through `self.numbers_verifier`; a failing verdict sends the
         worker back with the sentence. A verifier launches only when every other verdict would (pacing `normal` and no
         hold on launches); otherwise the sentences are listed, never failed.
@@ -4893,9 +4895,8 @@ class Conductor:
         if not findings:
             return []
         from wayline import provenance  # the provenance module pulls in the gates and the report
-        runs = {entry.get("path"): entry.get("run_id") for entry in provenance.read_manifest(self.ledger).get("entries", [])}
         outcome = numbers.check(findings, numbers.reader(attempt.worktree, self.project), numbers.spec_parameters(self.project),
-                                runs=runs, own_run="t%d-a%d" % (attempt.id, attempt.number))
+                                own_run=goals.run_id(attempt.id, attempt.number), read_run=provenance.run_reader(self.project))
         if outcome.unmatched and (self.action != schedule.NORMAL or self._holds_launches()):
             judged = numbers.Judged(outcome, [(sentence, None, "the run holds its verdicts now, so no verifier was launched")
                                               for sentence in outcome.unmatched])
@@ -5102,6 +5103,8 @@ class Conductor:
             base = self._head(self.project)
             merge = self._git(self.project, "merge", "--ff-only", BRANCH % attempt.id, ok=None)
             commit = attempt.commit = self._head(self.project) if merge.returncode == 0 else None
+            if commit is not None and commit != base:
+                self._follow_manifest(attempt, base, commit)
         if commit is not None and attempt.result.get("status") == "running" and self._goal_ticket(attempt.ticket):
             # Its jobs are judged after this fast-forward, and a discard reverts `base..commit` (ticket 39).
             self.ledger.write_json(self._integration_record(attempt.id, attempt.number), {"base": base, "commit": commit})
@@ -5124,6 +5127,19 @@ class Conductor:
         self.say("  integrated %s into main as %s%s" % (BRANCH % attempt.id, commit[:12],
                                                         " (resolved by the integrator)" if resolved_by == INTEGRATOR else ""))
         return "done"
+
+    def _follow_manifest(self, attempt, base, commit):
+        """A file the fast-forward changed that the manifest registers for an earlier run gains this attempt's entry, the
+        earlier run's bytes staying reachable through their commit (ticket 138): a `res` tag resolves against the run it
+        names. A manifest that cannot be followed is said and leaves the integration standing."""
+        try:
+            followed = _provenance().follow_integration(self.ledger, base, commit, goals.run_id(attempt.id, attempt.number), attempt.id)
+        except (ValueError, OSError) as failure:
+            self.say("  ticket %d: the manifest could not follow the files it changed: %s" % (attempt.id, failure))
+            return
+        if followed:
+            self.say("  ticket %d changed %s, which an earlier run registered: the manifest keeps both runs' bytes"
+                     % (attempt.id, ", ".join(entry["path"] for entry in followed)))
 
     def _rebase(self, attempt):
         """`git rebase main` in the worktree: None when it is clean, else the `_Conflict`, with no rebase left in progress.
@@ -5450,7 +5466,7 @@ class Conductor:
         """A passage's or finding's `res` tags of the attempt's own run name files the linter took from its worktree, which
         its branch carried to `main`: manifest each under this run, the one the tag names, as the run that wrote it."""
         provenance = _provenance()
-        own = "t%d-a%d" % (attempt.id, attempt.number)
+        own = goals.run_id(attempt.id, attempt.number)
         for sentence in provenance.sentences(str(text or "")):
             for found in sentence.tags:
                 kind, parts = provenance.parse_tag(found)
@@ -5488,7 +5504,7 @@ class Conductor:
         path = self.project / artifact
         if Path(artifact).is_absolute() or ".." in Path(artifact).parts or not _inside(path, self.project) or not path.is_file():
             return "provenance %r cites %s, which is neither in manifest.json nor a file in the project" % (provenance, artifact)
-        provenance_module.register_artifact(self.ledger, artifact, None, "t%d-a%d" % (attempt.id, attempt.number), attempt.id)
+        provenance_module.register_artifact(self.ledger, artifact, None, goals.run_id(attempt.id, attempt.number), attempt.id)
         return None
 
     # --- the decider (decision 10; ticket 31) ---
@@ -5736,6 +5752,19 @@ class Conductor:
                      % ", ".join(str(identifier) for identifier in waiting))
         self._said_waiting = waiting
 
+    def _pinned_for(self, ticket):
+        """What a ticket's verdicts are told about the `res` tags of its findings and passages whose files a later run
+        changed: which bytes each pins and the commit to read them at (`provenance.pinned_note`, ticket 138)."""
+        provenance = _provenance()
+        try:
+            manifest = provenance.read_manifest(self.ledger)
+            texts = [provenance.finding_text(finding, manifest) for finding in provenance.read_findings(self.ledger)
+                     if finding.get("ticket") == ticket]
+            texts += [item.get("text") for item in sections.read_passages(self.ledger) if item.get("ticket") == ticket]
+        except (OSError, ValueError):
+            return None
+        return provenance.pinned_note(self.project, texts, manifest)
+
     def _verdicts_on_fable(self, entry):
         """Whether any verdict a done ticket earned runs on Fable: its verifier's tier for the author names Fable."""
         return any(gates.verifies_on_fable(self.policy, ask.author_model) for ask in entry.asks)
@@ -5758,7 +5787,8 @@ class Conductor:
                 fall_back = fall_back or on_fable
             try:
                 verdict = gates.verdict_for(ask, project=self.project, harness_root=self.harness_root,
-                                            policy=self.policy, ledger=self.ledger, fall_back=fall_back)
+                                            policy=self.policy, ledger=self.ledger, fall_back=fall_back,
+                                            told=self._pinned_for(entry.ticket))
             except gates.FableHeld:
                 # The hold on Fable's weekly window waits under the consent: nothing was launched, and the rest stays queued.
                 self.verdicts.append(_Queued(entry.ticket, entry.attempt, entry.asks[index:]))

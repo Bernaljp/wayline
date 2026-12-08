@@ -1,0 +1,14 @@
+{
+  "entries": [
+    {
+      "path": "src/toy/generate.py",
+      "size": 812,
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "job": null,
+      "run_id": "t2-a3",
+      "ticket": 2,
+      "ts": "2026-10-25T01:30:00Z",
+      "commit": "main"
+    }
+  ]
+}

@@ -33,6 +33,20 @@ refuses a project made before it, which keeps its old tag or starts again on the
 project from the old one's materials), every verb that writes to it refuses with the same message, and the dashboard
 lists it read-only, marked with its tag.
 
+- The manifest follows a changed artifact (ticket 138; Implementation Decisions 2, 9, and 17). A manifest entry
+  records `commit` when git tracks its bytes, and an integration that changes a file the manifest registers for an
+  earlier run registers it for its own attempt (`provenance.follow_integration`); the earlier run's entry stays, and a
+  keep-if-better revert drops the discarded run's (`drop_reverted_run`). A `res` tag resolves against the bytes of the
+  run it names, never the working tree's (`provenance.locate_run`, `run_bytes`): the file while it holds them, else
+  `git show <commit>:<path>`, an entry made before entries recorded `commit` finding it in the path's history when it
+  is read, with nothing migrated. The linter keeps both runs; a finding is tagged with the run it was filed against;
+  the numbers check, a stale result's re-run at the paper order, and the reading view read that run's bytes; a
+  drawing's brief hands it a copy of a changed file's earlier bytes (`research/.cache/runs/<run>/<path>`), which its
+  provenance check passes on, naming the run; and the claim verdicts, the numbers verifier (against the worktree file
+  it is handed), a ticket's Type-B verdicts, the general report's kill argument, and the paper's kill argument and
+  independent read are told which bytes each changed tag pins and the commit to read them at (the verifier's prompt
+  says so too). On the toy's live run (ticket 122) R4's and R6's drawings and the paper's first build failed on files
+  later tickets had only moved on.
 - A rejected login holds the run (ticket 128; Implementation Decisions 3, 5, 7, 15, and 16). A session the service
   refused for its login (`api_error_status` 401 or 403, or "Failed to authenticate" from a session that never
   answered; `pacing.refused_login`) is a refused session, apart from a missing structured output: `pacing.hit_limit`
