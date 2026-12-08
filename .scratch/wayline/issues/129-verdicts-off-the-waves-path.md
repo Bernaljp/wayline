@@ -20,4 +20,4 @@ On the toy's live run (ticket 122, `docs/verification/m8.md`), `_drain_verdicts`
 - [x] A recorded journal with a running result and two queued verdicts launches the result's jobs in the same wave as the verdicts, with the fake launcher.
 - [x] Two waves spent on verdicts with a passing verdict start no stall replan; covered by replay.
 - [x] The policy table gains `max_parallel_verdicts` in the same commit as the code.
-- [ ] `python -m unittest` passes.
+- [x] `python -m unittest` passes.
