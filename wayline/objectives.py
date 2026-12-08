@@ -47,7 +47,8 @@ __all__ = [
     "run_on_sample", "normalize_measure", "check_measure", "read_objectives", "open_objectives", "add_objective",
     "add_measure", "change_objective", "render_objectives", "describe_measure", "objective_command", "ticket_goal", "served",
     "OPEN", "is_open", "named", "check_named", "check_goal", "ObjectivesUnreadable", "reframe_objective", "following",
-    "set_aside", "UNCHECKED", "is_unchecked", "measure_from_fields", "checked_on_artifact", "send_back", "send_back_origin",
+    "set_aside", "UNCHECKED_KEY", "ACCEPTED", "UNCHECKED", "is_unchecked", "measure_from_fields", "checked_on_artifact",
+    "send_back", "send_back_origin", "sent_back_ticket", "NO_ARTIFACT", "EXITED", "KILLED", "NO_NUMBER", "FAILED_CHECK",
 ]
 
 OBJECTIVES_JSON = "objectives.json"
@@ -55,7 +56,10 @@ OBJECTIVES_MD = "OBJECTIVES.md"
 STATUSES = PAYLOAD_ENUMS[(OBJECTIVE, K_STATUS)]
 BY = PAYLOAD_ENUMS[(OBJECTIVE, K_BY)]
 ARTIFACT = "{artifact}"
-UNCHECKED = "unchecked"  # the key a measure carries, true, until an artifact showed its command prints the metric (ticket 125)
+UNCHECKED_KEY = "unchecked"  # the key a measure carries, true, until an artifact showed its command prints the metric (ticket 125)
+ACCEPTED, UNCHECKED = "accepted", "unchecked"  # a `MeasureCheck`'s kinds that record the measure
+# Why a goal's command measured nothing on an artifact (`goal.GoalError.kind`).
+NO_ARTIFACT, EXITED, KILLED, NO_NUMBER = "no_artifact", "exited", "killed", "no_number"
 OPEN = "open"  # the status of an objective pursued now: the only one a claim, a ticket, or the pick order counts
 MEASURE_OPTIONAL = ("target", "held_out_split", "baseline", "dataset_or_split", "min_seeds")
 
@@ -90,12 +94,12 @@ class MeasureCheck:
 
     @property
     def accepted(self):
-        return self.kind == "accepted"
+        return self.kind == ACCEPTED
 
     @property
     def stands(self):
         """Whether the measure is recorded: checked on the sample, or unchecked for want of one."""
-        return self.kind in ("accepted", UNCHECKED)
+        return self.kind in (ACCEPTED, UNCHECKED)
 
 
 def run_on_sample(command, metric, project, sample, timeout_s=None, label="wayline objective"):
@@ -134,7 +138,7 @@ def run_on_sample(command, metric, project, sample, timeout_s=None, label="wayli
     if value is None:
         return ("no_number", "no number: eval_command %s exited 0 and printed no number for `%s`; print a JSON object with a \"%s\" key, "
                 "a line `%s: <value>`, or the number alone on the last line" % (shown, metric, metric, metric), None)
-    return "accepted", None, value
+    return ACCEPTED, None, value
 
 
 def metric_value(output, metric):
@@ -183,7 +187,7 @@ def normalize_measure(stated):
 
 def is_unchecked(measure):
     """Whether a goal's measure is still unchecked: stated with no sample, and no artifact has run its command yet."""
-    return bool((measure or {}).get(UNCHECKED))
+    return bool((measure or {}).get(UNCHECKED_KEY))
 
 
 def measure_from_fields(metric=None, direction=None, target=None, split=None, eval_command=None, min_seeds=None):
@@ -215,12 +219,12 @@ def check_measure(measure, project, sample=None, timeout_s=None):
     if problems:
         return MeasureCheck("invalid", "invalid: the measure is not in the objectives.json shape: %s" % "; ".join(problems), None)
     if sample is None:
-        return MeasureCheck(UNCHECKED, None, dict(normalized, **{UNCHECKED: True}))
-    normalized.pop(UNCHECKED, None)
+        return MeasureCheck(UNCHECKED, None, dict(normalized, **{UNCHECKED_KEY: True}))
+    normalized.pop(UNCHECKED_KEY, None)
     kind, reason, value = run_on_sample(command, normalized["metric"], project, sample, timeout_s=timeout_s)
-    if kind != "accepted":
+    if kind != ACCEPTED:
         return MeasureCheck(kind, reason, None)
-    return MeasureCheck("accepted", None, normalized, value=value, sample=str(Path(sample).expanduser().resolve()))
+    return MeasureCheck(ACCEPTED, None, normalized, value=value, sample=str(Path(sample).expanduser().resolve()))
 
 
 def describe_measure(measure):
@@ -436,17 +440,24 @@ def add_measure(project, identifier, measure, sample=None, by="owner", timeout_s
 def checked_on_artifact(project, identifier):
     """An unchecked goal whose command printed its metric on a ticket's first seed artifact: it stands checked now.
 
-    Code drops `unchecked` from the measure and journals the change `by: code`; returns the objective. A goal checked
-    already, or whose measure was taken off meanwhile, is left as it is.
+    Code drops `unchecked` from the measure and journals the change `by: code`. A goal checked already is left as it is.
     """
     ledger = Ledger(project)
     with ledger.lock():
         objectives = read_objectives(project)
         objective = _find(objectives, identifier)
         if is_unchecked(objective.get("measure")):
-            objective["measure"] = {key: value for key, value in objective["measure"].items() if key != UNCHECKED}
+            objective["measure"] = {key: value for key, value in objective["measure"].items() if key != UNCHECKED_KEY}
             _write(ledger, objectives, objective, "code")
-    return objective
+
+
+_SEND_BACK = re.compile(r"^objective (O[1-9][0-9]*): unchecked goal, ticket ([1-9][0-9]*) attempt [1-9][0-9]*\Z")
+# What an unchecked goal's command did on the artifact, as the decision ticket says it (`goal.GoalError.kind`).
+FAILED_CHECK = {
+    EXITED: "the command exited non-zero there, which a broken artifact or a broken command does alike",
+    KILLED: "the command was killed at the acceptance timeout there, before it printed anything code reads",
+    NO_NUMBER: "the command exited 0 there and printed no number for the metric, so the measure prints nothing code can read",
+}
 
 
 def send_back_origin(identifier, ticket, attempt):
@@ -454,30 +465,37 @@ def send_back_origin(identifier, ticket, attempt):
     return "objective %s: unchecked goal, ticket %d attempt %d" % (identifier, ticket, attempt)
 
 
-def send_back(project, identifier, reason, ticket, attempt, artifact=None, notify=None):
+def sent_back_ticket(origin):
+    """The ticket held under the decision ticket whose origin this is (`send_back_origin`), or None for any other origin."""
+    found = _SEND_BACK.match(str(origin or ""))
+    return int(found.group(2)) if found else None
+
+
+def send_back(project, identifier, ticket, attempt, kind, artifact, tail, reason, notify=None):
     """An unchecked goal whose command measured nothing on a ticket's first artifact goes back to the owner (ticket 125).
 
-    One human-only decision ticket asks the owner for a measure that prints the metric, pausing the other goal tickets
-    of the objective; then code takes the measure off, journaled `by: code`, so the objective stays open without one,
-    the way `wayline objective add` keeps it when a sample prints no number. The ticket itself goes on as one serving an
-    objective without a measure. The decision ticket is opened first and keyed by its origin, so a crash between the
-    two finishes the ask without a second one. Returns the `open_decision` report.
+    `kind` is what the command did there (`EXITED`, `KILLED`, or `NO_NUMBER`), `artifact` the artifact it ran on, `tail`
+    the end of what it printed, and `reason` the whole line: the three are treated alike, as `wayline objective add`
+    refuses a sample, but the owner is told which, so a broken ticket can be told from a broken measure. One human-only
+    decision ticket asks for a measure that prints the metric, pausing the goal's other tickets; the conductor holds
+    `ticket` under it. Then code takes the measure off, journaled `by: code`, so the objective stays open without one.
+    The decision ticket is opened first and keyed by its origin, so a crash between the two finishes the ask without a
+    second one. Returns the `open_decision` report.
     """
     from wayline import decisions, tickets  # both read this module
-    found = _find(read_objectives(project), identifier)
-    measure = found.get("measure")
-    said = describe_measure(measure) if measure else "its measure"
-    on = (" on %s" % artifact) if artifact else ""
+    measure = _find(read_objectives(project), identifier)["measure"]
     pauses = sorted(record["id"] for record in tickets.read_tickets(project)
                     if record.get("goal") == identifier and record["id"] != ticket)
-    question = ("%s's goal could not be checked: its command measured nothing on the first artifact ticket %d produced. "
-                "What command prints `%s` for %s, or does it stay an objective without a measure?"
-                % (identifier, ticket, (measure or {}).get("metric") or "the metric", identifier))
-    evidence = ["the goal: %s" % said, "the check%s: %s" % (on, reason),
-                "ticket %d attempt %d goes on without keep-if-better, as a ticket of an objective without a measure" % (ticket, attempt),
+    question = ("%s's goal could not be checked on the first artifact ticket %d produced: %s. Is the artifact wrong, so "
+                "the goal stands and the ticket is judged again, or the measure, and what command prints `%s` for %s?"
+                % (identifier, ticket, FAILED_CHECK[kind], measure["metric"], identifier))
+    evidence = ["the goal: %s" % describe_measure(measure), "the artifact: %s" % artifact,
+                "what happened: %s" % reason, "the command's output ended: %s" % (tail or "nothing"),
+                "ticket %d attempt %d is held under this ticket, not integrated; answered, it runs again and is judged by "
+                "keep-if-better when %s has a measure, or integrated as any other ticket when it has none" % (ticket, attempt, identifier),
                 "the measure is taken off %s until the owner gives it again" % identifier]
-    options = ["give the goal again with a command that prints the metric: wayline objective goal %s --metric <m> "
-               "--direction up|down --eval-command \"<command>\"" % identifier,
+    options = ["give the goal again with a command that prints the metric (wayline objective goal %s --metric <m> "
+               "--direction up|down --eval-command \"<command>\"), then answer" % identifier,
                "keep %s an objective without a measure" % identifier]
     report = decisions.open_decision(
         project, question, options=options, recommended=options[0], evidence=evidence, blocking="subgraph",
@@ -488,9 +506,8 @@ def send_back(project, identifier, reason, ticket, attempt, artifact=None, notif
     with ledger.lock():
         objectives = read_objectives(project)
         objective = _find(objectives, identifier)
-        if objective.get("measure") is not None:
-            objective["measure"] = None
-            _write(ledger, objectives, objective, "code")
+        objective["measure"] = None
+        _write(ledger, objectives, objective, "code")
     return report
 
 
@@ -657,56 +674,41 @@ def objective_command(args):
         print("wayline objective: a goal needs its measure, as a file (--measure) or field by field (--metric, --direction, "
               "--eval-command)", file=sys.stderr)
         return 2
-    if options.action == "goal":
-        return _goal(options, fields)
     try:
         project = find_project(options.project)
         measure = _load_measure(options.measure) if options.measure else (fields or None)
-        objective, check = add_objective(project, options.question, measure=measure, sample=options.sample)
+        if options.action == "goal":
+            objective, check = add_measure(project, options.objective, measure, sample=options.sample)
+        else:
+            objective, check = add_objective(project, options.question, measure=measure, sample=options.sample)
     except ObjectiveError as failure:
         print("wayline objective: %s" % failure, file=sys.stderr)
         return 2
     except (ProjectError, OSError, ValidationError, ObjectivesUnreadable) as failure:
         print("wayline objective: %s" % failure, file=sys.stderr)
         return 1
-    print("%s  open  %s" % (objective["id"], objective["text"]))
-    if check is None:
-        print("  recorded as an objective without a measure")
-    elif check.accepted:
-        print("  a goal: %s (printed %s on %s)" % (describe_measure(objective["measure"]), _number(check.value), check.sample))
-    elif check.kind == UNCHECKED:
-        print("  a goal, unchecked: %s" % describe_measure(objective["measure"]))
-    else:
-        print("  recorded as an objective without a measure, because the measure's command is not ready: %s" % check.reason)
+    if options.action == "goal" and not check.stands:
+        print("wayline objective: %s keeps no measure, because the measure's command is not ready: %s"
+              % (options.objective, check.reason), file=sys.stderr)
+        return 2
+    print("%s  %s  %s" % (objective["id"], objective["status"], objective["text"]))
+    print("  %s" % _what_was_recorded(objective, check))
     from wayline import specify  # the specify module reads this one
-    if specify.spec_state(project)["state"] == "confirmed":
+    if options.action == "add" and specify.spec_state(project)["state"] == "confirmed":
         # Past setup the spec is confirmed, so the new objective gets a spec amendment (decision 17; ticket 92).
         print("  the spec is confirmed, so %s gets a spec amendment: wayline specify --amend %s" % (objective["id"], objective["id"]))
     return 0
 
 
-def _goal(options, fields):
-    """`wayline objective goal <O>`: an open objective gains its goal, and stays one objective (ticket 125)."""
-    try:
-        project = find_project(options.project)
-        measure = _load_measure(options.measure) if options.measure else fields
-        objective, check = add_measure(project, options.objective, measure, sample=options.sample)
-    except ObjectiveError as failure:
-        print("wayline objective: %s" % failure, file=sys.stderr)
-        return 2
-    except (ProjectError, OSError, ValidationError, ObjectivesUnreadable) as failure:
-        print("wayline objective: %s" % failure, file=sys.stderr)
-        return 1
-    if not check.stands:
-        print("wayline objective: %s keeps no measure, because the measure's command is not ready: %s"
-              % (options.objective, check.reason), file=sys.stderr)
-        return 2
-    print("%s  %s  %s" % (objective["id"], objective["status"], objective["text"]))
+def _what_was_recorded(objective, check):
+    """The line read back after `add` or `goal`: an objective, a goal checked on its sample, or a goal unchecked."""
+    if check is None:
+        return "recorded as an objective without a measure"
     if check.accepted:
-        print("  a goal: %s (printed %s on %s)" % (describe_measure(objective["measure"]), _number(check.value), check.sample))
-    else:
-        print("  a goal, unchecked: %s" % describe_measure(objective["measure"]))
-    return 0
+        return "a goal: %s (printed %s on %s)" % (describe_measure(objective["measure"]), _number(check.value), check.sample)
+    if check.kind == UNCHECKED:
+        return "a goal, unchecked: %s" % describe_measure(objective["measure"])
+    return "recorded as an objective without a measure, because the measure's command is not ready: %s" % check.reason
 
 
 def _owners_word(options):

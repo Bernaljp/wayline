@@ -13,9 +13,10 @@ back `O3`. For a goal, say its number in words: "held-out AUROC of at least 0.82
 The session records the measure field by field, on the question it measures, so the question and its number stay one
 objective; nobody writes a file. Hand over a measure file or a sample artifact if you have one: a sample is checked
 at once, and a command that prints no number on it keeps the objective without a measure, telling you why. With no
-sample the goal is recorded **unchecked**: code runs its command on the first artifact a ticket of that goal
-produces, and if the command prints no number there, the measure is taken off and a decision ticket asks you for one
-that works. A run cannot go `autonomous` while no objective is open.
+sample the goal is recorded **unchecked**: code runs its command on the first artifact a ticket of that objective
+produces. If the command fails there, is killed, or prints no number, the measure is taken off and a decision ticket
+tells you which, with the artifact and the command's output, and asks for one that works; that ticket's change waits
+under it and is judged once you answer. A run cannot go `autonomous` while no objective is open.
 
 ## Changing one
 

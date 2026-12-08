@@ -86,7 +86,7 @@ A goal stated with its question is one command (`wayline objective add "<questio
 up|down --eval-command "<command>"`); `--target` (left out: keep improving), `--split`, and `--min-seeds` are given
 when the owner says them, and a measure the owner handed over as a file goes in as `--measure <file>`. With no sample
 artifact the goal is recorded unchecked, and code runs its command on the first artifact a ticket of it produces; a
-command that prints no number there sends the goal back to the owner as a decision ticket. When the owner points at
+command that fails there or prints no number sends the goal back to the owner as a decision ticket. When the owner points at
 a sample artifact, add `--sample <artifact>`: the command runs on it now, and one that prints no number keeps the
 objective without a measure and says why. Tell the owner the reason and what they would have to give for the goal to
 stand. Never invent a goal, a metric, a command, or a baseline number: a goal with no command yet is an objective

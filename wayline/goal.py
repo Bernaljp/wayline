@@ -36,14 +36,16 @@ from typing import Optional
 
 from wayline.gates import TIMEOUT_EXIT_CODE, run_shell
 from wayline.ledger import PROGRESS
-from wayline.objectives import ARTIFACT, is_open, metric_value, named
+from wayline.objectives import ARTIFACT, EXITED, KILLED, NO_ARTIFACT, NO_NUMBER, is_open, is_unchecked, metric_value, named
 
 __all__ = [
-    "SPLIT", "ARTIFACT_ENV", "SPLIT_ENV", "Judgment", "goal_for", "applies", "min_seeds", "seed_artifacts",
+    "SPLIT", "ARTIFACT_ENV", "SPLIT_ENV", "ARTIFACT_KINDS", "Judgment", "goal_for", "unchecked_goal_of", "applies", "min_seeds", "seed_artifacts",
     "evaluate", "judge", "progress_payloads", "kept_readings", "best_kept", "reached", "run_id", "number", "GoalError",
     "JUDGMENT", "INTEGRATION", "DEFAULT_MIN_SEEDS", "DEFAULT_MARGIN_SD",
 ]
 
+# The ticket kinds whose outputs are artifacts a goal's command may read: one of them with no `goal` checks a goal still unchecked.
+ARTIFACT_KINDS = ("code", "experiment", "analysis")
 SPLIT = "{split}"
 ARTIFACT_ENV = "WAYLINE_ARTIFACT"
 SPLIT_ENV = "WAYLINE_HELD_OUT_SPLIT"
@@ -56,7 +58,15 @@ INTEGRATION = "integration.json"
 
 
 class GoalError(ValueError):
-    """An evaluation that measured nothing: no seed artifact, a command that failed, or no number printed."""
+    """An evaluation that measured nothing: no seed artifact, a command that failed, or no number printed.
+
+    `kind` says which (`NO_ARTIFACT`, `EXITED`, `KILLED`, `NO_NUMBER`), `artifact` the artifact it ran on, and `tail`
+    the last lines the command printed, so a reader can tell a broken artifact from a broken measure (ticket 125).
+    """
+
+    def __init__(self, message, kind=None, artifact=None, tail=None):
+        super().__init__(message)
+        self.kind, self.artifact, self.tail = kind, artifact, tail
 
 
 @dataclass(frozen=True)
@@ -96,10 +106,15 @@ def goal_for(ticket, objectives=()):
     `skip` is None when keep-if-better judges the ticket, else the reason, and `goal` is None then. It judges a ticket
     whose `goal` names an open objective with a measure among `objectives`, the records of `objectives.json`. A ticket
     without a goal is integrated as any other; so is one whose goal is closed, since nobody pursues it, and one whose
-    goal has no measure, since nothing measures it and nothing takes keep-if-better's place.
+    goal has no measure, since nothing measures it and nothing takes keep-if-better's place. A ticket with no `goal` that
+    serves an open goal still unchecked is judged on it too (`unchecked_goal_of`, ticket 125): the conductor checks the
+    goal on its first artifact and names it the ticket's `goal`.
     """
     identifier = (ticket or {}).get("goal")
     if not identifier:
+        unchecked = unchecked_goal_of(ticket, objectives)
+        if unchecked is not None:
+            return unchecked, None
         return None, "the ticket names no goal"
     found = named(objectives, identifier)
     if found is None or not found.get("measure"):
@@ -107,6 +122,23 @@ def goal_for(ticket, objectives=()):
     if not is_open(found):
         return None, "the ticket's goal %s is %s, and keep-if-better judges only a goal pursued now" % (identifier, found.get("status"))
     return found, None
+
+
+def unchecked_goal_of(ticket, objectives=()):
+    """The open goal still unchecked that a ticket with no `goal` checks on its first artifact, or None (ticket 125).
+
+    A goal given mid-run (`wayline objective goal`) has no goal ticket yet: the planner names a ticket's `goal` only on an
+    objective with a measure. So the first artifact a ticket serving it produces checks it, among the kinds whose outputs
+    are artifacts (`ARTIFACT_KINDS`); a `docs`, `lit`, or `writing` ticket's outputs are no artifact a measure reads. The
+    first such goal among the ticket's `objectives`, in their order.
+    """
+    if (ticket or {}).get("goal") or (ticket or {}).get("kind") not in ARTIFACT_KINDS:
+        return None
+    for identifier in (ticket or {}).get("objectives") or ():
+        found = named(objectives, identifier)
+        if is_open(found) and is_unchecked(found.get("measure")):
+            return found
+    return None
 
 
 def applies(ticket, objectives=()):
@@ -149,7 +181,7 @@ def evaluate(measure, artifacts, project, timeout_s):
     change is measured.
     """
     if not artifacts:
-        raise GoalError("no seed artifact exists: the ticket's outputs name none that was written")
+        raise GoalError("no seed artifact exists: the ticket's outputs name none that was written", NO_ARTIFACT)
     command, metric = measure["eval_command"], measure["metric"]
     split = measure.get("held_out_split")
     values = []
@@ -161,12 +193,15 @@ def evaluate(measure, artifacts, project, timeout_s):
         result = run_shell(runnable, project, timeout_s, env=environment, label="wayline goal")
         tail = " | ".join(line.rstrip() for line in (result["tail"] or "").splitlines()[-3:] if line.strip())
         if result["exit_code"] == TIMEOUT_EXIT_CODE:
-            raise GoalError("eval_command `%s` was killed after %s seconds on %s" % (command, timeout_s, artifact))
+            raise GoalError("eval_command `%s` was killed after %s seconds on %s" % (command, timeout_s, artifact),
+                            KILLED, artifact, tail)
         if result["exit_code"] != 0:
-            raise GoalError("eval_command `%s` exited %s on %s: %s" % (command, result["exit_code"], artifact, tail or "no output"))
+            raise GoalError("eval_command `%s` exited %s on %s: %s" % (command, result["exit_code"], artifact, tail or "no output"),
+                            EXITED, artifact, tail)
         value = metric_value(result["tail"], metric)
         if value is None:
-            raise GoalError("eval_command `%s` printed no number for `%s` on %s: %s" % (command, metric, artifact, tail or "no output"))
+            raise GoalError("eval_command `%s` printed no number for `%s` on %s: %s" % (command, metric, artifact, tail or "no output"),
+                            NO_NUMBER, artifact, tail)
         values.append(value)
     return tuple(values)
 

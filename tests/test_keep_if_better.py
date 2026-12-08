@@ -530,17 +530,43 @@ class ShortOrUnmeasuredTest(GoalTicketCase):
 
 
 class UncheckedGoalTest(GoalTicketCase):
-    """Ticket 125: a goal stated with no sample is checked by code on the first artifact a goal ticket of it produces."""
+    """Ticket 125: a goal stated with no sample is checked by code on the first artifact a ticket of it produces."""
 
-    def objective(self):
-        return self.ledger.read_json("objectives.json")["objectives"][0]
+    def objective(self, identifier="O1"):
+        return {objective["id"]: objective for objective in self.ledger.read_json("objectives.json")["objectives"]}[identifier]
 
     def objective_events(self):
         return [event["payload"] for event in self.events("objective")]
 
-    def sent_back(self):
+    def sent_back(self, identifier="O1"):
         """The decision tickets an unchecked goal's failed check opened (the run's end may ask about the open objective too)."""
-        return [fields for fields in tickets.read_tickets(self.project) if (fields.get("origin") or "").startswith("objective O1")]
+        return [fields for fields in tickets.read_tickets(self.project)
+                if (fields.get("origin") or "").startswith("objective %s:" % identifier)]
+
+    def decision_text(self, fields):
+        return (tickets.tickets_dir(self.project) / tickets.filename(fields)).read_text(encoding="utf-8")
+
+    def assert_held(self, *words):
+        """The goal went back to the owner and the ticket is held under that decision ticket, unintegrated and unjudged."""
+        self.assertIsNone(self.objective()["measure"], "the goal's measure is taken off; the objective stays one, open")
+        self.assertEqual(self.objective()["status"], "open")
+        self.assertEqual(self.objective_events()[-1]["by"], "code")
+        [decision] = self.sent_back()
+        self.assertEqual(decision["kind"], "decision")
+        self.assertTrue(decision["human_only"], "a goal's measure is the owner's to give")
+        self.assertIn("O1", decision["title"])
+        text = self.decision_text(decision)
+        for word in words + (str(self.worktree() / "metrics" / "seed-1.txt"),):
+            self.assertIn(word, text)
+        self.assertTrue([said for event, said, _ in self.recorder.sent if event == "decision_opened" and "O1" in said],
+                        "the owner is told")
+        self.assertEqual(self.ticket()["status"], "blocked")
+        self.assertIn(decision["id"], self.ticket()["blocked_by"])
+        self.assertNotIn("progress", self.sequence(), "nothing measured it")
+        self.assertNotIn("integrated", self.sequence(), "a goal ticket's change is not kept unjudged")
+        self.assertFalse(self.on_main("metrics/seed-1.txt"))
+        self.assertTrue(self.worktree().exists(), "its next attempt starts from what it left")
+        return decision
 
     def test_a_command_that_prints_the_metric_there_checks_the_goal_and_keep_if_better_runs(self):
         self.set_goal(unchecked=True)
@@ -553,23 +579,90 @@ class UncheckedGoalTest(GoalTicketCase):
         self.assertEqual(self.ticket()["status"], "done")
         self.assertEqual(self.sent_back(), [])
 
-    def test_a_command_that_prints_no_number_there_sends_the_goal_back_to_the_owner(self):
+    def test_a_command_that_prints_no_number_there_holds_the_ticket_and_asks_the_owner(self):
         self.set_goal(unchecked=True, eval_command="echo done")
         self.conduct((finding_result(), seeds(0.90, 0.91, 0.92)))
-        self.assertIsNone(self.objective()["measure"], "the goal's measure is taken off; the objective stays one, open")
-        self.assertEqual(self.objective()["status"], "open")
-        self.assertEqual(self.objective_events()[-1]["by"], "code")
-        decision = self.sent_back()
-        self.assertEqual(len(decision), 1)
-        self.assertEqual(decision[0]["kind"], "decision")
-        self.assertTrue(decision[0]["human_only"], "a goal's measure is the owner's to give")
-        self.assertIn("O1", decision[0]["title"])
-        self.assertTrue([text for event, text, _ in self.recorder.sent if event == "decision_opened" and "O1" in text],
-                        "the owner is told")
-        self.assertNotIn("progress", self.sequence(), "nothing measured it")
-        self.assertNotIn("ticket_failed", self.sequence(), "the ticket goes on as one of an objective without a measure")
-        self.assertIn("integrated", self.sequence())
+        self.assert_held("printed no number", "done")
+
+    def test_a_command_that_exits_non_zero_there_says_so_with_its_output(self):
+        self.set_goal(unchecked=True, eval_command="echo 'labels file is empty'; exit 3")
+        self.conduct((finding_result(), seeds(0.90, 0.91, 0.92)))
+        self.assert_held("exited non-zero", "exited 3", "labels file is empty")
+
+    def test_a_command_killed_at_the_timeout_there_says_so(self):
+        self.set_harness(policy={"acceptance_timeout_s": 1})
+        self.set_goal(unchecked=True, eval_command="sleep 5")
+        self.conduct((finding_result(), seeds(0.90, 0.91, 0.92)))
+        self.assert_held("killed at the acceptance timeout", "killed after 1 seconds")
+
+    def test_a_goal_ticket_that_writes_no_artifact_leaves_the_goal_unchecked(self):
+        self.set_goal(unchecked=True)
+        ticket, body = self.ticket_and_body()
+        tickets.write_ticket(self.ledger, dict(ticket, touches=["metrics/", "notes.txt"],
+                                               acceptance={"machine": ["test -f notes.txt"], "quality": []}), body)
+        self.conduct((done(outputs_written=[]), patch({"notes.txt": "nothing measured\n"}, message="ticket 1: no seeds")))
+        self.assertTrue(self.objective()["measure"]["unchecked"])
+        self.assertEqual(self.sent_back(), [])
+        self.assertIn("no seed artifact", self.events("ticket_failed")[0]["payload"]["reason"])
+
+    def test_a_later_artifact_that_measures_nothing_fails_the_ticket_and_the_goal_stands_checked(self):
+        self.set_goal(unchecked=True)
+        self.conduct((finding_result(), seeds(0.90, 0.91, extra={"metrics/seed-3.txt": "the run crashed\n"})))
+        self.assertNotIn("unchecked", self.objective()["measure"], "the first artifact showed the command prints the metric")
+        self.assertEqual(self.sent_back(), [], "the measure works: the third artifact is what is broken")
+        self.assertIn("keep-if-better measured nothing", self.events("ticket_failed")[0]["payload"]["reason"])
+        self.assertIn("seed-3.txt", self.events("ticket_failed")[0]["payload"]["reason"])
+
+    def test_answered_with_a_working_measure_the_held_ticket_runs_again_and_is_judged(self):
+        from wayline import objectives, project
+        self.set_goal(unchecked=True, eval_command="echo done")
+        self.conduct((finding_result(), seeds(0.90, 0.91, 0.92)))
+        decision = self.assert_held()
+        objectives.add_measure(self.project, "O1", measure(eval_command="cat {artifact}"))
+        project.answer(self.project, decision["id"], "the command is fixed")
+        self.conduct((finding_result(), None))
+        self.assertIn("ticket_rerun", self.sequence())
+        self.assertTrue(self.payload("progress")["kept"], self.said())
+        self.assertAlmostEqual(self.payload("progress")["value"], 0.91)
+        self.assertEqual(self.payload("progress")["goal"], "O1")
+        self.assertTrue(self.on_main("metrics/seed-2.txt"))
         self.assertEqual(self.ticket()["status"], "done")
+
+    def test_answered_keeping_no_measure_the_held_ticket_is_integrated_as_any_other(self):
+        from wayline import project
+        self.set_goal(unchecked=True, eval_command="echo done")
+        self.conduct((finding_result(), seeds(0.90, 0.91, 0.92)))
+        decision = self.assert_held()
+        project.answer(self.project, decision["id"], "keep O1 an objective without a measure")
+        self.conduct((finding_result(), None))
+        self.assertNotIn("progress", self.sequence())
+        self.assertTrue(self.on_main("metrics/seed-2.txt"), self.said())
+        self.assertEqual(self.ticket()["status"], "done")
+
+    def test_a_goal_given_mid_run_is_checked_by_the_next_ticket_of_its_objective(self):
+        """The ticket was planned while O2 had no measure, so its `goal` is null; the owner then gave O2 its goal."""
+        from wayline import objectives
+        second = open_objective(self.project, "Do the products raise the held-out AUROC on split B?")
+        ticket, body = self.ticket_and_body()
+        tickets.write_ticket(self.ledger, dict(ticket, objectives=[second["id"]], goal=None), body)
+        objectives.add_measure(self.project, second["id"], measure(eval_command="cat {artifact}"))
+        self.assertTrue(self.objective(second["id"])["measure"]["unchecked"])
+        self.conduct((finding_result(), seeds(0.90, 0.91, 0.92)))
+        self.assertNotIn("unchecked", self.objective(second["id"])["measure"])
+        self.assertEqual(self.ticket()["goal"], second["id"], "the ticket whose artifact checked the goal is its goal ticket")
+        self.assertEqual(self.payload("progress")["goal"], second["id"])
+        self.assertEqual(self.ticket()["status"], "done")
+
+    def test_a_ticket_of_the_objective_whose_outputs_are_no_artifact_checks_nothing(self):
+        from wayline import objectives
+        second = open_objective(self.project, "Does the write-up say why?")
+        ticket, body = self.ticket_and_body()
+        tickets.write_ticket(self.ledger, dict(ticket, kind="docs", objectives=[second["id"]], goal=None), body)
+        objectives.add_measure(self.project, second["id"], measure(eval_command="echo done"))
+        self.conduct((finding_result(), seeds(0.90, 0.91, 0.92)))
+        self.assertTrue(self.objective(second["id"])["measure"]["unchecked"])
+        self.assertEqual(self.sent_back(second["id"]), [])
+        self.assertIsNone(self.ticket()["goal"])
 
     def test_a_checked_goal_whose_command_measures_nothing_still_fails_the_ticket(self):
         self.set_goal(eval_command="echo done")

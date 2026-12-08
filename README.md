@@ -74,7 +74,7 @@ a live run, recorded under `docs/verification/`.
 
 Layout (Implementation Decisions 1): `wayline/` is the package, `schemas/` the JSON Schema documents, `policy.json` the global defaults, `templates/project/` what `wayline init` lays down, `fixtures/` the recorded inputs the tests read, `tests/` the unit suite with the schema examples under `tests/examples/`, and `showcase/` the public showcase and its snapshot.
 
-A project: `wayline init <path>` lays one out and makes it active, `wayline objective add "<question>"` records an objective (a goal with `--measure <file> --sample <artifact>`) in `research/objectives.json`, `wayline status` prints the objectives' statuses, the frontier, and the last events, `wayline switch <path>` moves the machine's pointer. The per-machine pointers live in `~/.wayline/`, which `WAYLINE_HOME` moves.
+A project: `wayline init <path>` lays one out and makes it active, `wayline objective add "<question>"` records an objective (a goal with `--metric <m> --direction up|down --eval-command "<command>"`, or `--measure <file>`, and `--sample <artifact>` when there is one; `wayline objective goal <O>` gives one already recorded its goal) in `research/objectives.json`, `wayline status` prints the objectives' statuses, the frontier, and the last events, `wayline switch <path>` moves the machine's pointer. The per-machine pointers live in `~/.wayline/`, which `WAYLINE_HOME` moves.
 
 ## License
 

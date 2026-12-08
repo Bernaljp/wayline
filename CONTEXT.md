@@ -293,7 +293,7 @@ An objective with a measure: code checks it, keep-if-better optimizes toward it,
 _Avoid_: target (a measure's field), KPI
 
 **Measure**:
-The metric, direction, target, held-out split, and command that let code read a goal's progress; an objective has at most one. Stated with no sample artifact, it is unchecked until code runs its command on the first artifact a ticket of the goal produces.
+The metric, direction, target, held-out split, and command that let code read a goal's progress; an objective has at most one. Stated with no sample artifact, it is unchecked until code runs its command on the first artifact a ticket of its objective produces: the goal ticket, or a code, experiment, or analysis ticket serving the objective, which becomes its goal ticket.
 _Avoid_: metric alone (the spec's metric is a definition with its script)
 
 **Objective proposal**:
