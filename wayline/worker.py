@@ -623,7 +623,7 @@ class Prompt:
 
 
 def assemble_prompt(ticket, role, roots=(), max_chars=None, budget=None, consult_max=CONSULT_MAX, notes=(), failure=None,
-                    sections="", scout_max=SCOUT_MAX, search_max=SEARCH_MAX):
+                    sections="", scout_max=SCOUT_MAX, search_max=SEARCH_MAX, import_path=()):
     """The worker's prompt, assembled in the order of decision 3.
 
     One `/wayline-<skill>` line per assigned skill, the body of every skill after the first
@@ -639,6 +639,7 @@ def assemble_prompt(ticket, role, roots=(), max_chars=None, budget=None, consult
     sentences, and the owner's passages in full; decision 17), set after the planner's pack. `scout_max` is
     `policy.scout.calls_per_ticket`, restated in the contract of a role whose tools hold `wayline scout` (ticket 98);
     `search_max` is `policy.scout.searches_per_ticket`, restated with the search in a `lit` ticket's contract (ticket 99).
+    `import_path` is the project's import path the launch puts on `PYTHONPATH` (`session_env`), named in the contract (ticket 133).
     """
     pack = _context_section(ticket.get("context_pack") or [], roots, max_chars)
     skills = _skill_section(ticket.get("skills") or [], roots, max_chars)
@@ -654,7 +655,7 @@ def assemble_prompt(ticket, role, roots=(), max_chars=None, budget=None, consult
         protocol_for(role.protocol, role.output_schema or "result"),
         _result_section(ticket, role),
         _contract_section(ticket, consult_max, scout_max if has_scout(role) else None,
-                          search_max if has_scout(role) and ticket.get("kind") == tickets.LIT else None),
+                          search_max if has_scout(role) and ticket.get("kind") == tickets.LIT else None, import_path),
     ]
     text = "\n\n".join(part.strip("\n") for part in parts if part.strip()) + "\n"
     return Prompt(text, pack.chars, pack.cut or skills.cut, pack.dropped + skills.dropped,
@@ -906,7 +907,7 @@ def has_scout(role):
     return any(str(rule).startswith("Bash(wayline scout") for rule in getattr(role, "allowed_tools", None) or [])
 
 
-def _contract_section(ticket, consult_max, scout_max=None, search_max=None):
+def _contract_section(ticket, consult_max, scout_max=None, search_max=None, import_path=()):
     return "\n".join([
         "# The contract",
         "",
@@ -931,7 +932,35 @@ def _contract_section(ticket, consult_max, scout_max=None, search_max=None):
         "- Search the literature with `wayline scout search \"<query>\"`, or `wayline scout search --citing <identifier>` for the "
         "works citing a seed, at most %d searches in this ticket: always live, it lists each work once with the identifier to "
         "check it by, and files nothing, so scout a work before you cite it." % search_max,
-    ] if search_max is not None else []))
+    ] if search_max is not None else []) + _command_lines(import_path))
+
+
+def _command_lines(import_path=()):
+    """How to run a command under the permission rules, and how to report one they refused (ticket 133).
+
+    Under `dontAsk` a rule such as `Bash(python3 *)` admits a command that starts with its words and
+    nothing else: an assignment in front, a second command after `&&` or `;`, a pipe, a heredoc, or a
+    redirection matches no rule and is refused. Workers on the toy's live run copied the measure's
+    `PYTHONPATH=src python3 ...`, were refused once, and returned `blocked` naming tools they never tried.
+    """
+    lines = []
+    if import_path:
+        shown = ":".join(str(entry) for entry in import_path)
+        lines.append(
+            "- Your session's `PYTHONPATH` already names `%s`, the project's import path from its measure, so run the project's "
+            "code as `python3 -m <module> ...` with nothing in front: `PYTHONPATH=%s python3 ...` matches no rule and is refused. "
+            "A job does not run in your session, so a job's `command` that imports the project names the path itself, as the "
+            "measure does." % (shown, shown))
+    return lines + [
+        "- One command per Bash call, in a form your allowed rules name (`python3 ...`, `git add ...`, `wayline accept`), run "
+        "from the worktree root: a command with an assignment in front matches no rule, and a compound command (`&&`, `;`, `|`, "
+        "a `cd` first, a heredoc) is refused whole when any part of it matches none.",
+        "- Write and change files with `Write` and `Edit`, never with `cat >`, `echo >`, a heredoc, or a redirection; `Write` "
+        "makes the directories it needs. Search and read with `Grep`, `Glob`, and `Read`, not with shell `grep`, `find`, or `echo`.",
+        "- A refused command is refused, not the end of the ticket: try what it does again, one command at a time "
+        "in the allowed form before you return `blocked`. If it is still refused, report that command as refused, quoted as you "
+        "ran it; never report a command you did not run as refused, and never guess that other tools are denied too.",
+    ]
 
 
 def integrator_prompt(ticket, role, conflicts, touches=None, max_chars=None, budget=None):
@@ -1063,18 +1092,23 @@ def session_dir(project, ticket, attempt):
     return Path(project) / "research" / "sessions" / str(ticket) / str(attempt)
 
 
-def session_env(project, ticket, attempt, touches, harness_root=HARNESS_ROOT, path=None):
-    """The `TICKET_*`, `WAYLINE_*` and `PATH` variables the launch line exports, as strings.
+def session_env(project, ticket, attempt, touches, harness_root=HARNESS_ROOT, path=None, import_path=(), cwd=None):
+    """The `TICKET_*`, `WAYLINE_*` and `PATH` variables the launch line exports, as strings, and `PYTHONPATH` with an import path.
 
     The contract line tells the worker to run `wayline accept`, and the stop guard blocks the
     stop until the file that verb writes exists, so the command has to resolve. The harness
     `bin/` goes first on the worker's `PATH` for that reason: a project need not install the
     command, and a worker cannot reach a different checkout's copy of it by accident.
+
+    `import_path` is the project's import path (`objectives.import_path`: what its measures put on
+    `PYTHONPATH`), each relative entry resolved in `cwd`, the session's worktree, so the worker
+    imports the code it is changing and runs `python3 -m <module>` with no assignment in front,
+    which is the form its `Bash(python3 *)` rule admits (ticket 133).
     """
     run = session_dir(project, ticket, attempt)
     if isinstance(touches, (str, Path)):
         touches = [touches]
-    return {
+    env = {
         "TICKET_TOUCHES": ":".join(with_staged(touches)),
         "TICKET_ACCEPTANCE_FILE": str(run / "acceptance.json"),
         "WAYLINE_PROJECT": str(project),
@@ -1082,6 +1116,24 @@ def session_env(project, ticket, attempt, touches, harness_root=HARNESS_ROOT, pa
         "WAYLINE_RUN": str(run),
         "PATH": _path_with_harness_bin(harness_root, path),
     }
+    if import_path:
+        env[IMPORT_PATH] = _import_path(import_path, cwd if cwd is not None else project)
+    return env
+
+
+# The variable the project's import path goes in (ticket 133).
+IMPORT_PATH = "PYTHONPATH"
+
+
+def _import_path(entries, cwd):
+    """The import path's entries, absolute against `cwd`, ahead of the inherited `PYTHONPATH`, each once."""
+    first = [os.path.normpath(os.path.join(os.path.abspath(str(cwd)), str(entry))) for entry in entries]
+    rest = [entry for entry in os.environ.get(IMPORT_PATH, "").split(os.pathsep) if entry]
+    ordered = []
+    for entry in first + rest:
+        if entry not in ordered:
+            ordered.append(entry)
+    return os.pathsep.join(ordered)
 
 
 def _path_with_harness_bin(harness_root, path=None):

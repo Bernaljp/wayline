@@ -2516,6 +2516,7 @@ class Conductor:
             notes=notes,
             failure=self._last_failure(attempt),
             sections=self._paper_pack(attempt),
+            import_path=objectives.import_path(self.project),
         )
 
     def _paper_pack(self, attempt):
@@ -2575,8 +2576,10 @@ class Conductor:
             settings_path=settings,
             add_dirs=[str(self.harness_root), str(self.project)],
             cwd=attempt.worktree,
+            # The project's import path, so the worker runs its measure's code as `python3 -m <module>` (ticket 133).
             env=worker.session_env(self.project, attempt.id, attempt.number, attempt.ticket["touches"],
-                                   harness_root=self.harness_root),
+                                   harness_root=self.harness_root, import_path=objectives.import_path(self.project),
+                                   cwd=attempt.worktree),
             schema_path=self.harness_root / "schemas" / ((attempt.role.output_schema or "result") + ".json"),
             max_minutes=attempt.tier.max_minutes,
         )

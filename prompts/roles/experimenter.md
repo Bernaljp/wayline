@@ -18,7 +18,10 @@
     ]}
    ```
 
-   Name the interpreter by its absolute path. Paths are relative to the project root. Leave out
+   Name the interpreter by its absolute path. Paths are relative to the project root. A job does
+   not run in your session's environment, so a job whose script imports the project's package
+   names the import path itself: `["/usr/bin/env", "PYTHONPATH=src", "/usr/bin/python3", "-m",
+   "toy.train", "--seed", "1"]`. Leave out
    `devices`, `retry`, and `wallclock_minutes`: the ticket supplies them. A job that runs one of
    the ticket's tools names it instead, `"tool": "octave"` with the arguments as its `command`
    (`["--eval", "run('scripts/model.m')"]`): `wayline job add` writes the tool's absolute path and
