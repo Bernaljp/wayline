@@ -13,12 +13,12 @@ The same night showed it is not setup's alone. The budget cards the owner confir
 
 **Blocked by:** None - can start immediately.
 
-**Status:** ready-for-agent
+**Status:** done
 
 **GitHub:** [#334](https://github.com/Bernaljp/wayline/issues/334) (mirror; the local file is the source)
 
 **Milestone:** after M8 (v1.1.x). **Spec:** Implementation Decision 17 (setup), 3 (the project's git), 5 (the conductor's start); ticket 122's live record.
 
-- [ ] After a setup made only of routed verbs, `wayline run --detach` starts with no git command run by hand.
-- [ ] `init`'s `.gitignore` keeps bytecode out of the tree.
-- [ ] Tests over a temporary project, and `python -m unittest` passes.
+- [x] After a setup made only of routed verbs, `wayline run --detach` starts with no git command run by hand.
+- [x] `init`'s `.gitignore` keeps bytecode out of the tree.
+- [x] Tests over a temporary project, and `python -m unittest` passes.
