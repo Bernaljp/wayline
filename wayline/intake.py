@@ -93,8 +93,8 @@ SPEC_FIELDS = ("intent", "plan", "references", "data", "code", "constraints", "m
 # The fields a goal came with before decision 17; a spec that carries one is told where the goal goes now.
 GOAL_FIELDS = ("goal", "sample", "rationale")
 GOAL_ELSEWHERE = ("intake takes information only, so it records no goal (Implementation Decision 17): a goal is an "
-                  "objective with a measure, recorded with wayline objective add \"<question>\" --measure <file> "
-                  "--sample <artifact>")
+                  "objective with a measure, recorded with wayline objective add \"<question>\" --metric <m> --direction "
+                  "up|down --eval-command \"<command>\" (or --measure <file>), or wayline objective goal <O> on one recorded")
 LIST_FIELDS = ("references", "data", "code", "constraints", "materials", "human_only")
 # The budgets code reads (decision 17; ticket 87): spending one ends the run. `usage_windows` went with GOAL.json.
 BUDGET_FIELDS = ("gpu_hours", "wallclock_hours")
@@ -984,7 +984,8 @@ def intake_command(args, stdin=None):
     print("  autonomy %s   radius %s   fallback %s   ladder %s   human-only %s" % (harness["autonomy"], harness["radius"],
           harness.get("model_fallback") or UNSET_CONSENT, harness.get("ladder_changes") or UNSET_CONSENT,
           ", ".join(harness["human_only"])))
-    print("  objectives and goals: wayline objective add \"<question>\" [--measure <file> --sample <artifact>]")
+    print("  objectives and goals: wayline objective add \"<question>\" [--metric <m> --direction up|down --eval-command "
+          "\"<command>\"], wayline objective goal <O> ...")
     return 0
 
 

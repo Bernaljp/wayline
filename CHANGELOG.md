@@ -58,6 +58,33 @@ lists it read-only, marked with its tag.
   and the dashboard say `paused: the service refused the login`. On the toy's live run every session ended with "401
   Invalid bearer token" and three tickets walked the escalation chain to `needs_human` within a minute; its recorded
   stream is `tests/streams/toy-login-refused.jsonl`.
+- A goal from the conversation (ticket 125; Implementation Decisions 1, 5, and 17). The owner states a goal in words
+  and a session holding only the routed verbs records it, with no file written: `wayline objective add` takes the
+  measure field by field (`--metric`, `--direction`, `--target`, `--split`, `--eval-command`, `--min-seeds`) as well
+  as `--measure <file>`, and the new `wayline objective goal <O>` gives an open objective without a measure its goal,
+  so a question and its number stay one objective (refused for a closed objective or a second measure). With no
+  `--sample` the measure is recorded unchecked (`unchecked: true` in `objectives.json`, said in `OBJECTIVES.md`). The
+  conductor checks it on the first seed artifact a ticket of the objective produces: its goal ticket, or a `code`,
+  `experiment`, or `analysis` ticket serving it with no `goal` (a goal given mid-run has none yet), which becomes its
+  goal ticket (`goal.unchecked_goal_of`). A command that prints the metric there makes the goal checked (`objective`
+  `by: code`) and keep-if-better judges the ticket. One that exits non-zero, is killed, or prints no number takes
+  the measure off and opens one human-only decision ticket (`objectives.send_back`) saying which, with the artifact
+  and the end of the command's output, pausing the goal's other tickets; the ticket is held under it, `blocked` and
+  unintegrated, and the answer reopens it, so its next attempt is judged by keep-if-better when the owner gave the
+  goal a measure again and integrated as any other ticket when not. The `wayline` skill's routing table and setup
+  reference name the new form, and the dashboard's chat may run it. On the toy's live setup (ticket 122) the owner
+  had to write `owner/measure.json` and train a sample by hand, and the goal became a second objective.
+- A worker runs the project's own command form (ticket 133; Implementation Decisions 3, 4, and 7). A worker's session
+  gets the project's import path in its variables: `objectives.import_path` reads the `PYTHONPATH=` entries the
+  measures' `eval_command` assign in front, and `worker.session_env` puts them on `PYTHONPATH`
+  (`worker.IMPORT_PATH_VAR`), each relative entry resolved in the ticket's worktree, so `python3 -m toy.eval` runs
+  under the `Bash(python3 *)` rule where `PYTHONPATH=src python3 ...` matched none and was refused. The conductor reads
+  the path once per attempt and gives the same entries to the integrator's session and to each acceptance rerun
+  (`gates.run_machine_acceptance(import_path=)`, resolved in the worktree or on `main`), so a check that passed for
+  the worker passes at the gate. Each worker's contract says, for the tools its role holds, that the path is set, to
+  run one command per call, to write files with `Write` and `Edit` rather than heredocs or redirections, to try the
+  allowed form before returning `blocked`, and to report a refused command as refused, never guessing at others. A
+  job's `command` keeps its form; the experimenter's protocol shows one naming the path through `/usr/bin/env`.
 
 - Reading the paper with its provenance (ticket 141; Implementation Decision 17). The Paper view's parts and each
   compilation link a reading view, `#/<project>/paper/read`: the current version's title, abstract, and main text
