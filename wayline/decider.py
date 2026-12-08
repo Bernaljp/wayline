@@ -948,7 +948,7 @@ def decide_rest(project, *, harness_root=HARNESS_ROOT, policy=None, fall_back=No
             report["stopped"] = "Fable's weekly window is held until %s and the consent waits: %s" % (held.resets_at, held)
             break
         except gates.UsageLimited as refused:
-            report["stopped"] = "the usage limit refused the launch: %s" % refused
+            report["stopped"] = str(refused)
             break
         say("  " + outcome.line)
         report[outcome.status].append(outcome)

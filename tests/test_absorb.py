@@ -453,7 +453,7 @@ class ConductorFanoutTest(AbsorbTestCase):
         self.assertTrue(report["pass"])
         self.assertEqual(report["consultations"], 0)
         self.assertEqual(len([call for call in self.fake.calls if call.request.role == "consultant"]), 1)
-        self.assertEqual(len([problem for problem in report["problems"] if "usage limit refused the consultant" in problem]), 2)
+        self.assertEqual(len([problem for problem in report["problems"] if "the consultant: the usage limit refused it" in problem]), 2)
 
     def test_questions_past_the_limit_are_not_put_to_the_consultant(self):
         (self.project / "harness.json").write_text(json.dumps({"policy": {"consultant": {"max_questions_per_ticket": 1}}}), encoding="utf-8")

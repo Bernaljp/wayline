@@ -108,12 +108,14 @@ class AGoalTest(ObjectivesTestCase):
         recorded = self.record()["objectives"][0]
         self.assertEqual((recorded["id"], recorded["status"], recorded["measure"]), ("O1", "open", None))
 
-    def test_a_measure_without_a_sample_is_not_taken(self):
+    def test_a_measure_without_a_sample_is_recorded_unchecked(self):
+        """Ticket 125: with no sample yet, the goal stands unchecked until a ticket of it produces an artifact."""
         measure, _ = self.measure()
         objective, result = add_objective(self.project, "Do interaction terms raise the AUROC?", measure=json.loads(measure.read_text()))
-        self.assertEqual(result.kind, "missing")
-        self.assertIn("--sample", result.reason)
-        self.assertIsNone(objective["measure"])
+        self.assertEqual(result.kind, "unchecked")
+        self.assertEqual((objective["measure"]["metric"], objective["measure"]["unchecked"]), ("auroc", True))
+        check(self.record(), load_schema("objectives"), name="objectives.json")
+        self.assertIn("unchecked", self.rendered())
 
     def test_a_command_that_prints_no_number_for_the_metric_is_not_taken(self):
         measure, sample = self.measure(eval_command="echo 'read 1200 rows'; echo done")
@@ -158,6 +160,88 @@ class AGoalTest(ObjectivesTestCase):
         self.assertTrue(result.accepted, result.reason)
         self.assertEqual(self.record()["objectives"][0]["measure"]["metric"], "auroc")
         self.assertEqual([event["measure"] for event in self.objective_events()], [None, "auroc"])
+
+
+class AGoalFromTheConversationTest(ObjectivesTestCase):
+    """Ticket 125: the owner states a goal in words, and a session holding only the routed verbs records it, with no file."""
+
+    EVAL = "%s eval.py {artifact}"
+
+    def fields(self, **changes):
+        self.write("eval.py", EVAL_SCRIPT, root=self.project)
+        stated = {"--metric": "auroc", "--direction": "up", "--target": "0.82", "--split": "held_out",
+                  "--eval-command": self.EVAL % shlex.quote(sys.executable), "--min-seeds": "3"}
+        stated.update(changes)
+        return [word for flag, value in stated.items() if value is not None for word in (flag, value)]
+
+    def test_a_goal_is_given_field_by_field_and_recorded_unchecked_with_no_sample(self):
+        code, out, err = run("objective", "add", "Do pairwise products raise held-out AUROC?", *self.fields(),
+                             "--project", str(self.project))
+        self.assertEqual(code, 0, err)
+        self.assertIn("unchecked", out)
+        recorded = self.record()["objectives"][0]
+        self.assertEqual(recorded["measure"], {
+            "metric": "auroc", "direction": "up", "target": 0.82, "held_out_split": "held_out",
+            "eval_command": self.EVAL % shlex.quote(sys.executable), "baseline": {"value": None, "source": None},
+            "dataset_or_split": None, "min_seeds": 3, "unchecked": True})
+        self.assertEqual(list(self.owner.iterdir()), [], "no file was handed over")
+
+    def test_fields_with_a_sample_are_checked_on_it_at_once(self):
+        sample = self.write("predictions.txt", "0.83\n")
+        code, out, err = run("objective", "add", "Q?", *self.fields(), "--sample", str(sample), "--project", str(self.project))
+        self.assertEqual(code, 0, err)
+        self.assertIn("printed 0.83", out)
+        self.assertNotIn("unchecked", self.record()["objectives"][0]["measure"])
+
+    def test_no_target_is_keep_improving_and_a_field_and_a_file_together_are_refused(self):
+        code, _, err = run("objective", "add", "Q?", *self.fields(**{"--target": None}), "--project", str(self.project))
+        self.assertEqual(code, 0, err)
+        self.assertIsNone(self.record()["objectives"][0]["measure"]["target"])
+        measure, _ = self.measure()
+        code, _, err = run("objective", "add", "Q2?", "--measure", str(measure), "--metric", "auroc", "--project", str(self.project))
+        self.assertEqual(code, 2)
+        self.assertIn("--measure", err)
+        self.assertEqual(len(self.record()["objectives"]), 1)
+
+    def test_an_open_objective_gains_its_goal_and_stays_one_objective(self):
+        run("objective", "add", "Do pairwise products raise held-out AUROC?", "--project", str(self.project))
+        code, out, err = run("objective", "goal", "O1", *self.fields(), "--project", str(self.project))
+        self.assertEqual(code, 0, err)
+        self.assertIn("O1", out)
+        objectives = self.record()["objectives"]
+        self.assertEqual([(objective["id"], objective["measure"]["metric"]) for objective in objectives], [("O1", "auroc")])
+        self.assertTrue(objectives[0]["measure"]["unchecked"])
+        self.assertEqual([event["measure"] for event in self.objective_events()], [None, "auroc"])
+        self.assertIn("unchecked", self.rendered())
+
+    def test_a_goal_on_a_closed_objective_or_a_second_measure_is_refused(self):
+        run("objective", "add", "First?", "--project", str(self.project))
+        run("objective", "goal", "O1", *self.fields(), "--project", str(self.project))
+        code, _, err = run("objective", "goal", "O1", *self.fields(**{"--metric": "loss"}), "--project", str(self.project))
+        self.assertEqual(code, 2)
+        self.assertIn("at most one", err)
+        run("objective", "add", "Second?", "--project", str(self.project))
+        run("objective", "park", "O2", "--project", str(self.project))
+        code, _, err = run("objective", "goal", "O2", *self.fields(), "--project", str(self.project))
+        self.assertEqual(code, 2)
+        self.assertIn("parked", err)
+        self.assertIsNone(self.record()["objectives"][1]["measure"])
+
+    def test_a_goal_with_no_command_changes_nothing_and_says_why(self):
+        run("objective", "add", "First?", "--project", str(self.project))
+        code, _, err = run("objective", "goal", "O1", *self.fields(**{"--eval-command": None}), "--project", str(self.project))
+        self.assertEqual(code, 2)
+        self.assertIn("eval_command", err)
+        self.assertIsNone(self.record()["objectives"][0]["measure"])
+
+    def test_a_goal_whose_sample_prints_no_number_changes_nothing(self):
+        run("objective", "add", "First?", "--project", str(self.project))
+        sample = self.write("predictions.txt", "0.83\n")
+        code, out, err = run("objective", "goal", "O1", *self.fields(**{"--eval-command": "echo done"}), "--sample", str(sample),
+                             "--project", str(self.project))
+        self.assertEqual(code, 2)
+        self.assertIn("no number", err)
+        self.assertIsNone(self.record()["objectives"][0]["measure"])
 
 
 class ChangesTest(ObjectivesTestCase):

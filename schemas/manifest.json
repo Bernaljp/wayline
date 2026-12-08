@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "manifest",
-  "description": "research/manifest.json (Implementation Decisions 6): every artifact a finding may cite, hashed; the ledger refuses a finding whose provenance is not here.",
+  "description": "research/manifest.json (Implementation Decisions 6): every artifact a finding may cite, hashed; the ledger refuses a finding whose provenance is not here. A path a later run changed keeps each run's entry whose bytes stay reachable through its commit (ticket 138).",
   "type": "object",
   "required": ["entries"],
   "additionalProperties": false,
@@ -20,7 +20,8 @@
         "job": {"type": ["string", "null"], "description": "the job id when a job wrote the file"},
         "run_id": {"type": "string", "pattern": "^t[0-9]+-a[0-9]+$", "description": "t<ticket>-a<attempt>, the attempt that produced or registered the file"},
         "ticket": {"type": "integer", "minimum": 1},
-        "ts": {"type": "string"}
+        "ts": {"type": "string"},
+        "commit": {"type": "string", "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$", "description": "the commit of the project's checkout whose file holds these bytes, when git tracks them: a later run's change to the file leaves them readable with `git show <commit>:<path>` (ticket 138)"}
       }
     }
   }

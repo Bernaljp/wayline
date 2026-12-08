@@ -29,8 +29,8 @@ Each run ends with one end notice: the account's first paragraph and "N decided 
 - `checkpoints`: decision tickets notify you as they open and pause only their subgraph; other notices are held for
   your next conversation or the end notice.
 - `autonomous`: the decider answers every decision outside the human-only classes and the irreversible list; you get
-  only the end notice and a notice when the login expires. Your next conversation opens with "Decided for you" and the
-  recommendation to let them stand.
+  only the end notice and a notice when the login expires or the service refuses it. Your next conversation opens
+  with "Decided for you" and the recommendation to let them stand.
 
 The decider never changes the stopping rule or raises a budget, never sets the environment or the plotting library,
 and never makes the code repository public.
@@ -70,5 +70,6 @@ the paper order, compile, plotting, reference, choose, and making the code repos
 
 `wayline status`, `wayline review` (lists what is not yet reviewed), `wayline review all stand --shown <ids>`,
 `wayline review <id> reverse --answer "<text>"`, `wayline pause`, `wayline resume`, `wayline stop`,
+`wayline rerun <id>` (with `--fresh` it also drops the difficulty its failures raised its kind to),
 `wayline run --detach`, `wayline answer <id> "<text>"`, `wayline mark <batch>`, and `wayline switch --fallback <consent>` or
 `wayline switch --ladder <consent>`.

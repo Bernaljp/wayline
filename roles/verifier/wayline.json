@@ -5,7 +5,7 @@
   "applicability_tags": {"kinds": [], "data_types": [], "libraries": [], "venues": []},
   "cost_hint": "medium",
   "fixtures": [],
-  "sha256": "84a4cf8456849b02ffcdd9ab3e4c0389d544b565c91667fa1fe5a5974bf05915",
+  "sha256": "6d03bff94c4b5d0cb81b8634a0ff27df5a6b09a189d7108919d7cc140fcb8df4",
   "may_judge": true,
   "output_schema": "verdict",
   "allowed_tools": [

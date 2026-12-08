@@ -222,7 +222,7 @@ def _policy_value(project, key, fallback):
 # --- running the machine acceptance --------------------------------------------------------------
 
 
-def run_machine_acceptance(commands, cwd, timeout_s):
+def run_machine_acceptance(commands, cwd, timeout_s, import_path=()):
     """Run each Type-A command with `shell=True` in `cwd`; returns one result record each.
 
     A command that outlives `timeout_s` has its whole process group killed and reports exit
@@ -230,11 +230,17 @@ def run_machine_acceptance(commands, cwd, timeout_s):
 
     Python writes no bytecode while the acceptance runs: the conductor runs it on `main` in the project's own
     checkout, and a `__pycache__/` left there is a change outside `research/` that refuses the next `run`.
+
+    `import_path` is the project's import path (`objectives.import_path`), put on `PYTHONPATH` resolved in `cwd`,
+    so the conductor's rerun sees the path the worker's session had (ticket 133). The worker's own `wayline accept`
+    passes none: it inherits the session's.
     """
     # The harness's own `bin/` first, as a worker has it: a criterion that runs `wayline` (every docs ticket's
     # build does) runs this checkout's, not whichever the conductor's PATH found, or none under a unit.
     path = os.pathsep.join([str(HARNESS_ROOT / "bin")] + ([os.environ["PATH"]] if os.environ.get("PATH") else []))
     env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", PATH=path)
+    if import_path:
+        env[worker.IMPORT_PATH_VAR] = worker.import_path_value(import_path, cwd)
     results = []
     for command in commands:
         results.append(run_shell(command, cwd, timeout_s, env=env))
@@ -902,15 +908,17 @@ def _budget(policy, key):
 
 
 def raise_if_refused(envelope, model, what):
-    """Raise `UsageLimited` for a session a usage window stopped without a usable answer (decision 15)."""
+    """Raise `UsageLimited` for a session a usage window stopped without a usable answer (decision 15).
+
+    A session the service refused for its login raises it too (ticket 128): it is launched again, fresh, once a
+    login works, and the conductor's pause on it names the login. The message is `pacing.refusal`'s.
+    """
     if envelope.valid:
         return
     limit = pacing.hit_limit(envelope, worker.stderr_of(envelope), time.time(), model=model)
     if limit is None:
         return
-    window = "Fable's weekly window" if limit.model == pacing.FABLE else "the %s window" % limit.window
-    until = pacing.iso(limit.resets_at) if limit.resets_at is not None else "an unknown time"
-    raise UsageLimited("%s was refused by the usage limit on %s until %s" % (what, window, until), limit)
+    raise UsageLimited("%s: %s" % (what, pacing.refusal(limit)), limit)
 
 
 def _unusable(envelope, code_rule=None, inherited=None, objectives=None, answer_check=None):

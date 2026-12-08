@@ -105,6 +105,10 @@ What M0 and M1 build here, and what they leave to the tickets that extend them:
   negative results, and its branch and worktree stay, renamed `ticket/<id>-a<n>` and `.worktrees/<id>-a<n>`. A
   `done` result is then never fast-forwarded; a `running` one, whose branch reached `main` before its jobs, is
   reverted there. A kept change journals `progress` with `kept: true` once it is on `main`.
+  A goal still unchecked (ticket 125) is checked first on the first seed artifact a ticket of its objective produced
+  (its goal ticket, or a code, experiment, or analysis ticket serving it, which becomes its goal ticket); a command
+  that measured nothing there sends the goal back to the owner and holds the ticket `blocked` under that decision
+  ticket until the answer reopens it.
 - The stopping rule and the budgets (ticket 87, `wayline.stopping`; wave step 6). Code writes each open goal whose
   best kept value reached its target answered; `harness.json`'s `stop_when` is read every wave and ends the run
   `objectives_closed` (or `goal_reached`), and a spent budget ends it `budget_spent`. An empty frontier with an
@@ -259,6 +263,12 @@ RESUME_TIMEOUT = (
 RESUME_LIMIT = (
     "Your session stopped at the subscription's usage limit before it returned its result, and the "
     "window has reset since. Continue the ticket from where you left off, commit on the ticket branch, "
+    "run `wayline accept`, and return the structured result."
+)
+# What a session the service refused for its login after it had begun is told once a login works again (ticket 128).
+RESUME_LOGIN = (
+    "Your session stopped before it returned its result because the service refused the login, and the "
+    "login works again now. Continue the ticket from where you left off, commit on the ticket branch, "
     "run `wayline accept`, and return the structured result."
 )
 # What a fresh Opus session is told when it takes over the work of a Fable session the hold keeps waiting (decision 15):
@@ -718,6 +728,9 @@ class _Attempt:
     # What keep-if-better judged of this attempt (ticket 39), once it has, and whether the change was kept.
     judgment: Optional[goals.Judgment] = None
     kept: bool = False
+    # The project's import path (ticket 133), read once per attempt by `Conductor._import_path`: the prompt's contract,
+    # the session's `PYTHONPATH`, the integrator's, and every acceptance rerun all name the same entries.
+    import_path: Optional[tuple] = None
 
     @property
     def id(self):
@@ -782,6 +795,10 @@ class Conductor:
         self._simulated_fable = False  # `run --simulate-limit fable:<seconds>`: its hold stands until its own reset
         # The wave `/usage` was last read for before it launched Fable work (decision 15): once a wave at most.
         self._usage_wave = None
+        # Whether the last `/usage` read the windows, which only a login the service accepts is told (ticket 128), and the
+        # wave the pause on a refused login last read it for: once a wave at most.
+        self._usage_ok = None
+        self._login_wave = None
         # What was last said of `/usage` giving no reading and of verdicts waiting on the hold, so a week-long hold says each once.
         self._usage_trouble = None
         self._said_waiting = None
@@ -1901,7 +1918,7 @@ class Conductor:
                 return
             if isinstance(report["waits"], gates.UsageLimited):
                 self._pause(report["waits"].limit, what)
-                self.say("  %s: the usage limit refused it; it is launched again once the window allows" % what)
+                self.say("  %s: %s; it is launched again then" % (what, pacing.refusal(report["waits"].limit)))
                 return
             if report["stopped"]:
                 self._amendments_tried.add(identifier)
@@ -2429,7 +2446,7 @@ class Conductor:
             if limit is not None and limit.signal != pacing.EVENT_SIGNAL:  # a rejected event paused the run as it was read
                 self._pause(limit, "ticket %d's worker" % attempt.id, written)
             limited = limit is not None and not attempt.envelope.valid
-            outcome = self._wait_out(attempt) if limited else self._advance(attempt)
+            outcome = self._wait_out(attempt, limit) if limited else self._advance(attempt)
         except (ValueError, OSError) as failure:  # a launch, a ticket file, or a git step
             self._fail(attempt, str(failure), "needs_human")
         finally:
@@ -2505,6 +2522,12 @@ class Conductor:
             ", stepping down one rung from %s" % attempt.stepped_from if attempt.stepped_from else "",
             ", falling back from %s" % attempt.fallback_from if attempt.fallback_from else ""))
 
+    def _import_path(self, attempt):
+        """The project's import path for this attempt (`objectives.import_path`), read on first use and kept (ticket 133)."""
+        if attempt.import_path is None:
+            attempt.import_path = objectives.import_path(self.project)
+        return attempt.import_path
+
     def _prompt(self, attempt, notes=()):
         """The prompt of decision 3; a locator resolves in the worktree first, then in the project."""
         return worker.assemble_prompt(
@@ -2518,6 +2541,7 @@ class Conductor:
             notes=notes,
             failure=self._last_failure(attempt),
             sections=self._paper_pack(attempt),
+            import_path=self._import_path(attempt),
         )
 
     def _paper_pack(self, attempt):
@@ -2577,8 +2601,10 @@ class Conductor:
             settings_path=settings,
             add_dirs=[str(self.harness_root), str(self.project)],
             cwd=attempt.worktree,
+            # The project's import path, so the worker runs its measure's code as `python3 -m <module>` (ticket 133).
             env=worker.session_env(self.project, attempt.id, attempt.number, attempt.ticket["touches"],
-                                   harness_root=self.harness_root),
+                                   harness_root=self.harness_root, import_path=self._import_path(attempt),
+                                   cwd=attempt.worktree),
             schema_path=self.harness_root / "schemas" / ((attempt.role.output_schema or "result") + ".json"),
             max_minutes=attempt.tier.max_minutes,
         )
@@ -2893,8 +2919,8 @@ class Conductor:
         `objectives.json` that cannot be read judges nothing, with the reason: an integration never ends on a record
         it could not read.
         """
-        if not ticket.get("goal"):
-            return None, "the ticket names no goal"
+        if not ticket.get("goal") and not (ticket.get("objectives") and ticket.get("kind") in goals.ARTIFACT_KINDS):
+            return None, "the ticket names no goal"  # nor serves a goal it could check (`goals.unchecked_goal_of`)
         try:
             records = objectives.read_objectives(self.project)
         except objectives.ObjectivesUnreadable as failure:
@@ -2906,11 +2932,13 @@ class Conductor:
         return self._goal_of(ticket)[1] is None
 
     def _keep_if_better(self, attempt, root, outputs, fail):
-        """The `Judgment` of this attempt's seeds under `root`; None when it is no goal ticket; `failed` once `fail` ran.
+        """The `Judgment` of this attempt's seeds under `root`; None when it is not judged; `failed` when it ends here.
 
-        An attempt judged already (in flight, or before a restart, from its judgment record) is not
-        measured again. A measurement that failed, and one with fewer seeds than the policy asks for,
-        fail the ticket through `fail(reason)`.
+        None: the ticket is no goal ticket, or it serves a goal still unchecked without naming it and wrote no artifact.
+        `failed`: `fail(reason)` ran (a measurement that failed, or fewer seeds than the policy asks for), or the ticket is
+        held under a decision ticket because its goal's first check measured nothing (ticket 125). An attempt judged
+        already (in flight, or before a restart, from its judgment record) is not measured again. A goal still
+        unchecked is checked on the first seed artifact before every artifact is measured (`_check_goal_on_first_artifact`).
         """
         goal, skip = self._goal_of(attempt.ticket)
         if skip is not None:
@@ -2928,6 +2956,11 @@ class Conductor:
             values, artifacts = saved.values, None
         else:
             artifacts = goals.seed_artifacts(outputs, root)
+            if objectives.is_unchecked(goal["measure"]):
+                if not artifacts and not attempt.ticket.get("goal"):
+                    return None  # it serves the goal without naming it, and wrote nothing the goal could be checked on
+                if artifacts and not self._check_goal_on_first_artifact(attempt, goal, artifacts[0]):
+                    return "failed"  # held under the decision ticket that sent the goal back
             try:
                 values = goals.evaluate(goal["measure"], artifacts, self.project, self._timeout())
             except goals.GoalError as failure:
@@ -2951,6 +2984,65 @@ class Conductor:
         self.ledger.write_json(self._judgment_record(attempt.id, attempt.number), record)
         attempt.judgment = judgment
         return judgment
+
+    def _check_goal_on_first_artifact(self, attempt, goal, artifact):
+        """Check a goal still unchecked on the first seed artifact this attempt produced (ticket 125); True when it stands.
+
+        A ticket that serves the goal without naming it is named its goal ticket first (`goal` in its file), since its
+        artifact is what measures the goal. A command that printed the metric there makes the goal checked, journaled
+        `by: code`. One that exited non-zero, was killed, or printed no number sends the goal back to the owner
+        (`objectives.send_back`, which takes the measure off) and holds the ticket under that decision ticket (`_hold_for_goal`).
+        """
+        if not attempt.ticket.get("goal"):
+            fields, body = self._ticket(attempt.id)
+            tickets.write_ticket(self.ledger, dict(fields, goal=goal["id"]), body)
+            attempt.ticket = dict(attempt.ticket, goal=goal["id"])
+            self.say("  ticket %d serves %s, whose goal is unchecked: it is that goal's ticket now" % (attempt.id, goal["id"]))
+        try:
+            goals.evaluate(goal["measure"], [artifact], self.project, self._timeout())
+        except goals.GoalError as failure:
+            report = objectives.send_back(self.project, goal["id"], attempt.id, attempt.number, failure.kind, failure.artifact,
+                                          failure.tail, str(failure), notify=self.notify)
+            self._hold_for_goal(attempt.id, report["ticket"], goal["id"])
+            self.say("  ticket %d: %s's unchecked goal measured nothing on its first artifact (%s); decision ticket %d asks "
+                     "the owner, and the ticket is held under it" % (attempt.id, goal["id"], failure, report["ticket"]))
+            return False
+        objectives.checked_on_artifact(self.project, goal["id"])
+        self._tail()
+        self.say("  ticket %d: %s's goal is checked: its command printed `%s` on %s" % (
+            attempt.id, goal["id"], goal["measure"]["metric"], artifact))
+        return True
+
+    def _hold_for_goal(self, identifier, decision, goal):
+        """Hold a ticket whose goal was sent back: `blocked` by the decision ticket, its branch and worktree kept, not integrated.
+
+        The answer reopens it (`_answered_goal_check`), and its next attempt starts from the branch it left.
+        """
+        fields, body = self._ticket(identifier)
+        blocked_by = sorted(set(fields.get("blocked_by") or []) | {decision})
+        tickets.write_ticket(self.ledger, dict(fields, status="blocked", blocked_by=blocked_by), body)
+        self.ledger.append_event(TICKET_BLOCKED, {"ticket": identifier, "path": "the goal of %s, sent back to the owner in "
+                                                  "decision ticket %d" % (goal, decision)}, ticket=identifier)
+        self._tail()
+
+    def _answered_goal_check(self, fields):
+        """Reopen the ticket an answered goal check held (ticket 125), once, while it is still blocked by that decision ticket.
+
+        Its next attempt is judged by keep-if-better when the owner gave the goal a measure again, and integrated as any
+        other ticket when the goal keeps none (`goals.goal_for`).
+        """
+        held = objectives.sent_back_ticket(fields.get("origin"))
+        if held is None:
+            return
+        try:
+            ticket, body = self._ticket(held)
+        except ConductorError:
+            return
+        if ticket["status"] != "blocked" or fields["id"] not in (ticket.get("blocked_by") or []):
+            return
+        self.ledger.append_event(TICKET_RERUN, {"ticket": held, "by": "code"}, ticket=held)
+        tickets.write_ticket(self.ledger, dict(ticket, status="open"), body)
+        self.say("  ticket %d is open again: decision ticket %d answered its goal's check" % (held, fields["id"]))
 
     def _read_judgment(self, attempt):
         try:
@@ -3088,6 +3180,8 @@ class Conductor:
                 self.say("  ticket %d: %s is undone on main already; nothing to revert" % (attempt.id, span))
                 return None
             self._git(self.project, "commit", "-q", "-m", REVERT_MESSAGE % (attempt.id, span))
+            # The entries its integration gave the files it changed go with the change (ticket 138).
+            _provenance().drop_reverted_run(self.ledger, span, goals.run_id(attempt.id, attempt.number))
         self.say("  ticket %d: reverted %s on main; the branch %s keeps the change" % (attempt.id, span, BRANCH % attempt.id))
         return None
 
@@ -3370,7 +3464,7 @@ class Conductor:
                                             fall_back=falls_back, say=self.say)
         except gates.UsageLimited as refused:
             self._pause(refused.limit, what)
-            self.say("  %s: the usage limit refused it; the writer's own choices stand" % what)
+            self.say("  %s: %s; the writer's own choices stand" % (what, pacing.refusal(refused.limit)))
         except (gates.FableHeld, ValueError, OSError) as failure:
             self.say("  %s: none was picked (%s); the writer's own choices stand" % (what, failure))
 
@@ -4026,6 +4120,10 @@ class Conductor:
                 self.project, requested, origin_ticket=attempt.id, origin_prefix="ticket %d attempt %d" % (attempt.id, attempt.number),
                 proposed_by="worker:%d" % attempt.id, policy=self.policy, harness_root=self.harness_root,
                 wave_cap=self._proposal_cap, notify=self.notify)
+        except gates.UsageLimited as refused:  # a refused dedup judge pauses the run rather than failing anything
+            self._pause(refused.limit, "the dedup judge")
+            self.say("  %s; the proposals it judged are not admitted" % refused)
+            return
         except (ValueError, OSError) as failure:
             self.say("  ticket %d proposed ticket(s) that could not be admitted: %s" % (attempt.id, failure))
             return
@@ -4146,7 +4244,12 @@ class Conductor:
     # --- pacing and the pause (decision 5, wave step 8) ---
 
     def _read_usage(self):
-        """The `/usage` reading of `run` start, through the launcher seam; a failure is said, never raised."""
+        """The `/usage` reading of `run` start, through the launcher seam; a failure is said, never raised.
+
+        `_usage_ok` keeps whether it read the windows: `/usage` asks the service for them and takes no turn, and a
+        login the service refuses is told none (ticket 128), so a reading is also the word that the login works.
+        """
+        self._usage_ok = False
         try:
             text = worker.usage()
         except (worker.LaunchError, OSError) as failure:
@@ -4158,6 +4261,7 @@ class Conductor:
             if text is not None:
                 self._usage_says("/usage printed none of the windows; pacing waits for the workers' rate_limit_event")
             return
+        self._usage_ok = True
         self._usage_trouble = None
         for name in pacing.READINGS:
             self.windows.record(name, getattr(usage, name), usage.resets.get(name), now)
@@ -4249,13 +4353,17 @@ class Conductor:
                                  model=attempt.request.model if attempt.request is not None else None)
         return limit, reference
 
-    def _wait_out(self, attempt):
-        """A session a usage limit stopped: journal its result, then resume it after the reset rather than fail it.
+    def _wait_out(self, attempt, limit):
+        """A session `limit` stopped: journal its result, then resume it after the reset rather than fail it.
 
         The resume is journaled `ticket_resumed` with `worker_died`, the reason decision 2 gives the
         resume of an interrupted session by its id (or the relaunch of one that never started), and
         like it spends no gate. A launch the limit refused before its first turn holds nothing to
-        resume, so it is relaunched in the same attempt instead, never resumed (decision 15).
+        resume, so it is relaunched in the same attempt instead, never resumed (decision 15). A session
+        the service refused for its login (`limit.login`, ticket 128) is waited out the same way until a
+        login works again: relaunched when it was refused before its first turn, and resumed, keeping
+        its work and spending no escalation step, when it had already answered or was itself a resume,
+        told that the login was refused and works again (`RESUME_LOGIN`).
         """
         if not attempt.result_journaled:
             self._journal_result(attempt)
@@ -4267,10 +4375,11 @@ class Conductor:
             self.flight[attempt.id] = attempt
             started = self._start_wanted(attempt)
             if started != FALLEN_BACK:  # a fresh session on Opus took its place, which `_fall_back_session` said
-                self.say("  ticket %d: the usage limit refused its session before its first turn; relaunching it%s"
-                         % (attempt.id, "" if started else self._waits_for(attempt)))
+                self.say("  ticket %d's session before its first turn: %s; relaunching it%s"
+                         % (attempt.id, pacing.refusal(limit), "" if started else self._waits_for(attempt)))
             return "session"
-        self._died(attempt, replay.Session(kind), RESUME_LIMIT, "its session stopped at the usage limit")
+        self._died(attempt, replay.Session(kind), RESUME_LOGIN if limit.login else RESUME_LIMIT,
+                   "its session stopped (%s)" % pacing.refusal(limit))
         return "session"
 
     def _keep_session(self, attempt, label):
@@ -4300,9 +4409,14 @@ class Conductor:
         A limit on Fable's weekly window pauses nothing: it begins the hold on Fable launches (`_hold`).
         `written` is when the session that met the limit last wrote its stream, which a restart may carry long after.
         """
+        if limit.login:
+            self._pause_on_login(source)
+            return
         if limit.model == pacing.FABLE:
             self._hold(limit, source, written)
             return
+        if pacing.login_pause(self.view.pause):
+            return  # the pause on the refused login already holds every launch, and lasts until a login works
         now = self.clock()
         resets = pacing.resets_at(limit, self.windows, now)
         if resets <= now:
@@ -4316,10 +4430,49 @@ class Conductor:
         self.say("  %s hit the usage limit (%s, %s window); paused until %s: running workers finish, nothing that needs a model starts"
                  % (source, limit.signal, limit.window, payload["resets_at"]))
 
+    def _pause_on_login(self, source):
+        """Journal `paused` with `reason: login` for a session the service refused for its login, and ask the owner once (ticket 128).
+
+        Nothing resets it: it lasts until a login works again (`_unpause_at_reset`). Running workers finish, nothing
+        that needs a model starts, nothing is failed, and the refused session waits: relaunched when it was refused
+        before its first turn (decision 15), resumed when it had begun (`_wait_out`). The owner is asked by the tick's
+        own `human_only` login ticket (`tick.open_login_ticket`), which notifies as it opens: one ticket asks at a time,
+        so one refusal sends one notice whichever of the conductor and the tick sees it first. A pause on the login
+        that already stands journals nothing.
+        """
+        if pacing.login_pause(self.view.pause):
+            return
+        now = self.clock()
+        self.ledger.append_event(PAUSED, {"reason": pacing.LOGIN})
+        self._tail()
+        self.say("  %s: %s; paused: running workers finish, nothing that needs a model starts, and nothing is failed. %s"
+                 % (source, pacing.refusal(pacing.Limit(pacing.LOGIN)), worker.sign_in_again()))
+        days = (self.policy.get("tick") or {}).get("login_warning_days", tick.LOGIN_WARNING_DAYS)
+        try:
+            tick.open_login_ticket(self.project, self.ledger, self.notify, now, tick.LoginState(tick.REFUSED), days,
+                                   self.say, by="conductor", since=now)
+        except (ValueError, OSError) as failure:  # the pause stands either way; the tick asks at its next run
+            self.say("  the login ticket could not be opened: %s" % failure)
+
+    def _login_works(self):
+        """Whether a login works again: `/usage`, read once a wave, read the windows, which it asks the service for at no turn."""
+        if self._login_wave != self.number:
+            self._login_wave = self.number
+            self._read_usage()
+        return bool(self._usage_ok)
+
     def _unpause_at_reset(self):
-        """`unpaused` once the window a pause or the hold waits for has reset; one whose reset cannot be read ends now."""
+        """`unpaused` once the window a pause or the hold waits for has reset; one whose reset cannot be read ends now.
+
+        The pause on a refused login has no reset: it ends once `/usage` reads the windows again (ticket 128).
+        """
         pause, hold = self.view.pause, self.view.hold
-        if pause is not None and not self._resets_later(pause):
+        if pacing.login_pause(pause):
+            if self._login_works():
+                self.ledger.append_event(UNPAUSED, {})
+                self._tail()
+                self.say("  the login works again (/usage read the windows); unpaused")
+        elif pause is not None and not self._resets_later(pause):
             self.ledger.append_event(UNPAUSED, {})
             self._tail()
             self.say("  the %s window reset (%s); unpaused" % (pause.get("window") or "unknown", pause.get("resets_at")))
@@ -4546,6 +4699,7 @@ class Conductor:
                 self.say("  ticket %d answered by the %s: %s" % (ticket["id"], known.get("decided_by"), known.get("answer")))
                 self._answered_ask(ticket["id"], known)
                 self._answered_frontier(ticket, known)
+                self._answered_goal_check(ticket)
                 placed = placed or concerns.concern_of(ticket.get("origin")) is not None
                 changes = changes or objective_changes.is_changes_ticket(ticket.get("origin"))
         if changes:
@@ -4599,10 +4753,12 @@ class Conductor:
             self._set_status(identifier, "parked")
             self.say("  ticket %d cancelled by %s; it is parked" % (identifier, by))
         else:
-            self.ledger.append_event(TICKET_RERUN, {"ticket": identifier, "by": by}, ticket=identifier)
+            fresh = identifier in self.view.fresh_reruns
+            self.ledger.append_event(TICKET_RERUN, dict({"ticket": identifier, "by": by}, **({"fresh": True} if fresh else {})),
+                                     ticket=identifier)
             ticket, body = self._ticket(identifier)
             tickets.write_ticket(self.ledger, dict(ticket, status="open"), tickets.retire_answer(body))
-            self.say("  ticket %d rerun by %s; it is open for a new attempt" % (identifier, by))
+            self.say("  ticket %d rerun by %s%s; it is open for a new attempt" % (identifier, by, ", fresh" if fresh else ""))
 
     def _place_staged(self, attempt):
         """What the worker could only stage under `.wayline-staged/` put under `.claude/` and committed on the ticket's branch.
@@ -4630,7 +4786,8 @@ class Conductor:
         if where == "worktree" and Path(cwd) == Path(attempt.worktree):
             self._place_staged(attempt)
         commands = tickets.machine_acceptance(attempt.ticket)
-        results = gates.run_machine_acceptance(commands, cwd, self._timeout())
+        # The import path the worker's session had, resolved in `cwd`, so a check that passed for the worker passes here (ticket 133).
+        results = gates.run_machine_acceptance(commands, cwd, self._timeout(), import_path=self._import_path(attempt))
         if where == "worktree":
             results = (list(results) + self._sections_check(attempt) + self._lint_check(attempt) + self._numbers_check(attempt)
                        + self._references_check(attempt) + self._methods_check(attempt) + self._verification_check(attempt)
@@ -4719,7 +4876,7 @@ class Conductor:
             return []
         classes = self.classifier(_provenance().result_sentences(result))
         lint = _provenance().lint_result(self.project, result, classes, code_root=attempt.worktree,
-                                               run_id="t%d-a%d" % (attempt.id, attempt.number))
+                                               run_id=goals.run_id(attempt.id, attempt.number))
         lines = ["%s (%s): %s%s; %s" % (problem["problem"], problem["passage"], problem["sentence"],
                                         " tag `%s`" % problem["tag"] if problem["tag"] else "", problem["detail"])
                  for problem in lint.problems]
@@ -4731,7 +4888,7 @@ class Conductor:
         """The numbers check (decision 17; ticket 90) over the result's findings as one acceptance result; none without a finding.
 
         Every number in a finding must match a value at its sentence's `res` locators, read in the ticket's worktree and
-        then the project, a tag naming another run only while the manifest still holds that run's file at its path. Each
+        then the project, a tag naming another run against that run's bytes (`provenance.run_reader`, ticket 138). Each
         sentence code cannot match goes to a fresh verifier through `self.numbers_verifier`; a failing verdict sends the
         worker back with the sentence. A verifier launches only when every other verdict would (pacing `normal` and no
         hold on launches); otherwise the sentences are listed, never failed.
@@ -4740,9 +4897,8 @@ class Conductor:
         if not findings:
             return []
         from wayline import provenance  # the provenance module pulls in the gates and the report
-        runs = {entry.get("path"): entry.get("run_id") for entry in provenance.read_manifest(self.ledger).get("entries", [])}
         outcome = numbers.check(findings, numbers.reader(attempt.worktree, self.project), numbers.spec_parameters(self.project),
-                                runs=runs, own_run="t%d-a%d" % (attempt.id, attempt.number))
+                                own_run=goals.run_id(attempt.id, attempt.number), read_run=provenance.run_reader(self.project))
         if outcome.unmatched and (self.action != schedule.NORMAL or self._holds_launches()):
             judged = numbers.Judged(outcome, [(sentence, None, "the run holds its verdicts now, so no verifier was launched")
                                               for sentence in outcome.unmatched])
@@ -4949,6 +5105,8 @@ class Conductor:
             base = self._head(self.project)
             merge = self._git(self.project, "merge", "--ff-only", BRANCH % attempt.id, ok=None)
             commit = attempt.commit = self._head(self.project) if merge.returncode == 0 else None
+            if commit is not None and commit != base:
+                self._follow_manifest(attempt, base, commit)
         if commit is not None and attempt.result.get("status") == "running" and self._goal_ticket(attempt.ticket):
             # Its jobs are judged after this fast-forward, and a discard reverts `base..commit` (ticket 39).
             self.ledger.write_json(self._integration_record(attempt.id, attempt.number), {"base": base, "commit": commit})
@@ -4971,6 +5129,19 @@ class Conductor:
         self.say("  integrated %s into main as %s%s" % (BRANCH % attempt.id, commit[:12],
                                                         " (resolved by the integrator)" if resolved_by == INTEGRATOR else ""))
         return "done"
+
+    def _follow_manifest(self, attempt, base, commit):
+        """A file the fast-forward changed that the manifest registers for an earlier run gains this attempt's entry, the
+        earlier run's bytes staying reachable through their commit (ticket 138): a `res` tag resolves against the run it
+        names. A manifest that cannot be followed is said and leaves the integration standing."""
+        try:
+            followed = _provenance().follow_integration(self.ledger, base, commit, goals.run_id(attempt.id, attempt.number), attempt.id)
+        except (ValueError, OSError) as failure:
+            self.say("  ticket %d: the manifest could not follow the files it changed: %s" % (attempt.id, failure))
+            return
+        if followed:
+            self.say("  ticket %d changed %s, which an earlier run registered: the manifest keeps both runs' bytes"
+                     % (attempt.id, ", ".join(entry["path"] for entry in followed)))
 
     def _rebase(self, attempt):
         """`git rebase main` in the worktree: None when it is clean, else the `_Conflict`, with no rebase left in progress.
@@ -5059,7 +5230,8 @@ class Conductor:
             prompt = worker.integrator_prompt(attempt.ticket, role, conflict.markers, touches=touches,
                                               max_chars=tier.context_chars,
                                               budget={"max_turns": tier.max_turns, "max_minutes": tier.max_minutes})
-            env = worker.session_env(self.project, attempt.id, attempt.number, touches, harness_root=self.harness_root)
+            env = worker.session_env(self.project, attempt.id, attempt.number, touches, harness_root=self.harness_root,
+                                     import_path=self._import_path(attempt), cwd=attempt.worktree)
             env.update(WAYLINE_RUN=str(run_dir), TICKET_ACCEPTANCE_FILE=str(run_dir / "acceptance.json"),
                        GIT_EDITOR="true")  # `git rebase --continue` opens no editor in a session with no terminal
             request = worker.LaunchRequest(
@@ -5084,11 +5256,11 @@ class Conductor:
                 try:
                     aside = self._set_aside(run_dir)
                 except OSError as failure:  # its one launch stays spent, and the rebase after it fails the ticket as it would
-                    told = ("was refused by the usage limit, and its session could not be set aside to be launched again (%s)"
-                            % failure)
+                    told = ("was refused (%s), and its session could not be set aside to be launched again (%s)"
+                            % (pacing.refusal(limit), failure))
                 else:
-                    self.say("  ticket %d: the usage limit refused the integrator; its session is kept in %s, and it is "
-                             "launched again, never resumed, once the window allows" % (attempt.id, aside.name))
+                    self.say("  ticket %d's integrator: %s; its session is kept in %s, and it is launched again, never "
+                             "resumed, then" % (attempt.id, pacing.refusal(limit), aside.name))
                     return None
             else:
                 session = "session `%s` on %s" % (envelope.session_id or "unknown", envelope.model or tier.model)
@@ -5296,7 +5468,7 @@ class Conductor:
         """A passage's or finding's `res` tags of the attempt's own run name files the linter took from its worktree, which
         its branch carried to `main`: manifest each under this run, the one the tag names, as the run that wrote it."""
         provenance = _provenance()
-        own = "t%d-a%d" % (attempt.id, attempt.number)
+        own = goals.run_id(attempt.id, attempt.number)
         for sentence in provenance.sentences(str(text or "")):
             for found in sentence.tags:
                 kind, parts = provenance.parse_tag(found)
@@ -5334,7 +5506,7 @@ class Conductor:
         path = self.project / artifact
         if Path(artifact).is_absolute() or ".." in Path(artifact).parts or not _inside(path, self.project) or not path.is_file():
             return "provenance %r cites %s, which is neither in manifest.json nor a file in the project" % (provenance, artifact)
-        provenance_module.register_artifact(self.ledger, artifact, None, "t%d-a%d" % (attempt.id, attempt.number), attempt.id)
+        provenance_module.register_artifact(self.ledger, artifact, None, goals.run_id(attempt.id, attempt.number), attempt.id)
         return None
 
     # --- the decider (decision 10; ticket 31) ---
@@ -5427,7 +5599,7 @@ class Conductor:
             return None, False
         except gates.UsageLimited as refused:
             self._pause(refused.limit, what)
-            self.say("  %s: the usage limit refused it; it is launched again once the window allows" % what)
+            self.say("  %s: %s; it is launched again then" % (what, pacing.refusal(refused.limit)))
             return None, True
         except (ValueError, OSError) as failure:
             return decider.Outcome(None, "failed", why=str(failure)), False
@@ -5582,6 +5754,19 @@ class Conductor:
                      % ", ".join(str(identifier) for identifier in waiting))
         self._said_waiting = waiting
 
+    def _pinned_for(self, ticket):
+        """What a ticket's verdicts are told about the `res` tags of its findings and passages whose files a later run
+        changed: which bytes each pins and the commit to read them at (`provenance.pinned_note`, ticket 138)."""
+        provenance = _provenance()
+        try:
+            manifest = provenance.read_manifest(self.ledger)
+            texts = [provenance.finding_text(finding, manifest) for finding in provenance.read_findings(self.ledger)
+                     if finding.get("ticket") == ticket]
+            texts += [item.get("text") for item in sections.read_passages(self.ledger) if item.get("ticket") == ticket]
+        except (OSError, ValueError):
+            return None
+        return provenance.pinned_note(self.project, texts, manifest)
+
     def _verdicts_on_fable(self, entry):
         """Whether any verdict a done ticket earned runs on Fable: its verifier's tier for the author names Fable."""
         return any(gates.verifies_on_fable(self.policy, ask.author_model) for ask in entry.asks)
@@ -5604,7 +5789,8 @@ class Conductor:
                 fall_back = fall_back or on_fable
             try:
                 verdict = gates.verdict_for(ask, project=self.project, harness_root=self.harness_root,
-                                            policy=self.policy, ledger=self.ledger, fall_back=fall_back)
+                                            policy=self.policy, ledger=self.ledger, fall_back=fall_back,
+                                            told=self._pinned_for(entry.ticket))
             except gates.FableHeld:
                 # The hold on Fable's weekly window waits under the consent: nothing was launched, and the rest stays queued.
                 self.verdicts.append(_Queued(entry.ticket, entry.attempt, entry.asks[index:]))
@@ -5615,8 +5801,8 @@ class Conductor:
                 # A closed window, not a verdict: what is left of the ticket's verdicts stays queued, to be launched again.
                 self._pause(refused.limit, "ticket %d's %s verdict" % (entry.ticket, ask.verdict_type))
                 self.verdicts.append(_Queued(entry.ticket, entry.attempt, entry.asks[index:]))
-                self.say("  ticket %d: the usage limit refused its %s verdict; it stays queued and is launched again, never resumed"
-                         % (entry.ticket, ask.verdict_type))
+                self.say("  ticket %d's %s verdict: %s; it stays queued and is launched again, never resumed"
+                         % (entry.ticket, ask.verdict_type, pacing.refusal(refused.limit)))
                 return
             except (ValueError, OSError) as failure:
                 # A verdict nobody could take is not a verdict against the ticket. It keeps the
@@ -5669,6 +5855,10 @@ class Conductor:
                 self.project, verdict.proposals, origin_ticket=ticket,
                 origin_prefix="ticket %d's %s verdict" % (ticket, ask.verdict_type), proposed_by="verifier",
                 policy=self.policy, harness_root=self.harness_root, wave_cap=self._proposal_cap, notify=self.notify)
+        except gates.UsageLimited as refused:  # a refused dedup judge pauses the run rather than failing anything
+            self._pause(refused.limit, "the dedup judge")
+            self.say("  %s; the proposals it judged are not admitted" % refused)
+            return
         except (ValueError, OSError) as failure:
             self.say("  ticket %d's %s verdict proposed ticket(s) that could not be admitted: %s" % (ticket, ask.verdict_type, failure))
             return
@@ -5798,11 +5988,15 @@ class Conductor:
 
         A `pinned_difficulty` wins, whatever the run raised. Otherwise the ticket's own difficulty, moved up by
         every raise the run journaled for its kind (`difficulty_raised` from that level); never past the top level.
-        A tier up no longer moves the level (decision 16): it counts rungs, and `_effective_rung` is where it lands.
+        A ticket last rerun `--fresh` (ticket 128) is not moved by its kind's raises. A tier up no longer moves the
+        level (decision 16): it counts rungs, and `_effective_rung` is where it lands.
         """
         pinned = fields.get("pinned_difficulty")
         if pinned is not None:
             return pinned
+        known = self.view.tickets.get(fields["id"])
+        if known is not None and known.fresh:
+            return min(fields["difficulty"], self._max_tier())
         difficulty, raised, seen = fields["difficulty"], self.view.raised.get(fields["kind"]) or {}, set()
         while difficulty in raised and difficulty not in seen:
             seen.add(difficulty)
@@ -6182,7 +6376,7 @@ class Conductor:
             return None
         except gates.UsageLimited as refused:
             self._pause(refused.limit, what)
-            self.say("  %s: the usage limit refused it; it is launched again once the window allows" % what)
+            self.say("  %s: %s; it is launched again then" % (what, pacing.refusal(refused.limit)))
             return None
         except (ValueError, OSError) as failure:
             return failure
@@ -6383,7 +6577,7 @@ class Conductor:
             return
         except gates.UsageLimited as refused:
             self._pause(refused.limit, what)
-            self.say("  %s: the usage limit refused it; it is launched again once the window allows" % what)
+            self.say("  %s: %s; it is launched again then" % (what, pacing.refusal(refused.limit)))
             return
         except (ValueError, OSError) as failure:
             self.say("  %s failed, and the feedback it read waits for the owner: %s" % (what, failure))

@@ -59,11 +59,11 @@ from wayline.tickets import machine_acceptance
 
 __all__ = [
     "LaunchRequest", "Envelope", "RateLimitEvent", "Window", "Started", "Parsed", "Patch", "LaunchError",
-    "launch", "resume", "pid_alive", "terminate", "usage", "auth_status", "simulate_limit", "simulated_limit", "take_answered_refusals", "simulate_failure", "simulated_failure", "StreamTail", "backend", "build_argv", "spelled_argv", "parse_stream", "read_envelope",
+    "launch", "resume", "pid_alive", "terminate", "usage", "usage_reading", "UsageReading", "login_refused", "auth_status", "simulate_limit", "simulated_limit", "take_answered_refusals", "simulate_failure", "simulated_failure", "StreamTail", "backend", "build_argv", "spelled_argv", "parse_stream", "read_envelope",
     "launches_on", "fall_back", "stderr_tail", "stderr_of",
-    "NO_LEGACY_REMAP", "NO_BYTECODE", "MAX_OUTPUT_TOKENS", "OUTPUT_TOKENS", "NOT_SERVED_STATUS", "same_model", "model_ran", "ran_as_asked", "not_served",
-    "session_dir", "session_env", "STAGED", "staged_path", "with_staged", "place_staged", "use_fake", "ClaudeCli", "FakeLauncher", "CLAUDE_CLI", "FAKE",
-    "describe_windows", "launch_verb", "MODEL_ALIASES", "EFFORTS", "setup_token", "setup_token_command", "login_command", "auth_status_command",
+    "NO_LEGACY_REMAP", "NO_BYTECODE", "IMPORT_PATH_VAR", "MAX_OUTPUT_TOKENS", "OUTPUT_TOKENS", "NOT_SERVED_STATUS", "same_model", "model_ran", "ran_as_asked", "not_served",
+    "session_dir", "session_env", "import_path_value", "STAGED", "staged_path", "with_staged", "place_staged", "use_fake", "ClaudeCli", "FakeLauncher", "CLAUDE_CLI", "FAKE",
+    "describe_windows", "launch_verb", "MODEL_ALIASES", "EFFORTS", "setup_token", "setup_token_command", "login_command", "sign_in_again", "auth_status_command",
     "Role", "RoleError", "Prompt", "Pack", "read_role", "assemble_prompt", "integrator_prompt", "read_locator", "CONSULT_MAX", "SCOUT_MAX", "SEARCH_MAX", "has_scout",
     "schema_bullets", "schema_section", "protocol_for",
 ]
@@ -85,6 +85,12 @@ NO_MCP_ARGV = ("--strict-mcp-config", "--mcp-config", '{"mcpServers": {}}')
 # decision 5; research-notes/02 launch 4. The MCP flags too: `/usage` starts the owner's servers as a session does.
 USAGE_ARGV = ("-p", "/usage", "--output-format", "json", "--no-session-persistence", *NO_MCP_ARGV)
 USAGE_TIMEOUT_S = 60
+# What the CLI's own debug log of that `/usage` says when the service refused its login (ticket 128). `/usage` takes no
+# turn and its JSON result stays `is_error: false` with no `api_error_status` on a refused token, but the requests it
+# makes to the service log their 401: recorded with Claude Code 2.1.339 for a made-up `CLAUDE_CODE_OAUTH_TOKEN`
+# ("OAuth 401: keeping the user-supplied CLAUDE_CODE_OAUTH_TOKEN", "fetch failed (auth 401)", "Request failed with
+# status code 401", "Fetch failed (http_401)"), none of them for a working login. Nothing else of the log is read.
+_DEBUG_REFUSED_RE = re.compile(r"OAuth 40[13]\b|\(auth 40[13]\)|status code 40[13]\b|http_40[13]\b")
 AUTH_STATUS_ARGV = ("auth", "status", "--json")  # decision 7, the tick's login check; research-notes/02: exit 0 when logged in
 AUTH_STATUS_TIMEOUT_S = 30
 PROC = Path("/proc")  # where a pid's environment says which session it belongs to
@@ -98,6 +104,8 @@ EFFORTS = ("low", "medium", "high", "xhigh", "max")
 # remap off, and a name the subscription does not serve then fails for free with the 404 below.
 NO_LEGACY_REMAP = "CLAUDE_CODE_DISABLE_LEGACY_MODEL_REMAP"
 NO_BYTECODE = "PYTHONDONTWRITEBYTECODE"
+# The variable a worker's session gets the project's import path in, which its acceptance runs with too (ticket 133).
+IMPORT_PATH_VAR = "PYTHONPATH"
 # The CLI stops an answer at 64000 output tokens unless told otherwise, and a planner at `xhigh` cutting a graph
 # of small tickets wrote one past it (the M6 demo, ticket 47). Fable and Opus accept 128000. A session pays only
 # for what it writes, so every launch may answer up to that; an owner who set the variable keeps theirs.
@@ -623,7 +631,7 @@ class Prompt:
 
 
 def assemble_prompt(ticket, role, roots=(), max_chars=None, budget=None, consult_max=CONSULT_MAX, notes=(), failure=None,
-                    sections="", scout_max=SCOUT_MAX, search_max=SEARCH_MAX):
+                    sections="", scout_max=SCOUT_MAX, search_max=SEARCH_MAX, import_path=()):
     """The worker's prompt, assembled in the order of decision 3.
 
     One `/wayline-<skill>` line per assigned skill, the body of every skill after the first
@@ -639,6 +647,7 @@ def assemble_prompt(ticket, role, roots=(), max_chars=None, budget=None, consult
     sentences, and the owner's passages in full; decision 17), set after the planner's pack. `scout_max` is
     `policy.scout.calls_per_ticket`, restated in the contract of a role whose tools hold `wayline scout` (ticket 98);
     `search_max` is `policy.scout.searches_per_ticket`, restated with the search in a `lit` ticket's contract (ticket 99).
+    `import_path` is the project's import path the launch puts on `PYTHONPATH` (`session_env`), named in the contract (ticket 133).
     """
     pack = _context_section(ticket.get("context_pack") or [], roots, max_chars)
     skills = _skill_section(ticket.get("skills") or [], roots, max_chars)
@@ -654,7 +663,7 @@ def assemble_prompt(ticket, role, roots=(), max_chars=None, budget=None, consult
         protocol_for(role.protocol, role.output_schema or "result"),
         _result_section(ticket, role),
         _contract_section(ticket, consult_max, scout_max if has_scout(role) else None,
-                          search_max if has_scout(role) and ticket.get("kind") == tickets.LIT else None),
+                          search_max if has_scout(role) and ticket.get("kind") == tickets.LIT else None, import_path, role),
     ]
     text = "\n\n".join(part.strip("\n") for part in parts if part.strip()) + "\n"
     return Prompt(text, pack.chars, pack.cut or skills.cut, pack.dropped + skills.dropped,
@@ -906,7 +915,7 @@ def has_scout(role):
     return any(str(rule).startswith("Bash(wayline scout") for rule in getattr(role, "allowed_tools", None) or [])
 
 
-def _contract_section(ticket, consult_max, scout_max=None, search_max=None):
+def _contract_section(ticket, consult_max, scout_max=None, search_max=None, import_path=(), role=None):
     return "\n".join([
         "# The contract",
         "",
@@ -931,7 +940,55 @@ def _contract_section(ticket, consult_max, scout_max=None, search_max=None):
         "- Search the literature with `wayline scout search \"<query>\"`, or `wayline scout search --citing <identifier>` for the "
         "works citing a seed, at most %d searches in this ticket: always live, it lists each work once with the identifier to "
         "check it by, and files nothing, so scout a work before you cite it." % search_max,
-    ] if search_max is not None else []))
+    ] if search_max is not None else []) + _command_lines(import_path, role))
+
+
+def _spelled(tools):
+    """`A`, `A` and `B`, or `A`, `B`, and `C`, each in backticks."""
+    quoted = ["`%s`" % tool for tool in tools]
+    return quoted[0] if len(quoted) == 1 else " and ".join(quoted) if len(quoted) == 2 else ", ".join(quoted[:-1]) + ", and " + quoted[-1]
+
+
+def _command_lines(import_path=(), role=None):
+    """How to run a command under the permission rules, and how to report one they refused (ticket 133).
+
+    Under `dontAsk` a rule such as `Bash(python3 *)` admits a command that starts with its words and
+    nothing else: an assignment in front matches no rule, and a compound command is refused when any part
+    of it matches none. Workers on the toy's live run copied the measure's `PYTHONPATH=src python3 ...`, were
+    refused once, and returned `blocked` naming tools they never tried. Each line goes only to a role that
+    holds the tools it names: a role without `Write` is never told to write with it, nor one without a
+    `python` rule told how to run the project's code.
+    """
+    allowed = [str(rule) for rule in (getattr(role, "allowed_tools", None) or [])]
+    denied = {str(rule) for rule in (getattr(role, "disallowed_tools", None) or [])}
+    held = [tool for tool in ("Write", "Edit", "Grep", "Glob", "Read") if tool in allowed and tool not in denied]
+    shell = "Bash" not in denied and any(rule.startswith("Bash(") for rule in allowed)
+    if not shell:
+        return []
+    lines = []
+    if import_path and any(rule.startswith(("Bash(python", "Bash(/usr/bin/python")) for rule in allowed):
+        shown = ":".join(str(entry) for entry in import_path)
+        lines.append(
+            "- Your session's `PYTHONPATH` already names `%s`, the project's import path from its measure, so run the project's "
+            "code as `python3 -m <module> ...` with nothing in front: `PYTHONPATH=%s python3 ...` matches no rule and is refused. "
+            "A job does not run in your session, so a job's `command` that imports the project names the path itself, as the "
+            "measure does." % (shown, shown))
+    lines.append(
+        "- One command per Bash call, in a form your allowed rules name, run from the worktree root: a command with an "
+        "assignment in front matches no rule, and a compound command (`&&`, `;`, `|`, a `cd` first, a heredoc) is refused "
+        "whole when any part of it matches none.")
+    writing = [tool for tool in ("Write", "Edit") if tool in held]
+    if writing:
+        lines.append("- Write and change files with %s, never with `cat >`, `echo >`, a heredoc, or a redirection%s."
+                     % (_spelled(writing), "; `Write` makes the directories it needs" if "Write" in writing else ""))
+    searching = [tool for tool in ("Grep", "Glob", "Read") if tool in held]
+    if searching:
+        lines.append("- Search and read with %s, not with shell `grep`, `find`, or `echo`." % _spelled(searching))
+    lines.append(
+        "- A refused command is refused, not the end of the ticket: try what it does again, one command at a time "
+        "in the allowed form before you return `blocked`. If it is still refused, report that command as refused, quoted as "
+        "you ran it; never report a command you did not run as refused, and never guess that other tools are denied too.")
+    return lines
 
 
 def integrator_prompt(ticket, role, conflicts, touches=None, max_chars=None, budget=None):
@@ -1063,18 +1120,23 @@ def session_dir(project, ticket, attempt):
     return Path(project) / "research" / "sessions" / str(ticket) / str(attempt)
 
 
-def session_env(project, ticket, attempt, touches, harness_root=HARNESS_ROOT, path=None):
-    """The `TICKET_*`, `WAYLINE_*` and `PATH` variables the launch line exports, as strings.
+def session_env(project, ticket, attempt, touches, harness_root=HARNESS_ROOT, path=None, import_path=(), cwd=None):
+    """The `TICKET_*`, `WAYLINE_*` and `PATH` variables the launch line exports, as strings, and `PYTHONPATH` with an import path.
 
     The contract line tells the worker to run `wayline accept`, and the stop guard blocks the
     stop until the file that verb writes exists, so the command has to resolve. The harness
     `bin/` goes first on the worker's `PATH` for that reason: a project need not install the
     command, and a worker cannot reach a different checkout's copy of it by accident.
+
+    `import_path` is the project's import path (`objectives.import_path`: what its measures put on
+    `PYTHONPATH`), each relative entry resolved in `cwd`, the session's worktree, so the worker
+    imports the code it is changing and runs `python3 -m <module>` with no assignment in front,
+    which is the form its `Bash(python3 *)` rule admits (ticket 133).
     """
     run = session_dir(project, ticket, attempt)
     if isinstance(touches, (str, Path)):
         touches = [touches]
-    return {
+    env = {
         "TICKET_TOUCHES": ":".join(with_staged(touches)),
         "TICKET_ACCEPTANCE_FILE": str(run / "acceptance.json"),
         "WAYLINE_PROJECT": str(project),
@@ -1082,6 +1144,24 @@ def session_env(project, ticket, attempt, touches, harness_root=HARNESS_ROOT, pa
         "WAYLINE_RUN": str(run),
         "PATH": _path_with_harness_bin(harness_root, path),
     }
+    if import_path:
+        env[IMPORT_PATH_VAR] = import_path_value(import_path, cwd if cwd is not None else project)
+    return env
+
+
+def import_path_value(entries, cwd):
+    """The value of `PYTHONPATH` for an import path: its entries absolute against `cwd`, ahead of the inherited value, each once.
+
+    The worker's session and every run of its acceptance (the worker's own `wayline accept`, and the conductor's
+    rerun in the worktree, after the rebase, and on `main`) get the entries resolved in the checkout they run in.
+    """
+    first = [os.path.normpath(os.path.join(os.path.abspath(str(cwd)), str(entry))) for entry in entries]
+    rest = [entry for entry in os.environ.get(IMPORT_PATH_VAR, "").split(os.pathsep) if entry]
+    ordered = []
+    for entry in first + rest:
+        if entry not in ordered:
+            ordered.append(entry)
+    return os.pathsep.join(ordered)
 
 
 def _path_with_harness_bin(harness_root, path=None):
@@ -1477,6 +1557,9 @@ class StreamTail:
         return self
 
 
+_NO_OUTPUT = "the result carries no structured_output"
+
+
 def _envelope_from(parsed, stream_path, schema_path, exit_code, errors):
     errors = list(errors)
     result = parsed.result
@@ -1492,7 +1575,7 @@ def _envelope_from(parsed, stream_path, schema_path, exit_code, errors):
             errors.append("the result is error_max_structured_output_retries: the worker never returned an output the schema accepts")
         elif schema_path is not None:
             if "structured_output" not in result:
-                errors.append("the result carries no structured_output (subtype %s); the worker stopped without returning it" % subtype)
+                errors.append("%s (subtype %s); the worker stopped without returning it" % (_NO_OUTPUT, subtype))
             elif not isinstance(result["structured_output"], dict):
                 errors.append("structured_output is not an object (got %s)" % type(result["structured_output"]).__name__)
             else:
@@ -1503,7 +1586,7 @@ def _envelope_from(parsed, stream_path, schema_path, exit_code, errors):
                     structured_output = result["structured_output"]
     is_error = result is None or bool(result.get("is_error")) or (schema_path is not None and structured_output is None)
     result = result or {}
-    return Envelope(
+    envelope = Envelope(
         session_id=parsed.session_id or (result.get("session_id") if isinstance(result.get("session_id"), str) else None),
         model=parsed.model,
         structured_output=structured_output,
@@ -1525,6 +1608,13 @@ def _envelope_from(parsed, stream_path, schema_path, exit_code, errors):
         # A turn shows as an assistant message of the session's own model, or, where a stream holds none, as output tokens.
         answered=parsed.answered or bool(_integer((result.get("usage") if isinstance(result.get("usage"), dict) else {}).get("output_tokens"))),
     )
+    if pacing.refused_login(envelope, " ".join(errors)):
+        # A refused login is not a worker that stopped without its output (ticket 128): say which it was.
+        said = (envelope.result_text or "").strip()
+        envelope.errors = ["the service refused the login%s%s" % (
+            " (api_error_status %d)" % envelope.api_error_status if envelope.api_error_status is not None else "",
+            ": " + said if said else "")] + [item for item in errors if not item.startswith(_NO_OUTPUT)]
+    return envelope
 
 
 def _integer(value):
@@ -1559,6 +1649,13 @@ def setup_token_command():
 def login_command():
     """How the tick names the command that signs the owner in again when it asks them to."""
     return "%s auth login" % ClaudeCli.executable
+
+
+def sign_in_again():
+    """What the owner does when the service refused the login (ticket 128): sign in again, or write a new token for the units."""
+    from wayline.project import home  # the project module imports the launcher's neighbours; only this line needs it
+    return ("Sign in again with `%s`, or write a new token from `%s` into %s; a unit that loaded the old token (the "
+            "conductor, the dashboard) keeps it until it is restarted." % (login_command(), setup_token_command(), home() / "env"))
 
 
 def auth_status_command():
@@ -1640,6 +1737,33 @@ class ClaudeCli:
         if not isinstance(text, str):
             raise LaunchError("%s -p /usage printed no result text (exit %d)" % (self.executable, done.returncode))
         return text
+
+    def usage_reading(self, timeout=USAGE_TIMEOUT_S):
+        """`/usage` as `usage` runs it, with the evidence of a refused login beside its text (ticket 128): a `UsageReading`.
+
+        The CLI writes its debug log for the call to a private temporary file (`--debug-file`), which is read for the
+        refusal's lines (`login_refused`) and removed at once; no line of it is kept or said. `text` is None when the
+        call printed no result text. Raises `LaunchError` when the executable cannot be run.
+        """
+        executable = self._executable()
+        environment = dict(os.environ)
+        environment.pop("CLAUDE_CODE_RETRY_WATCHDOG", None)
+        folder = Path(tempfile.mkdtemp(prefix="wayline-usage-"))
+        try:
+            done = subprocess.run([executable, *USAGE_ARGV, "--debug-file", str(folder / "debug.txt")],
+                                  stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout, env=environment)
+            log = (folder / "debug.txt").read_text(encoding="utf-8", errors="replace") if (folder / "debug.txt").is_file() else ""
+        except (OSError, subprocess.SubprocessError) as failure:
+            raise LaunchError("%s -p /usage did not run: %s" % (self.executable, failure))
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+        try:
+            message = json.loads(done.stdout)
+        except ValueError:
+            message = None
+        message = message if isinstance(message, dict) else {}
+        text = message.get("result") if isinstance(message.get("result"), str) else None
+        return UsageReading(text, login_refused(message, log))
 
     def auth_status(self, timeout=AUTH_STATUS_TIMEOUT_S):
         """`claude auth status --json` (decision 7, the tick's login check): a local command, no model call.
@@ -1858,6 +1982,7 @@ class FakeLauncher:
             self._loaded = None
             self._next_pid = 100000
             self.usage_text = None
+            self.usage_refused = False  # whether the scripted `/usage` carries the evidence of a refused login (ticket 128)
             self.auth = None
 
     def usage(self):
@@ -1865,6 +1990,10 @@ class FakeLauncher:
         if isinstance(self.usage_text, BaseException):
             raise self.usage_text
         return self.usage_text
+
+    def usage_reading(self):
+        """The scripted `/usage` text and `usage_refused`, the evidence of a refused login, as a `UsageReading`."""
+        return UsageReading(self.usage(), bool(self.usage_refused))
 
     def auth_status(self):
         """The scripted `claude auth status` (`auth`, shaped as `ClaudeCli.auth_status` returns it), None when unscripted; an exception put there is raised."""
@@ -2210,6 +2339,33 @@ def usage():
 def auth_status():
     """Whether the login works, as `claude auth status` says, through the selected backend (decision 7, the tick)."""
     return backend().auth_status()
+
+
+@dataclass(frozen=True)
+class UsageReading:
+    """What `/usage` printed (`text`, None when nothing) and whether the service refused the login it ran on (ticket 128)."""
+
+    text: Optional[str]
+    refused: bool
+
+
+def usage_reading():
+    """`/usage` with the evidence of a refused login, through the selected backend (decision 7, the tick's login check)."""
+    return backend().usage_reading()
+
+
+def login_refused(result, debug_log=""):
+    """Whether a `/usage` call shows the service refused its login: evidence only, never a missing window line.
+
+    `result` is the JSON result it printed: `is_error` with `api_error_status` 401 or 403, or "Failed to authenticate".
+    `debug_log` is the CLI's debug log of the call, whose requests to the service log their 401 (`_DEBUG_REFUSED_RE`).
+    Text that is empty, reworded, or a network failure is no evidence, and reads as no reading.
+    """
+    result = result if isinstance(result, dict) else {}
+    if result.get("is_error") and (result.get("api_error_status") in pacing.LOGIN_STATUSES
+                                   or "failed to authenticate" in str(result.get("result") or "").lower()):
+        return True
+    return bool(_DEBUG_REFUSED_RE.search(debug_log or ""))
 
 
 # --- the simulated limit (decision 5; M1's demo) ----------------------------------------------------

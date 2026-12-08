@@ -46,7 +46,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from wayline import HARNESS_ROOT, backends_off
-from wayline.provenance import RUN_ID_RE, read_manifest, sha256_of
+from wayline.provenance import RUN_ID_RE, read_manifest, run_entry, sha256_of
 
 __all__ = [
     "CHECK_IDS", "CHECKS", "ARTISTS_SCRIPT", "MIXED_DATA_MARKER", "ToolMissing", "PngError", "Tools",
@@ -1493,7 +1493,7 @@ def check_provenance(context):
     inputs = context.final.get("inputs") or []
     if not inputs:
         return check_outcome("provenance", False, "final.inputs is empty: nothing traces the figure to a run")
-    manifest = {entry["path"]: entry for entry in read_manifest(context.project).get("entries", [])}
+    manifest = read_manifest(context.project)
     problems = []
     for entry in inputs:
         relative, digest, run_id = entry.get("path"), entry.get("sha256"), entry.get("run_id")
@@ -1505,7 +1505,9 @@ def check_provenance(context):
             problems.append("%s does not match its sha256" % relative)
         if not RUN_ID_RE.match(run_id or ""):
             problems.append("%s names run %r, not t<ticket>-a<attempt>" % (relative, run_id))
-        manifested = manifest.get(Path(relative).as_posix())
+        # The entry of the run it names: a file a later integration changed has one per run (ticket 138).
+        manifested = run_entry(manifest, run_id, Path(relative).as_posix()) or next(
+            (item for item in reversed(manifest.get("entries", [])) if item.get("path") == Path(relative).as_posix()), None)
         if manifested is None:
             problems.append("%s is not in research/manifest.json" % relative)
         elif manifested.get("sha256") != digest or manifested.get("run_id") != run_id:

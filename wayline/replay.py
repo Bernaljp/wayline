@@ -183,6 +183,9 @@ class TicketView:
     # (decision 16). None while no tier up was journaled, or while the journal is older than the rung ladder and
     # its launches carry no `rung`, which the conductor counts by tier ups instead.
     rung_floor: Optional[int] = None
+    # Whether the last rerun was `--fresh` (ticket 128): the ticket launches at its own difficulty level, whatever the run
+    # raised its kind to, since the failures that raised it may be ones no work was done in (a refused login before 128).
+    fresh: bool = False
 
     @property
     def step(self):
@@ -338,6 +341,7 @@ class View:
     switched: Optional[dict] = None
     cancels: dict = field(default_factory=dict)
     reruns: dict = field(default_factory=dict)
+    fresh_reruns: set = field(default_factory=set)  # the reruns asked `--fresh` that no `ticket_rerun` took yet
     answers: dict = field(default_factory=dict)
     asks: dict = field(default_factory=dict)
     # The rungs whose model the subscription refused (decision 16, ticket 63): `{ticket: {rung, opened}}` for every
@@ -403,6 +407,8 @@ class View:
             self.failures, self.raised, self.replan_at = {}, {}, None
         elif name == PAUSED:
             stands = {key: payload.get(key) for key in ("resets_at", "window", "utilization")}
+            if payload.get("reason") is not None:  # `login`: the service refused a session's login (ticket 128)
+                stands["reason"] = payload["reason"]
             if payload.get("model") == FABLE:
                 self._move_asks(self.hold, stands, event.get("ts"))
                 self.hold = stands
@@ -443,7 +449,10 @@ class View:
             self.cancels.pop(identifier, None)
         elif name == TICKET_RERUN and identifier is not None:
             self.reruns.pop(identifier, None)
+            self.fresh_reruns.discard(identifier)
             self.answers.pop(identifier, None)
+            if payload.get("fresh"):  # its failures no longer count toward raising its kind
+                self.failures = {key: level for key, level in self.failures.items() if key[0] != identifier}
         elif name == TICKET_DONE and identifier is not None:
             self.verdicts.pop(identifier, None)
         elif name == VERDICT and identifier is not None:
@@ -497,6 +506,7 @@ class View:
                 ticket.rung_floor = max(ticket.rung_floor or 0, failed.rung + 1)
         elif name == TICKET_RERUN:
             ticket.steps, ticket.failure, ticket.rung_floor = [], None, None
+            ticket.fresh = bool(payload.get("fresh"))
 
     def _control(self, payload, identifier):
         command = payload.get("command")
@@ -520,6 +530,8 @@ class View:
             self.cancels[target] = payload.get("by")
         elif command == "rerun" and target is not None:
             self.reruns[target] = payload.get("by")
+            if args.get("fresh"):
+                self.fresh_reruns.add(target)
         elif command == "autonomy" and args.get("autonomy"):
             self.autonomy = args["autonomy"]
         elif command == "model_fallback" and args.get("model_fallback") in CONSENTS and self.run is not None and not self.run["ended"]:

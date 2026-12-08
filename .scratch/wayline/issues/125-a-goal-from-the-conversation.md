@@ -11,14 +11,14 @@ On the toy's live setup (ticket 122, `docs/verification/m8.md`), the session rec
 
 **Blocked by:** None - can start immediately. It touches the objectives module, the verb table, and `skills/wayline/`.
 
-**Status:** ready-for-agent
+**Status:** done
 
 **GitHub:** [#332](https://github.com/Bernaljp/wayline/issues/332) (mirror; the local file is the source)
 
 **Milestone:** after M8 (v1.1.x). **Spec:** Implementation Decision 17 (objectives, goals, and measures; talking with the project), 1 (the verb table); ticket 122's live record.
 
-- [ ] An objective's goal can be recorded from a session holding only the routed verbs, with no file written by anyone.
-- [ ] An open objective gains a goal without a second objective being made.
-- [ ] A goal recorded without a sample is checked on the objective's first artifact, and a failed check reaches the owner.
-- [ ] The setup reference and the routing table name the new form; the verb table changes in the same commit.
-- [ ] Tests over a temporary project, and `python -m unittest` passes.
+- [x] An objective's goal can be recorded from a session holding only the routed verbs, with no file written by anyone.
+- [x] An open objective gains a goal without a second objective being made.
+- [x] A goal recorded without a sample is checked on the objective's first artifact, and a failed check reaches the owner.
+- [x] The setup reference and the routing table name the new form; the verb table changes in the same commit.
+- [x] Tests over a temporary project, and `python -m unittest` passes.

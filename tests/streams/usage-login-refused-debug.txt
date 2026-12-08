@@ -1,0 +1,7 @@
+2026-12-08T08:10:47.531Z [ERROR] OAuth 401: keeping the user-supplied CLAUDE_CODE_OAUTH_TOKEN instead of adopting the stored credential. Mint a fresh token with `claude setup-token` and restart with it, or unset the variable and run /login.
+2026-12-08T08:10:47.532Z [DEBUG] Remote settings: Fetch attempt failed (http_401)
+2026-12-08T08:10:47.533Z [DEBUG] Remote settings: Fetch failed (http_401) and no cached settings
+2026-12-08T08:10:47.564Z [DEBUG] Policy limits: fetch failed (auth 401) from api.anthropic.com — Request failed with status code 401
+2026-12-08T08:10:48.690Z [ERROR] OAuth 401: keeping the user-supplied CLAUDE_CODE_OAUTH_TOKEN instead of adopting the stored credential. Mint a fresh token with `claude setup-token` and restart with it, or unset the variable and run /login.
+2026-12-08T08:10:48.888Z [DEBUG] [Bootstrap] Fetch failed: 401
+2026-12-08T08:10:48.889Z [ERROR] [Bootstrap] fetch failed: AxiosError: Request failed with status code 401

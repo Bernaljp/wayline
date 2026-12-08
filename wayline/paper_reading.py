@@ -213,6 +213,7 @@ class _Context:
         self.events = self._events()
         self.manifest = self._guard("manifest.json", lambda: provenance.read_manifest(self.book), {"entries": []})
         self.manifested = {(entry.get("run_id"), entry.get("path")) for entry in self.manifest.get("entries", [])}
+        self.run_read = provenance.run_reader(project, manifest=self.manifest)  # a run's bytes at a path, read once
         self.classes = provenance.read_claims_cache(self.book)
         self.resolver = self._guard("manifest.json", lambda: provenance._Resolver(project), None)
         if self.resolver is not None:
@@ -446,11 +447,13 @@ class _Context:
             ticket = _RUN_TICKET.match(run)
             found.update(run=run, ticket=int(ticket.group(1)) if ticket else None, path=path, locator=locator)
             if (run, path) in self.manifested:
-                text = self.read_file(path)
+                # The run's bytes, never a later run's file at the same path (ticket 138); the viewer opens the file only
+                # while it still holds them.
+                text = self.run_read(run, path)
                 if text is not None:
                     found["values"] = numbers.values_at(text, path, locator) or []
                     found["held"] = held_at(text, path, locator)
-                    found["open"] = path
+                    found["open"] = path if self.read_file(path) == text else None
         elif kind == "code":
             path = parts["path"] if parts["path"].startswith(provenance.CODE_DIR + "/") else "%s/%s" % (provenance.CODE_DIR, parts["path"])
             text = self.read_file(path)

@@ -107,7 +107,7 @@ What the owner says or hands over, the rule you follow, and the verbs you run. T
 | starts a project, or hands over what they have at setup (the procedure is setup.md) | record | `wayline intake`, `wayline absorb`, `wayline position` |
 | hands over a file of their own writing | record | `wayline document add <file> --kind inherited`, `wayline document deconstruct <id>`, `wayline document move <passage> <section>`, `wayline document repeats` |
 | hands over a reference after setup, or one the scout could not resolve | record | `wayline reference <slug> <doi>`, `wayline reference` |
-| states a question the research should answer, or a quantitative goal | record | `wayline objective add "<question>"` |
+| states a question the research should answer, or a quantitative goal (its measure field by field, with no file) | record | `wayline objective add "<question>"`, `wayline objective goal <O>` |
 | answers, parks, drops, reframes, or reopens an objective | record | `wayline objective answer <O> "<answer>"`, `wayline objective park <O>`, `wayline objective drop <O>`, `wayline objective reframe <O> "<question>"`, `wayline objective reopen <O>` |
 | wants a new line of work that needs a claim, once the spec is confirmed | record | `wayline specify --amend <O>`, `wayline specify confirm --amend <O>`, `wayline specify revise --amend <O> "<change>"` |
 | answers the grill's questions at setup | record | `wayline grill`, `wayline grill ask "<question>"`, `wayline grill answer <Q> "<answer>"`, `wayline grill term "<term>" "<definition>"`, `wayline grill --decide-rest` |

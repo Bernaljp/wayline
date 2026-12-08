@@ -79,11 +79,22 @@ What the owner wants answered is recorded as it is said, each as a command of it
 wayline objective add "Do pairwise products raise held-out AUROC on the synthetic set?" --project .
 ```
 
-A quantitative goal carries its measure in a file and a sample artifact to check it on
-(`wayline objective add "<question>" --measure measure.json --sample <artifact>`): the verb runs its
-`eval_command` on the sample, and a command that prints no number records the objective without a measure and says
-why. Tell the owner the reason and what they would have to give for the goal to stand. Never invent a goal, a
-metric, or a baseline number.
+A quantitative goal is recorded from the owner's words, field by field, with no file written by anyone. On a
+question already recorded, give that objective its goal, so the question and its number stay one objective:
+
+```bash
+wayline objective goal O1 --metric auroc --direction up --target 0.82 --split held_out --eval-command "python src/toy/eval.py {artifact}" --project .
+```
+
+A goal stated with its question is one command (`wayline objective add "<question>" --metric <m> --direction
+up|down --eval-command "<command>"`); `--target` (left out: keep improving), `--split`, and `--min-seeds` are given
+when the owner says them, and a measure the owner handed over as a file goes in as `--measure <file>`. With no sample
+artifact the goal is recorded unchecked, and code runs its command on the first artifact a ticket of it produces; a
+command that fails there or prints no number sends the goal back to the owner as a decision ticket. When the owner points at
+a sample artifact, add `--sample <artifact>`: the command runs on it now, and one that prints no number keeps the
+objective without a measure and says why. Tell the owner the reason and what they would have to give for the goal to
+stand. Never invent a goal, a metric, a command, or a baseline number: a goal with no command yet is an objective
+without a measure, said so.
 
 Then build the dossiers for the references with `wayline absorb --project .`.
 

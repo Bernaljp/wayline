@@ -664,9 +664,15 @@ def _reader(project, worktree, outputs):
 def moved_numbers(project, worktree, findings, outputs):
     """`[{finding, sentence, numbers}]`: each sentence of `findings` with a number that matched a value of the run and
     matches none of the re-run's (`outputs`, project-relative, read in `worktree`)."""
-    from wayline import numbers
-    before = numbers.check(findings, numbers.reader(project))
-    after = numbers.check(findings, _reader(project, worktree, outputs))
+    from wayline import numbers, provenance
+    # Before: what the run itself registered, each finding's provenance read as the run it was filed against, never a
+    # later run's file at the same path (ticket 138). After: the re-run's outputs, and the runs' bytes for the rest.
+    earlier = provenance.run_reader(project)
+    cited = lambda finding: provenance.finding_runs(finding, earlier.manifest)
+    fresh, outputs_read = numbers.reader(worktree), {_plain(path) for path in outputs}
+    rerun = lambda run, path: fresh(path) if _plain(path) in outputs_read else earlier(run, path)
+    before = numbers.check(findings, numbers.reader(project), read_run=earlier, cited_runs=cited)
+    after = numbers.check(findings, _reader(project, worktree, outputs), read_run=rerun, cited_runs=cited)
     found = []
     for was, now in zip(before.sentences, after.sentences):
         gone = [number for number in now.unmatched if number not in was.unmatched]

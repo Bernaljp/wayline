@@ -47,7 +47,7 @@ import json
 import re
 from pathlib import Path
 
-from wayline import HARNESS_ROOT, decider, scout, worker
+from wayline import HARNESS_ROOT, decider, gates, scout, worker
 from wayline.decisions import PROPOSALS, parked_proposals
 from wayline.ledger import DECISION, PROPOSAL_ADMITTED, PROPOSAL_PARKED, Ledger
 from wayline.project import policy_for, read_harness
@@ -220,6 +220,7 @@ def _judge_duplicate(project, proposal, candidate, policy, harness_root):
         schema_path=str(root / "schemas" / (DEDUP_SCHEMA + ".json")), max_minutes=DEDUP_MAX_MINUTES,
     )
     envelope = worker.launch(request)
+    gates.raise_if_refused(envelope, model, "the dedup judge on %r" % proposal.get("title"))  # the run pauses (ticket 128)
     if not envelope.valid or not envelope.structured_output:
         raise ProposalsError("the dedup judge on %r could not be taken: %s"
                              % (proposal.get("title"), "; ".join(envelope.errors) if envelope.errors else "no usable answer"))

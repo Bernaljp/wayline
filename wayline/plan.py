@@ -1329,7 +1329,7 @@ def _decide(project, identifier, harness_root, policy, fall_back, notify, say):
         except gates.FableHeld as held:
             return "the decider waits for Fable's weekly window (until %s)" % held.resets_at
         except gates.UsageLimited as refused:
-            return "the usage limit refused the decider: %s" % refused
+            return str(refused)
         return outcome.line
     return "decision ticket %d is not the decider's to take now" % identifier
 
@@ -1422,7 +1422,7 @@ def plan(project, *, replan=False, split=None, harness_root=HARNESS_ROOT, policy
         except gates.FableHeld as held:
             report["stopped"] = "Fable's weekly window is held until %s and the consent waits: %s" % (held.resets_at, held)
         except gates.UsageLimited as refused:
-            report["stopped"] = "the usage limit refused a session: %s" % refused
+            report["stopped"] = str(refused)
         except (gates.GateError, worker.LaunchError, worker.RoleError, registry.RegistryError, TicketError, ProjectError) as failure:
             report["stopped"] = str(failure)
         else:
