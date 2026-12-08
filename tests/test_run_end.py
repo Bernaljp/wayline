@@ -23,6 +23,7 @@ from wayline import project as projects
 from wayline import drawings, gates, provenance, run_end, tick, tickets, worker
 from wayline.conductor import Conductor
 from wayline.ledger import Ledger
+from wayline.worker import Envelope
 from wayline.objectives import add_objective, change_objective
 
 R1 = "Do the products raise the AUROC?"
@@ -262,6 +263,59 @@ class FrontierEmptyTest(GatesRunCase):
         self.assertLess(kill, end)
         self.assertTrue(results[-1].ended)
         self.assertEqual([event for event, _, _ in self.recorder.sent], ["run_ended"], "one end notice, after the gates")
+
+    def gate_calls(self, marker):
+        return [call for call in self.calls if call.request.role == "verifier" and marker in call.request.prompt]
+
+    def test_a_kill_argument_nobody_could_take_is_said_and_passed_over(self):
+        """Ticket 129: a gate whose session fails is passed over, as when the gates ran in the wave, and the run ends."""
+        def respond(request, message):
+            if "- subject: the report " in request.prompt:
+                return Envelope(subtype="error_max_structured_output_retries", is_error=True)
+            return verdict()
+        self.conduct(verifier=respond)
+        self.assertEqual(self.ended(), ["frontier_empty"])
+        self.assertEqual(len(self.gate_calls("- subject: the report ")), 2, "the memo's launch and its one resume, then no more")
+        self.assertIn("the kill argument on REPORT.md could not be taken", self.conductor.out.getvalue())
+
+    def test_a_claim_verdict_nobody_could_take_is_said_and_passed_over(self):
+        def respond(request, message):
+            if CLAIM_ASKED in request.prompt:
+                return Envelope(subtype="error_max_structured_output_retries", is_error=True)
+            return verdict()
+        self.conduct(verifier=respond)
+        self.assertEqual(self.ended(), ["frontier_empty"])
+        self.assertEqual(len(self.gate_calls(CLAIM_ASKED)), 2, "the claim's launch and its one resume, then no more")
+        self.assertEqual(len(self.verdicts("kill_argument")), 1, "the kill argument is still taken")
+
+    def test_the_kill_arguments_threads_each_journal_their_own_end(self):
+        self.conduct()
+        ended = [event["payload"] for event in self.events("slot_session")
+                 if event["payload"]["kind"] == "kill" and event["payload"]["action"] == "ended"]
+        self.assertEqual([payload["step"] for payload in ended], ["memo", "adjudication"])
+
+    def test_a_report_verified_by_hand_starts_no_gate_pass_at_the_next_wave(self):
+        """`wayline report --verify` journals claim verdicts with no kill argument: no run-end gate pass is under way."""
+        with worker.use_fake() as fake:
+            fake.script(respond=Classifier(), role="classifier")
+            fake.script(respond=passing, role="verifier")
+            provenance.render_report(self.project)
+            provenance.verify_claims(self.project)
+        self.assertTrue(self.verdicts("claim_support"))
+        other = dict(self.ticket(1), id=2, status="open", title="Write another file", touches=["other.txt"], outputs=["other.txt"])
+        tickets.write_ticket(self.ledger, other, "\nAnother.\n")
+        self.commit("another ticket")
+        with worker.use_fake() as fake:
+            fake.script(done(2, outputs_written=["other.txt"]), ticket="2", delay=600)
+            driven = Conductor(self.project, out=io.StringIO())
+            driven.readings = machine.recorded
+            driven.drawing_python = None
+            self.addCleanup(driven.settle, 30)
+            first = driven.wave()
+            opened = list(driven.in_slots)
+            fake.release()
+        self.assertEqual(first.launched, [2])
+        self.assertEqual(opened, [], "no run-end gate was opened")
 
     def test_a_failing_claim_continues_the_run_with_its_scope_down_until_no_gate_is_owed(self):
         self.conduct(verifier=failing_on(ORIGINAL), writer=[narrowed(2)])

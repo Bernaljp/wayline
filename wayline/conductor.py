@@ -951,8 +951,9 @@ class Conductor:
         self._resting = self._said_resting = None
         # The run-end gates (ticket 103): what was said of them once, and whether a gate waits on Fable's held window.
         self._said_gates, self._gates_held = None, False
-        # The kill argument the run-end gates could not take, said once and passed over rather than tried every wave.
-        self._kill_given_up = None
+        # The run-end gates nobody could take in this run (a claim's subject, the kill argument's): each is said once and passed
+        # over, as when the gates were taken in the wave, and a later run tries it again.
+        self._passed_over = set()
         self.drawing_python = drawings.TOOLS_PYTHON
         self._closed_without_step = False  # a drawing closed failed in this wave: progress, as a closed ticket is
         self._said_order = None  # what was said of the paper order's rest point, once each (ticket 115)
@@ -3504,6 +3505,7 @@ class Conductor:
                 self.say("  the run-end gates: the sampled verdicts could not be taken: %s; the claims drawn are owed at the "
                          "next end" % failure)
                 owed, drawn = [], {"waiting": [], "new": 0, "sampled": 0}
+            owed = [item for item in owed if item.subject not in self._passed_over]
             waiting = bool(drawn["waiting"])
             if drawn["new"]:
                 self.say("  the run-end gates: %d claim(s) never sampled, %d drawn%s" % (
@@ -3518,7 +3520,7 @@ class Conductor:
                 self._launch_claim(key, item, result)
             if owed or any(key.kind == CLAIM_SLOT for key in self.in_slots):
                 return waiting  # the kill argument reads the report the sampled verdicts left
-        if KILL_SLOT in running or not self._may_open_slot():
+        if KILL_SLOT in running or not self._may_open_slot() or run_end.kill_owed(self.project) in self._passed_over:
             return waiting
         key = SlotKey(KILL_SLOT, "report")
         tree = None
@@ -3535,7 +3537,7 @@ class Conductor:
             raise
         except SESSION_FAILURES as failure:
             self._remove_tree(tree)
-            self._kill_given_up = run_end.kill_owed(self.project)
+            self._passed_over.add(run_end.kill_owed(self.project))
             self.say("  the run-end gates: the kill argument on REPORT.md could not be taken: %s" % failure)
             return waiting
         if gate is None:
@@ -3546,6 +3548,7 @@ class Conductor:
             session = gate.memo_session()
         except SESSION_FAILURES as failure:
             self._remove_tree(tree)
+            self._passed_over.add(gate.subject)
             self.say("  the run-end gates: the kill argument on REPORT.md could not be taken: %s" % failure)
             return waiting
         self._open_slot(_SlotSession(key, "the kill argument on REPORT.md", session, self._carry_kill, step=KILL_MEMO_STEP,
@@ -3553,27 +3556,32 @@ class Conductor:
         return waiting
 
     def _pass_owes_its_kill(self):
-        """Whether a pass of the run-end gates is under way and still owes its kill argument (ticket 129): its sampled verdicts
-        or its kill argument are in a slot, or claim verdicts were journaled since the last kill argument and the report owes
-        one. A pass runs to its kill argument, as when the gates were taken in one wave, before the scope-downs it filed hold
-        the gates; read from the journal, so a restart finishes the pass its conductor began."""
-        from wayline import provenance, run_end
+        """Whether a pass of the run-end gates is under way and still owes its kill argument (ticket 129).
+
+        A pass is what only the run-end gates journal: it begins with a sampled claim verdict's or the kill argument's own
+        `slot_session` in this run, and ends when the kill argument's session ends or the run does. While one is under way
+        and the report owes a kill argument not passed over, the pass runs to it, as when the gates were taken in one wave,
+        before the scope-downs it filed hold the gates. Read from the journal, so a restart finishes the pass its conductor
+        began; claim verdicts another command journals (`wayline report --verify`) begin none.
+        """
+        from wayline import run_end
         if any(key.kind in RUN_END_SLOTS for key in self.in_slots):
             return True
         events, _ = self.ledger.read_events()
-        claims_since = False
+        under_way = False
         for event in events:
-            payload = event.get("payload") or {}
-            if event.get("event") != gates.VERDICT:
-                continue
-            if payload.get("verdict_type") == gates.KILL_ARGUMENT and payload.get("subject_kind") == run_end.REPORT_SUBJECT:
-                claims_since = False
-            elif payload.get("subject_kind") == provenance.CLAIM and str(payload.get("subject") or "").startswith(provenance.REPORT_PATH):
-                claims_since = True
-        if not claims_since:
+            name, payload = event.get("event"), event.get("payload") or {}
+            if name == RUN_ENDED:
+                under_way = False
+            elif name == SLOT_SESSION and payload.get("kind") in RUN_END_SLOTS:
+                if payload.get("action") == SLOT_LAUNCHED:
+                    under_way = True
+                elif payload.get("action") == SLOT_ENDED and payload.get("kind") == KILL_SLOT:
+                    under_way = payload.get("step") == KILL_MEMO_STEP and payload.get("reason") == SLOT_CARRIED
+        if not under_way:
             return False
         owed = run_end.kill_owed(self.project, events)
-        return owed is not None and owed != self._kill_given_up
+        return owed is not None and owed not in self._passed_over
 
     def _launch_claim(self, key, item, result, run_dir=None, tree=None):
         """One sampled claim's verdict opened in a verdict slot, reading a fixed tree of the artifacts it cites (ticket 129);
@@ -3601,7 +3609,8 @@ class Conductor:
         if self._held_or_limited(answer, slot.what):
             return None
         if isinstance(answer, BaseException):
-            self.say("  the run-end gates: the claim verdict on %s could not be taken: %s; it is owed at the next end"
+            self._passed_over.add(item.subject)
+            self.say("  the run-end gates: the claim verdict on %s could not be taken: %s; it is passed over, and owed at the next end"
                      % (item.subject, answer))
             return None
         self._journal_once(answer)
@@ -3620,15 +3629,15 @@ class Conductor:
         if self._held_or_limited(answer, slot.what):
             return None
         if isinstance(answer, BaseException):
-            self._kill_given_up = gate.subject
-            self.say("  the run-end gates: the kill argument on REPORT.md could not be taken: %s" % answer)
+            self._passed_over.add(gate.subject)
+            self.say("  the run-end gates: the kill argument on REPORT.md could not be taken: %s; it is passed over" % answer)
             return None
         if slot.step == KILL_MEMO_STEP:
             try:
                 return gate.adjudication_session(answer), KILL_ADJUDICATION_STEP
             except SESSION_FAILURES as failure:
-                self._kill_given_up = gate.subject
-                self.say("  the run-end gates: the kill argument on REPORT.md could not be taken: %s" % failure)
+                self._passed_over.add(gate.subject)
+                self.say("  the run-end gates: the kill argument on REPORT.md could not be taken: %s; it is passed over" % failure)
                 return None
         journaled = self._journaled(answer)
         gate.conclude(answer, self.ledger, journal=not journaled)
@@ -5003,6 +5012,7 @@ class Conductor:
             self._terminate(attempt)
             self.flight.pop(identifier, None)
         self._cancel_jobs(identifier)
+        self._retire_verdicts(identifier)
         if command == "cancel":
             self.ledger.append_event(TICKET_CANCELLED, {"ticket": identifier, "by": by}, ticket=identifier)
             self._set_status(identifier, "parked")
@@ -6027,6 +6037,9 @@ class Conductor:
             return
         queued, self.verdicts = self.verdicts, []
         for entry in queued:
+            if SlotKey(VERDICT_SLOT, str(entry.ticket)) in self.in_slots:
+                self.verdicts.append(entry)  # never launched over the verdict already in its slot
+                continue
             falls_back = self._falls_back_for(self._verdicts_on_fable(entry), "the verdicts on ticket %d" % entry.ticket)
             if falls_back is None or not self._may_open_slot():
                 # The ticket's verdicts wait whole: on the hold, on a refusal or a `/usage` reading met in this wave, or on a slot.
@@ -6057,6 +6070,8 @@ class Conductor:
                                              fall_back=bool(fall_back), told=self._pinned_for(entry.ticket), cwd=slot.tree,
                                              run_dir=run_dir)
         except SESSION_FAILURES as failure:
+            if run_dir is None:
+                self._remove_tree(slot.tree)
             self._carry_at_once(slot, failure, result)
             return None
         slot.busy = (Path(slot.session.request.env["WAYLINE_RUN"]),)
@@ -6072,6 +6087,10 @@ class Conductor:
         """
         entry = slot.state
         ask = entry.asks[0]
+        if self.in_slots.get(slot.key) is slot and self._stale_verdict(entry):
+            self.say("  %s: the attempt it judged is no longer the ticket's done work; its answer is dropped" % slot.what)
+            self._close_slot(slot, SLOT_SUPERSEDED)
+            return None
         if self._held_or_limited(answer, slot.what):
             self.verdicts.insert(0, entry)
             if isinstance(answer, gates.FableHeld):
@@ -6085,14 +6104,17 @@ class Conductor:
                      "done and unaccepted" % (entry.ticket, ask.verdict_type, answer))
             return None
         verdict = answer
-        self._journal_once(verdict)
         self.say("  ticket %d: the %s verdict %s on %s (session %s)%s"
                  % (entry.ticket, ask.verdict_type, "passed" if verdict.passed else "failed",
                     verdict.model or "an unnamed model", verdict.session_id or "unknown",
                     ", falling back from %s" % verdict.fallback_from if verdict.fallback_from else ""))
-        self._heard_verdict(verdict, "ticket %d's %s verdict" % (entry.ticket, ask.verdict_type))
-        self._admit_verdict_proposals(entry.ticket, ask, verdict)
-        self._take_objective_judgments(entry, ask, verdict)
+        if not self._journaled(verdict):
+            # Its own effects first and its journal line last, so a verdict the journal holds has had them all: a carry
+            # tried again after it raised, or a restart's re-adoption, takes none of them twice.
+            self._heard_verdict(verdict, "ticket %d's %s verdict" % (entry.ticket, ask.verdict_type))
+            self._admit_verdict_proposals(entry.ticket, ask, verdict)
+            self._take_objective_judgments(entry, ask, verdict)
+            self._journal_once(verdict)
         if not verdict.passed:
             self._reject(entry, verdict)
             result.rejected.append(entry.ticket)
@@ -6111,6 +6133,29 @@ class Conductor:
         self._accept_ticket(entry, verdict)
         result.accepted.append(entry.ticket)
         return None
+
+    def _stale_verdict(self, entry):
+        """Whether a verdict's attempt is no longer the ticket's done work: the ticket was rerun, cancelled, or done again."""
+        known = self.view.tickets.get(entry.ticket)
+        latest = known.latest if known is not None else None
+        try:
+            status = self._ticket(entry.ticket)[0]["status"]
+        except (ConductorError, ValueError, OSError):
+            return True
+        return status != "done" or latest is None or latest.number != entry.attempt
+
+    def _retire_verdicts(self, identifier):
+        """A rerun or a cancel ends the ticket's verdicts (ticket 129): the queued ones dropped, the one in its slot stopped and
+        ended, so no answer about the attempt that is gone is carried against the one to come."""
+        self.verdicts = [entry for entry in self.verdicts if entry.ticket != identifier]
+        slot = self.in_slots.get(SlotKey(VERDICT_SLOT, str(identifier)))
+        if slot is None:
+            return
+        base = Path(slot.session.request.env["WAYLINE_RUN"]) if slot.session is not None else None
+        if slot.pid is not None and base is not None:
+            worker.terminate(slot.pid, base)
+        self._close_slot(slot, SLOT_SUPERSEDED)
+        self.say("  %s: stopped, the attempt it judged is gone" % slot.what)
 
     def _journal_once(self, verdict):
         """Journal a verdict a slot carried, unless the journal already holds it from the same session (ticket 129)."""
@@ -6293,8 +6338,8 @@ class Conductor:
         following = slot.carry(slot, slot.answer, result)  # raises: the answer stays, and the next wave carries it again
         slot.answer, slot.has_answer = None, False
         if following is not None:
+            self._journal_slot(slot, SLOT_ENDED, reason=SLOT_CARRIED)  # the step that ended, carried
             slot.session, slot.step = following
-            self._journal_slot(slot, SLOT_ENDED, reason=SLOT_CARRIED)  # the step before it, carried
             self._start_slot(slot)
         elif self.in_slots.get(slot.key) is slot:
             self._close_slot(slot)

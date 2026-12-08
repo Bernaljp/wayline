@@ -24,7 +24,7 @@ from tests.test_verdicts import failing as failing_verdict
 from tests.test_verdicts import passing
 from wayline import conductor, gates, pacing, replay, resources, tickets, worker
 from wayline.conductor import SlotKey
-from wayline.project import set_model_fallback
+from wayline.project import control, set_model_fallback
 
 HELD = 600  # seconds a scripted call holds unless the test releases it, which every test does
 QUALITY = "Does the note say what the ticket asked for?"
@@ -269,6 +269,93 @@ class OffTheWavesPathTest(InFlightCase):
         self.settle_slots(made)
         made.wave()
         self.assertFalse(tree.exists(), "the tree goes with its slot")
+        self.assertEqual(self.accepted(), [2])
+
+
+class TiedToItsAttemptTest(InFlightCase):
+    """A verdict in a slot belongs to the attempt it judges: a rerun retires it, and nothing is launched over it."""
+
+    def test_a_rerun_while_its_verdict_runs_retires_the_verdict_and_nothing_accepts_the_ticket(self):
+        self.retire_ticket_one()
+        self.done_ticket(2)
+        self.commit_research()
+        self.fake.script(passing(), role=gates.VERIFIER, delay=HELD)
+        made = self.conductor()
+        made.wave()
+        self.begun(made, 2)
+        control(self.project, "rerun", {"ticket": 2})
+        made.wave()
+        self.assertNotIn(SlotKey("verdict", "2"), made.in_slots)
+        self.assertEqual([(item["subject"], item["reason"]) for item in self.slot_events("ended")], [("2", "superseded")])
+        self.fake.release()
+        made.settle(30)
+        made.wave()
+        self.assertEqual(self.events("ticket_accepted"), [], "the old attempt's verdict accepts nothing")
+        self.assertNotEqual(self.ticket(2)["status"], "accepted")
+
+    def test_a_ticket_with_a_verdict_in_its_slot_is_never_launched_over(self):
+        self.retire_ticket_one()
+        self.done_ticket(2)
+        self.commit_research()
+        self.fake.script(passing(), role=gates.VERIFIER, delay=HELD)
+        self.fake.script(passing(), role=gates.VERIFIER, delay=HELD)
+        made = self.conductor()
+        made.wave()
+        self.begun(made, 2)
+        held = self.slot(made, 2)
+        made.verdicts.append(conductor._Queued(2, 1, list(held.state.asks)))  # owed again while the first still runs
+        made.wave()
+        self.assertIs(self.slot(made, 2), held)
+        self.assertTrue(held.tree.exists(), "its tree was not taken from under it")
+        self.assertEqual(len(self.verifier_calls()), 1)
+
+    def test_a_verdict_that_cannot_be_prepared_leaves_no_tree_behind(self):
+        self.retire_ticket_one()
+        self.done_ticket(2)
+        self.commit_research()
+        made = self.conductor()
+        with mock.patch.object(gates, "session_for", side_effect=gates.GateError("the verifier role cannot be read")):
+            made.wave()
+        self.assertIn("could not be taken", made.out.getvalue())
+        self.assertEqual(list((self.project / conductor.WORKTREES).glob("slot-*")), [])
+        self.assertNotIn("slot-", self.git("worktree", "list"))
+
+    def test_a_carry_tried_again_admits_the_verdicts_proposals_once(self):
+        self.retire_ticket_one()
+        self.done_ticket(2)
+        self.commit_research()
+        self.fake.script(passing(proposals=[{"title": "Sweep the interaction strength", "kind": "experiment",
+                                              "why": "the note leaves it open"}]), role=gates.VERIFIER)
+        made = self.conductor()
+        made.wave()
+        self.settle_slots(made)
+        accept = conductor.Conductor._accept_ticket
+        broken = [True]
+
+        def accept_once_broken(driven, entry, verdict):
+            if broken and broken.pop():
+                raise RuntimeError("the ticket file could not be written")
+            return accept(driven, entry, verdict)
+
+        admit, judge = conductor.Conductor._admit_verdict_proposals, conductor.Conductor._take_objective_judgments
+        taken = []
+
+        def admitting(driven, *args):
+            taken.append("proposals")
+            return admit(driven, *args)
+
+        def judging(driven, *args):
+            taken.append("objective judgments")
+            return judge(driven, *args)
+
+        with mock.patch.object(conductor.Conductor, "_accept_ticket", accept_once_broken), \
+                mock.patch.object(conductor.Conductor, "_admit_verdict_proposals", admitting), \
+                mock.patch.object(conductor.Conductor, "_take_objective_judgments", judging):
+            with self.assertRaises(RuntimeError):
+                made.wave()
+            made.wave()
+        self.assertEqual(taken, ["proposals", "objective judgments"], "each of the verdict's own effects taken once")
+        self.assertEqual(len(self.events("proposal_parked")), 1)
         self.assertEqual(self.accepted(), [2])
 
 
