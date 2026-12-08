@@ -16,9 +16,8 @@ from unittest import mock
 
 from tests.projects import ProjectTestCase, open_goal
 from tests.test_conductor import ConductorCase, done, patch
-from wayline import objectives, worker
-
-TOY_MEASURE = "PYTHONPATH=src python3 -m toy.eval --split held_out"
+from wayline import gates, objectives, tickets, worker
+from wayline import project as projects
 
 
 class ImportPathTest(ProjectTestCase):
@@ -26,7 +25,6 @@ class ImportPathTest(ProjectTestCase):
 
     def setUp(self):
         super().setUp()
-        from wayline import project as projects
         self.project = self.temp / "measured"
         projects.init_project(self.project, harness_root=self.fake_harness(), git=False)
 
@@ -99,6 +97,29 @@ class ContractTest(ProjectTestCase):
             self.assertIn(expected, text)
 
 
+class SurveyorContractTest(ProjectTestCase):
+    """A line goes only to a role that holds the tools it names: the surveyor writes no file and runs no project code."""
+
+    def test_the_surveyor_is_told_nothing_of_write_edit_or_the_import_path(self):
+        ticket = dict(ContractTest.TICKET, kind="lit", role="surveyor", touches=[],
+                      acceptance={"machine": [], "quality": []})
+        role = worker.read_role("surveyor")
+        text = worker.assemble_prompt(ticket, role, roots=[self.temp], import_path=("src",)).text.split("# The contract")[1]
+        self.assertIn("Write no file", text)
+        self.assertNotIn("`Write`", text)
+        self.assertNotIn("`Edit`", text)
+        self.assertNotIn("PYTHONPATH", text)
+        self.assertIn("One command per Bash call", text, "it runs `wayline scout`, so the rules of a command are its")
+        self.assertIn("never report a command you did not run as refused", text)
+
+    def test_a_role_with_no_shell_is_told_nothing_of_commands(self):
+        role = worker.Role(name="reader", description="", system_prompt="", allowed_tools=["Read", "Glob", "Grep"],
+                           disallowed_tools=["Bash", "Write", "Edit"])
+        text = worker.assemble_prompt(ContractTest.TICKET, role, roots=[self.temp], import_path=("src",)).text
+        for absent in ("PYTHONPATH", "One command per Bash call", "refused"):
+            self.assertNotIn(absent, text.split("# The contract")[1])
+
+
 class ConductorLaunchTest(ConductorCase):
     """A worker launched on a project whose measure names `PYTHONPATH=src` gets the path from its environment."""
 
@@ -115,3 +136,39 @@ class ConductorLaunchTest(ConductorCase):
         call = [call for call in self.calls if call.request.env.get("WAYLINE_TICKET") == "1"][0]
         self.assertNotIn("PYTHONPATH", call.request.env)
         self.assertNotIn("already names", call.request.prompt)
+
+
+class AcceptanceTest(ConductorCase):
+    """The conductor's acceptance reruns see the import path the worker's session had (Implementation Decisions 4)."""
+
+    CHECK = "python3 -m toyq.check"
+
+    def setUp(self):
+        super().setUp()
+        package = self.project / "src" / "toyq"
+        package.mkdir(parents=True)
+        (package / "__init__.py").write_text("", encoding="utf-8")
+        (package / "check.py").write_text("print('toyq imported')\n", encoding="utf-8")
+        self.git("add", "--", "src")
+        self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "main: the toyq package")
+        path = tickets.tickets_dir(self.project) / "01-write-the-hello-file.md"
+        fields, body = tickets.read_ticket(path)
+        acceptance = dict(fields["acceptance"], machine=list(fields["acceptance"]["machine"]) + [self.CHECK])
+        tickets.write_ticket(self.ledger, dict(fields, acceptance=acceptance), body)
+        open_goal(self.project, eval_command="PYTHONPATH=src echo auroc: 0.5")
+
+    def test_the_check_passes_for_the_worker_and_in_every_rerun_and_fails_without_the_path(self):
+        with mock.patch.dict(os.environ, {"PYTHONPATH": ""}):
+            bare = gates.run_machine_acceptance([self.CHECK], self.project, 60)
+            self.assertNotEqual(bare[0]["exit_code"], 0, "the module imports only through the project's import path")
+            # The worker's own `wayline accept` inherits its session's variables.
+            session = worker.session_env(self.project, 1, 1, ["hello.txt"], import_path=objectives.import_path(self.project),
+                                         cwd=self.project)
+            with mock.patch.dict(os.environ, {"PYTHONPATH": session["PYTHONPATH"]}):
+                self.assertEqual(gates.run_machine_acceptance([self.CHECK], self.project, 60)[0]["exit_code"], 0)
+            self.conduct((done(), patch()))
+        reruns = self.events("acceptance")
+        self.assertEqual([event["payload"]["where"] for event in reruns], ["worktree", "rebased", "main"])
+        for event in reruns:
+            checked = [result for result in event["payload"]["results"] if result["cmd"] == self.CHECK]
+            self.assertEqual([result["exit_code"] for result in checked], [0], event["payload"]["where"])

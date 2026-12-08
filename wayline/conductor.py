@@ -716,6 +716,9 @@ class _Attempt:
     # What keep-if-better judged of this attempt (ticket 39), once it has, and whether the change was kept.
     judgment: Optional[goals.Judgment] = None
     kept: bool = False
+    # The project's import path (ticket 133), read once per attempt by `Conductor._import_path`: the prompt's contract,
+    # the session's `PYTHONPATH`, the integrator's, and every acceptance rerun all name the same entries.
+    import_path: Optional[tuple] = None
 
     @property
     def id(self):
@@ -2503,6 +2506,12 @@ class Conductor:
             ", stepping down one rung from %s" % attempt.stepped_from if attempt.stepped_from else "",
             ", falling back from %s" % attempt.fallback_from if attempt.fallback_from else ""))
 
+    def _import_path(self, attempt):
+        """The project's import path for this attempt (`objectives.import_path`), read on first use and kept (ticket 133)."""
+        if attempt.import_path is None:
+            attempt.import_path = objectives.import_path(self.project)
+        return attempt.import_path
+
     def _prompt(self, attempt, notes=()):
         """The prompt of decision 3; a locator resolves in the worktree first, then in the project."""
         return worker.assemble_prompt(
@@ -2516,7 +2525,7 @@ class Conductor:
             notes=notes,
             failure=self._last_failure(attempt),
             sections=self._paper_pack(attempt),
-            import_path=objectives.import_path(self.project),
+            import_path=self._import_path(attempt),
         )
 
     def _paper_pack(self, attempt):
@@ -2578,7 +2587,7 @@ class Conductor:
             cwd=attempt.worktree,
             # The project's import path, so the worker runs its measure's code as `python3 -m <module>` (ticket 133).
             env=worker.session_env(self.project, attempt.id, attempt.number, attempt.ticket["touches"],
-                                   harness_root=self.harness_root, import_path=objectives.import_path(self.project),
+                                   harness_root=self.harness_root, import_path=self._import_path(attempt),
                                    cwd=attempt.worktree),
             schema_path=self.harness_root / "schemas" / ((attempt.role.output_schema or "result") + ".json"),
             max_minutes=attempt.tier.max_minutes,
@@ -4631,7 +4640,8 @@ class Conductor:
         if where == "worktree" and Path(cwd) == Path(attempt.worktree):
             self._place_staged(attempt)
         commands = tickets.machine_acceptance(attempt.ticket)
-        results = gates.run_machine_acceptance(commands, cwd, self._timeout())
+        # The import path the worker's session had, resolved in `cwd`, so a check that passed for the worker passes here (ticket 133).
+        results = gates.run_machine_acceptance(commands, cwd, self._timeout(), import_path=self._import_path(attempt))
         if where == "worktree":
             results = (list(results) + self._sections_check(attempt) + self._lint_check(attempt) + self._numbers_check(attempt)
                        + self._references_check(attempt) + self._methods_check(attempt) + self._verification_check(attempt)
@@ -5060,7 +5070,8 @@ class Conductor:
             prompt = worker.integrator_prompt(attempt.ticket, role, conflict.markers, touches=touches,
                                               max_chars=tier.context_chars,
                                               budget={"max_turns": tier.max_turns, "max_minutes": tier.max_minutes})
-            env = worker.session_env(self.project, attempt.id, attempt.number, touches, harness_root=self.harness_root)
+            env = worker.session_env(self.project, attempt.id, attempt.number, touches, harness_root=self.harness_root,
+                                     import_path=self._import_path(attempt), cwd=attempt.worktree)
             env.update(WAYLINE_RUN=str(run_dir), TICKET_ACCEPTANCE_FILE=str(run_dir / "acceptance.json"),
                        GIT_EDITOR="true")  # `git rebase --continue` opens no editor in a session with no terminal
             request = worker.LaunchRequest(

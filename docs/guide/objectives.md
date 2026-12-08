@@ -12,8 +12,8 @@ Say what you want answered: "I want to know whether the pairwise products help".
 back `O3`. For a goal, give the measure as a file and a sample artifact: the measure is recorded only once its command
 printed the metric on the sample; otherwise the objective is kept without one and you are told why. A run cannot go
 `autonomous` while no objective is open. A `PYTHONPATH=` in front of a measure's command (`PYTHONPATH=src python3 -m
-toy.eval`) is the project's import path: every worker's session gets it in its environment, so workers run the code as
-`python3 -m toy.eval` and the permission rules admit it.
+toy.eval`) is the project's import path: every worker's session gets it in its variables, and so does every run of its
+acceptance, so workers run the code as `python3 -m toy.eval` and the permission rules admit it.
 
 ## Changing one
 

@@ -61,8 +61,8 @@ __all__ = [
     "LaunchRequest", "Envelope", "RateLimitEvent", "Window", "Started", "Parsed", "Patch", "LaunchError",
     "launch", "resume", "pid_alive", "terminate", "usage", "auth_status", "simulate_limit", "simulated_limit", "take_answered_refusals", "simulate_failure", "simulated_failure", "StreamTail", "backend", "build_argv", "spelled_argv", "parse_stream", "read_envelope",
     "launches_on", "fall_back", "stderr_tail", "stderr_of",
-    "NO_LEGACY_REMAP", "NO_BYTECODE", "MAX_OUTPUT_TOKENS", "OUTPUT_TOKENS", "NOT_SERVED_STATUS", "same_model", "model_ran", "ran_as_asked", "not_served",
-    "session_dir", "session_env", "STAGED", "staged_path", "with_staged", "place_staged", "use_fake", "ClaudeCli", "FakeLauncher", "CLAUDE_CLI", "FAKE",
+    "NO_LEGACY_REMAP", "NO_BYTECODE", "IMPORT_PATH_VAR", "MAX_OUTPUT_TOKENS", "OUTPUT_TOKENS", "NOT_SERVED_STATUS", "same_model", "model_ran", "ran_as_asked", "not_served",
+    "session_dir", "session_env", "import_path_value", "STAGED", "staged_path", "with_staged", "place_staged", "use_fake", "ClaudeCli", "FakeLauncher", "CLAUDE_CLI", "FAKE",
     "describe_windows", "launch_verb", "MODEL_ALIASES", "EFFORTS", "setup_token", "setup_token_command", "login_command", "auth_status_command",
     "Role", "RoleError", "Prompt", "Pack", "read_role", "assemble_prompt", "integrator_prompt", "read_locator", "CONSULT_MAX", "SCOUT_MAX", "SEARCH_MAX", "has_scout",
     "schema_bullets", "schema_section", "protocol_for",
@@ -98,6 +98,8 @@ EFFORTS = ("low", "medium", "high", "xhigh", "max")
 # remap off, and a name the subscription does not serve then fails for free with the 404 below.
 NO_LEGACY_REMAP = "CLAUDE_CODE_DISABLE_LEGACY_MODEL_REMAP"
 NO_BYTECODE = "PYTHONDONTWRITEBYTECODE"
+# The variable a worker's session gets the project's import path in, which its acceptance runs with too (ticket 133).
+IMPORT_PATH_VAR = "PYTHONPATH"
 # The CLI stops an answer at 64000 output tokens unless told otherwise, and a planner at `xhigh` cutting a graph
 # of small tickets wrote one past it (the M6 demo, ticket 47). Fable and Opus accept 128000. A session pays only
 # for what it writes, so every launch may answer up to that; an owner who set the variable keeps theirs.
@@ -655,7 +657,7 @@ def assemble_prompt(ticket, role, roots=(), max_chars=None, budget=None, consult
         protocol_for(role.protocol, role.output_schema or "result"),
         _result_section(ticket, role),
         _contract_section(ticket, consult_max, scout_max if has_scout(role) else None,
-                          search_max if has_scout(role) and ticket.get("kind") == tickets.LIT else None, import_path),
+                          search_max if has_scout(role) and ticket.get("kind") == tickets.LIT else None, import_path, role),
     ]
     text = "\n\n".join(part.strip("\n") for part in parts if part.strip()) + "\n"
     return Prompt(text, pack.chars, pack.cut or skills.cut, pack.dropped + skills.dropped,
@@ -907,7 +909,7 @@ def has_scout(role):
     return any(str(rule).startswith("Bash(wayline scout") for rule in getattr(role, "allowed_tools", None) or [])
 
 
-def _contract_section(ticket, consult_max, scout_max=None, search_max=None, import_path=()):
+def _contract_section(ticket, consult_max, scout_max=None, search_max=None, import_path=(), role=None):
     return "\n".join([
         "# The contract",
         "",
@@ -932,35 +934,55 @@ def _contract_section(ticket, consult_max, scout_max=None, search_max=None, impo
         "- Search the literature with `wayline scout search \"<query>\"`, or `wayline scout search --citing <identifier>` for the "
         "works citing a seed, at most %d searches in this ticket: always live, it lists each work once with the identifier to "
         "check it by, and files nothing, so scout a work before you cite it." % search_max,
-    ] if search_max is not None else []) + _command_lines(import_path))
+    ] if search_max is not None else []) + _command_lines(import_path, role))
 
 
-def _command_lines(import_path=()):
+def _spelled(tools):
+    """`A`, `A` and `B`, or `A`, `B`, and `C`, each in backticks."""
+    quoted = ["`%s`" % tool for tool in tools]
+    return quoted[0] if len(quoted) == 1 else " and ".join(quoted) if len(quoted) == 2 else ", ".join(quoted[:-1]) + ", and " + quoted[-1]
+
+
+def _command_lines(import_path=(), role=None):
     """How to run a command under the permission rules, and how to report one they refused (ticket 133).
 
     Under `dontAsk` a rule such as `Bash(python3 *)` admits a command that starts with its words and
-    nothing else: an assignment in front, a second command after `&&` or `;`, a pipe, a heredoc, or a
-    redirection matches no rule and is refused. Workers on the toy's live run copied the measure's
-    `PYTHONPATH=src python3 ...`, were refused once, and returned `blocked` naming tools they never tried.
+    nothing else: an assignment in front matches no rule, and a compound command is refused when any part
+    of it matches none. Workers on the toy's live run copied the measure's `PYTHONPATH=src python3 ...`, were
+    refused once, and returned `blocked` naming tools they never tried. Each line goes only to a role that
+    holds the tools it names: a role without `Write` is never told to write with it, nor one without a
+    `python` rule told how to run the project's code.
     """
+    allowed = [str(rule) for rule in (getattr(role, "allowed_tools", None) or [])]
+    denied = {str(rule) for rule in (getattr(role, "disallowed_tools", None) or [])}
+    held = [tool for tool in ("Write", "Edit", "Grep", "Glob", "Read") if tool in allowed and tool not in denied]
+    shell = "Bash" not in denied and any(rule.startswith("Bash(") for rule in allowed)
+    if not shell:
+        return []
     lines = []
-    if import_path:
+    if import_path and any(rule.startswith(("Bash(python", "Bash(/usr/bin/python")) for rule in allowed):
         shown = ":".join(str(entry) for entry in import_path)
         lines.append(
             "- Your session's `PYTHONPATH` already names `%s`, the project's import path from its measure, so run the project's "
             "code as `python3 -m <module> ...` with nothing in front: `PYTHONPATH=%s python3 ...` matches no rule and is refused. "
             "A job does not run in your session, so a job's `command` that imports the project names the path itself, as the "
             "measure does." % (shown, shown))
-    return lines + [
-        "- One command per Bash call, in a form your allowed rules name (`python3 ...`, `git add ...`, `wayline accept`), run "
-        "from the worktree root: a command with an assignment in front matches no rule, and a compound command (`&&`, `;`, `|`, "
-        "a `cd` first, a heredoc) is refused whole when any part of it matches none.",
-        "- Write and change files with `Write` and `Edit`, never with `cat >`, `echo >`, a heredoc, or a redirection; `Write` "
-        "makes the directories it needs. Search and read with `Grep`, `Glob`, and `Read`, not with shell `grep`, `find`, or `echo`.",
+    lines.append(
+        "- One command per Bash call, in a form your allowed rules name, run from the worktree root: a command with an "
+        "assignment in front matches no rule, and a compound command (`&&`, `;`, `|`, a `cd` first, a heredoc) is refused "
+        "whole when any part of it matches none.")
+    writing = [tool for tool in ("Write", "Edit") if tool in held]
+    if writing:
+        lines.append("- Write and change files with %s, never with `cat >`, `echo >`, a heredoc, or a redirection%s."
+                     % (_spelled(writing), "; `Write` makes the directories it needs" if "Write" in writing else ""))
+    searching = [tool for tool in ("Grep", "Glob", "Read") if tool in held]
+    if searching:
+        lines.append("- Search and read with %s, not with shell `grep`, `find`, or `echo`." % _spelled(searching))
+    lines.append(
         "- A refused command is refused, not the end of the ticket: try what it does again, one command at a time "
-        "in the allowed form before you return `blocked`. If it is still refused, report that command as refused, quoted as you "
-        "ran it; never report a command you did not run as refused, and never guess that other tools are denied too.",
-    ]
+        "in the allowed form before you return `blocked`. If it is still refused, report that command as refused, quoted as "
+        "you ran it; never report a command you did not run as refused, and never guess that other tools are denied too.")
+    return lines
 
 
 def integrator_prompt(ticket, role, conflicts, touches=None, max_chars=None, budget=None):
@@ -1117,18 +1139,18 @@ def session_env(project, ticket, attempt, touches, harness_root=HARNESS_ROOT, pa
         "PATH": _path_with_harness_bin(harness_root, path),
     }
     if import_path:
-        env[IMPORT_PATH] = _import_path(import_path, cwd if cwd is not None else project)
+        env[IMPORT_PATH_VAR] = import_path_value(import_path, cwd if cwd is not None else project)
     return env
 
 
-# The variable the project's import path goes in (ticket 133).
-IMPORT_PATH = "PYTHONPATH"
+def import_path_value(entries, cwd):
+    """The value of `PYTHONPATH` for an import path: its entries absolute against `cwd`, ahead of the inherited value, each once.
 
-
-def _import_path(entries, cwd):
-    """The import path's entries, absolute against `cwd`, ahead of the inherited `PYTHONPATH`, each once."""
+    The worker's session and every run of its acceptance (the worker's own `wayline accept`, and the conductor's
+    rerun in the worktree, after the rebase, and on `main`) get the entries resolved in the checkout they run in.
+    """
     first = [os.path.normpath(os.path.join(os.path.abspath(str(cwd)), str(entry))) for entry in entries]
-    rest = [entry for entry in os.environ.get(IMPORT_PATH, "").split(os.pathsep) if entry]
+    rest = [entry for entry in os.environ.get(IMPORT_PATH_VAR, "").split(os.pathsep) if entry]
     ordered = []
     for entry in first + rest:
         if entry not in ordered:

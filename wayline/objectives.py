@@ -35,6 +35,7 @@ from wayline.gates import TIMEOUT_EXIT_CODE, run_shell
 from wayline.jsonschema import ValidationError, load_schema, validate
 from wayline.ledger import K_BY, K_ID, K_MEASURE, K_PROPOSAL, K_STATUS, K_TEXT, OBJECTIVE, PAYLOAD_ENUMS, Ledger
 from wayline.project import ProjectError, find_project, policy_for
+from wayline.worker import IMPORT_PATH_VAR
 
 __all__ = [
     "OBJECTIVES_JSON", "OBJECTIVES_MD", "STATUSES", "BY", "ARTIFACT", "ObjectiveError", "MeasureCheck", "metric_value",
@@ -52,8 +53,7 @@ ARTIFACT = "{artifact}"
 OPEN = "open"  # the status of an objective pursued now: the only one a claim, a ticket, or the pick order counts
 MEASURE_OPTIONAL = ("target", "held_out_split", "baseline", "dataset_or_split", "min_seeds")
 
-# The variable a measure's `eval_command` sets in front of its interpreter, and the words that may carry it (ticket 133).
-IMPORT_PATH = "PYTHONPATH"
+# The words that may carry the assignments in front of a measure's `eval_command` (ticket 133).
 _ENV_WORDS = ("env", "/usr/bin/env", "/bin/env")
 _ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 
@@ -277,7 +277,7 @@ def import_path(project):
             if not _ASSIGNMENT.match(word):
                 break
             name, value = word.split("=", 1)
-            if name != IMPORT_PATH:
+            if name != IMPORT_PATH_VAR:
                 continue
             for entry in value.split(os.pathsep):
                 if entry and "$" not in entry and "`" not in entry and entry not in entries:
