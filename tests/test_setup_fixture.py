@@ -76,7 +76,13 @@ class SetupFixtureTest(ProjectTestCase):
         self.assertEqual(record["subject"]["path"], "skills/wayline/SKILL.md")
         self.assertIn("skills/wayline/setup.md", record["subject"]["also"])
         self.assertTrue((FIXTURE / record["input"]["prompt"]).read_text(encoding="utf-8").startswith("/wayline\n"))
-        self.assertEqual(len(record["input"]["replies"]), 10, "one reply per setup question")
+        # One reply per turn after the opening: ticket 126 retired the turn whose reply deleted a line of the intake spec
+        # the owner had saved, since each answer now goes in through a verb of its own.
+        self.assertEqual(len(record["input"]["replies"]), 9, "one reply per turn after the opening")
+        self.assertFalse((FIXTURE / "input" / "owner" / "intake.json").exists(), "no intake spec is handed over")
+        said = " ".join((FIXTURE / reply).read_text(encoding="utf-8") for reply in record["input"]["replies"])
+        self.assertNotIn("intake.json", said)
+        self.assertNotIn("budget line", said)
         for reply in record["input"]["replies"]:
             self.assertTrue((FIXTURE / reply).is_file(), reply)
         self.assertIn("on demand", record["note"])

@@ -584,6 +584,103 @@ class SettleTest(CodeRepositoryCase):
         self.assertNotIn("remote", read_harness(self.project)["code_repository"])
 
 
+class SwitchAnswerTest(CodeRepositoryCase):
+    """Ticket 126: setup's seventh answer through flags of its own, without the intake's spec sent again."""
+
+    def setUp(self):
+        super().setUp()
+        self.remote = self.temp / "remote.git"
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(self.remote)], check=True)
+        self.tools = gh_record(self.temp / "tools")
+        self.run = Runner({("repo", "create"): recorded("gh-repo-create.txt"),
+                           ("repo", "edit"): ToolOutput(0, b"", b"")})
+
+    def switch(self, **flags):
+        return code_repository.switch_answer(self.project, run=self.run, tools=self.tools,
+                                             push_url=lambda remote: str(self.remote), **flags)
+
+    def test_the_shape_and_license_settle_the_question_and_create_the_private_repository(self):
+        self.absorb()
+        record = self.switch(shape="package", license="MIT")
+        self.assertEqual(len(self.run.ran("repo", "create")), 1)
+        self.assertEqual((record["shape"], record["license"], record["visibility"]), ("package", "MIT", "private"))
+        self.assertEqual(read_harness(self.project)["code_repository"], record)
+
+    def test_each_answer_is_journaled_as_control_code_repository_with_what_it_replaced(self):
+        """Review of ticket 126: the switch journals its setting as every other `wayline switch` does."""
+        self.absorb()
+        before = read_harness(self.project)["code_repository"]  # the absorbed upstream, before the setup answer
+        first = self.switch(shape="package", license="MIT")
+        second = self.switch(license="Apache-2.0")
+        controls = [event["payload"] for event in Ledger(self.project).read_events()[0] if event["event"] == "control"]
+        self.assertEqual([payload["command"] for payload in controls], ["code_repository", "code_repository"])
+        self.assertEqual(controls[0]["args"]["code_repository"], first)
+        self.assertEqual(controls[0]["args"]["from"], before)
+        self.assertEqual((controls[1]["args"]["code_repository"], controls[1]["args"]["from"]), (second, first))
+
+    def test_taking_over_a_public_repository_is_refused_under_the_chat(self):
+        """`--confirm-public` is the owner's one confirmation: in the dashboard's chat it is a card, never the session's."""
+        from wayline import chat
+        self.absorb()
+        self.run.calls.clear()
+        with mock.patch.dict("os.environ", {chat.CHAT_ENV: "1"}):
+            with self.assertRaises(CodeRepositoryError) as caught:
+                self.switch(shape="package", remote="jpbernal/phaselock", confirm_public=True)
+        self.assertIn("card", str(caught.exception))
+        self.assertFalse(self.run.calls)
+
+    def test_a_later_flag_alone_keeps_the_shape_and_the_remote(self):
+        self.absorb()
+        self.switch(shape="package")
+        record = self.switch(license="Apache-2.0")
+        self.assertEqual((record["shape"], record["license"]), ("package", "Apache-2.0"))
+        self.assertEqual(len(self.run.ran("repo", "create")), 1, "the remote is kept and nothing more is created")
+
+    def test_the_owners_own_repository_is_named_by_its_own_flag(self):
+        self.absorb()
+        self.run.gh[("repo", "view")] = recorded("gh-repo-view-own-private.json")
+        record = self.switch(shape="package", remote="jpbernal/phaselock")
+        self.assertEqual(record["remote"]["how"], "owners_own")
+
+    def test_a_first_answer_without_the_shape_is_refused_before_anything_is_made(self):
+        with self.assertRaises(CodeRepositoryError) as caught:
+            self.switch(license="MIT")
+        self.assertIn("--code-shape", str(caught.exception))
+        self.assertFalse(self.run.calls)
+
+    def test_another_remote_once_one_is_recorded_is_refused(self):
+        self.absorb()
+        self.switch(shape="package")
+        with self.assertRaises(CodeRepositoryError) as caught:
+            self.switch(remote="jpbernal/phaselock")
+        self.assertIn("jpbernal/lantern", str(caught.exception))
+
+    def test_public_through_the_switch_is_the_owners_word_after_the_private_push(self):
+        self.absorb()
+        self.switch(shape="package")
+        record = self.switch(visibility="public")
+        self.assertEqual(len(self.run.ran("repo", "edit", "jpbernal/lantern", "--visibility", "public")), 1)
+        self.assertEqual(record["visibility"], "public")
+
+    def test_the_verb_records_a_license_on_a_settled_repository(self):
+        from contextlib import redirect_stderr, redirect_stdout
+        from wayline import cli
+        from wayline.project import write_harness
+        harness = read_harness(self.project)
+        harness["code_repository"] = {"shape": "package", "visibility": "private", "license": "MIT",
+                                      "remote": {"repository": "jpbernal/lantern", "url": str(self.remote), "how": "new"}}
+        write_harness(self.project, harness, "a settled code repository")
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = cli.main(["switch", "--code-license", "Apache-2.0", "--project", str(self.project)])
+        self.assertEqual(code, 0, err.getvalue())
+        self.assertEqual(read_harness(self.project)["code_repository"]["license"], "Apache-2.0")
+        self.assertIn("jpbernal/lantern", out.getvalue())
+        with redirect_stdout(io.StringIO()), redirect_stderr(err):
+            code = cli.main(["switch", "--code-shape", "package", "--autonomy", "autonomous", "--project", str(self.project)])
+        self.assertEqual(code, 2, "a code repository flag goes on its own, not with another setting")
+
+
 class PushAfterTheWaveTest(ProjectTestCase):
     """A replayed journal that already pushed `code/`, then a wave that changed it and one that did not."""
 

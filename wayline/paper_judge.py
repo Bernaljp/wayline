@@ -1,7 +1,8 @@
 """The decider orders the paper under `autonomous` (Implementation Decision 17; ticket 120).
 
 An autonomous run can end with a paper the owner never ordered by hand. **The setup answer** (setup question 8,
-`harness.json`'s `paper_order`, `{decider, venue}`, recorded by `wayline intake`) decides whether the decider judges the
+`harness.json`'s `paper_order`, `{decider, venue}`, recorded by `wayline switch --paper-decider yes|no --paper-venue
+<slug>|none`, ticket 126, or in an intake spec) decides whether the decider judges the
 paper order and for which venue; a project without the key judges for no venue (`setting`).
 
 **When.** Only at the stopping rule's own ends (`objectives_closed`, `goal_reached`, `frontier_empty`), after the run-end
@@ -25,14 +26,15 @@ stops under "Waiting on you" (ticket 117).
 """
 
 import re
+import sys
 from pathlib import Path
 
 from wayline import HARNESS_ROOT, batches, gates, worker
 from wayline.jsonschema import ValidationError, check, load_schema
 from wayline.ledger import DECISION, OUTLINE, PAPER_JUDGED, LedgerError, ledger_for
-from wayline.project import policy_for, read_harness
+from wayline.project import ProjectError, control, find_project, policy_for, read_harness, write_harness
 
-__all__ = ["KEY", "setting", "check_answer", "PaperJudgeError", "checks", "CHECKS", "ENDS", "SCHEMA", "PREFIX", "judge",
+__all__ = ["KEY", "setting", "check_answer", "set_answer", "switch_command", "PaperJudgeError", "checks", "CHECKS", "ENDS", "SCHEMA", "PREFIX", "judge",
            "record_held", "owner_placed", "decision_parts", "judged", "reversed_by_owner", "considered", "choose_alternatives"]
 
 KEY = "paper_order"  # harness.json's key: the setup's answer
@@ -83,6 +85,43 @@ def check_answer(value, harness_root=HARNESS_ROOT):
         except (guidelines.GuidelinesError, ValidationError, OSError) as failure:
             raise PaperJudgeError("paper_order names the venue %s, which guidelines/ does not hold: %s" % (venue, failure)) from None
     return {"decider": value["decider"], "venue": venue}
+
+
+_KEEP = object()  # a part of the answer the switch does not name, which keeps what is recorded
+
+
+def set_answer(project, decider=_KEEP, venue=_KEEP, by="cli", harness_root=HARNESS_ROOT):
+    """`wayline switch --paper-decider yes|no --paper-venue <slug>|none`: setup question 8's answer written to
+    `harness.json` and committed, then journaled `control paper_order` with the answer it replaced, as every switch
+    journals its setting (ticket 126); returns it. A part left `_KEEP` keeps what `setting` reads, so a venue alone
+    takes the recommended yes."""
+    with ledger_for(project).lock():
+        harness = read_harness(project)
+        current = setting(harness)
+        value = check_answer({"decider": current["decider"] if decider is _KEEP else decider,
+                              "venue": current["venue"] if venue is _KEEP else venue}, harness_root=harness_root)
+        write_harness(project, dict(harness, **{KEY: value}), "the paper order's setup answer")
+        control(project, KEY, {KEY: value, "from": current}, by=by)
+    return value
+
+
+def switch_command(options):
+    """`wayline switch --paper-decider` and `--paper-venue`, from `project.switch_command`'s parsed options."""
+    venue = options.paper_venue
+    venue = _KEEP if venue is None else (None if venue.strip().lower() == "none" else venue)
+    decider = _KEEP if options.paper_decider is None else options.paper_decider == "yes"
+    try:
+        project = find_project(options.project)
+        value = set_answer(project, decider=decider, venue=venue)
+    except (PaperJudgeError, ProjectError) as failure:
+        print("wayline switch: %s" % failure, file=sys.stderr)
+        return 2
+    except (ValidationError, LedgerError, OSError) as failure:
+        print("wayline switch: %s" % failure, file=sys.stderr)
+        return 1
+    judged = "the decider judges it when the run's rule ends" if value["decider"] else "the owner orders it"
+    print("paper order  %s, for %s, on %s" % (judged, value["venue"] or "no venue", project))
+    return 0
 
 
 # --- code's checks --------------------------------------------------------------------------------------------------

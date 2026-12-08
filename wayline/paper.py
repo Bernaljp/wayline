@@ -54,7 +54,7 @@ import sys
 from pathlib import Path
 
 from wayline import HARNESS_ROOT, batches, provenance, worker
-from wayline.cli import parse_args
+from wayline.cli import json_text, parse_args
 from wayline.jsonschema import ValidationError, check, load_schema
 from wayline.ledger import PAPER_ORDER, LedgerError, conductor_holder, ledger_for, now_ts
 from wayline.project import ProjectError, find_project, policy_for, read_harness
@@ -1313,15 +1313,16 @@ def _report(record, recompose, answer, payload, checks, code=None):
 
 
 def paper_command(args):
-    """`wayline paper [--yes] [--for <slug>] [--json] [--project <path>]`, `wayline paper front - [--project <path>]`,
-    `wayline paper compile <slug> [--yes] [--json] [--project <path>]`, `wayline paper choose <part>-<n>`, and
-    `wayline paper builds more|keep|objectives [--project <path>]`.
+    """`wayline paper [--yes] [--for <slug>] [--json] [--project <path>]`,
+    `wayline paper front '<json>'|<file>|- [--project <path>]`, `wayline paper compile <slug> [--yes] [--json]
+    [--project <path>]`, `wayline paper choose <part>-<n>`, and `wayline paper builds more|keep|objectives
+    [--project <path>]`.
 
     Alone it prints the order's card and does nothing else; with `--yes`, the owner's confirmation, it makes the order,
-    which compiles the paper plainly and for the venue `--for` names. `paper front -` records the front matter the owner
-    gave, a JSON object on stdin; `paper compile` compiles the current version for another venue (ticket 118); `paper
-    choose` puts one of the alternatives in its part (ticket 121); `paper builds` is the owner's choice after a paper
-    not passed (ticket 117).
+    which compiles the paper plainly and for the venue `--for` names. `paper front` records the front matter the owner
+    gave, a JSON object as its argument (ticket 126), in a file, or on stdin; `paper compile` compiles the current
+    version for another venue (ticket 118); `paper choose` puts one of the alternatives in its part (ticket 121);
+    `paper builds` is the owner's choice after a paper not passed (ticket 117).
     """
     if args and args[0] == "front":
         return _front_command(args[1:])
@@ -1406,15 +1407,16 @@ def _choose_command(args):
 
 def _front_command(args):
     parser = argparse.ArgumentParser(prog="wayline paper front", description="record the paper's front matter the owner gave: "
-                                     "a JSON object of authors, acknowledgments, funding, and competing_interests on stdin")
-    parser.add_argument("source", help="- for stdin")
+                                     "a JSON object of authors, acknowledgments, funding, and competing_interests, given as the "
+                                     "argument itself, a file, or - for stdin")
+    parser.add_argument("source", help="the JSON object itself, a file, or - for stdin")
     parser.add_argument("--project", help="the project; the active one by default")
     options, code = parse_args(parser, args)
     if options is None:
         return code
     try:
         project = find_project(options.project)
-        text = sys.stdin.read() if options.source == "-" else Path(options.source).read_text(encoding="utf-8")
+        text = json_text(options.source)
         record = set_front(project, json.loads(text))
     except (PaperError, ProjectError, LedgerError, OSError, ValueError) as failure:
         print("wayline paper front: %s" % failure, file=sys.stderr)

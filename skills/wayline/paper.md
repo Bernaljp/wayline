@@ -106,13 +106,11 @@ submitted anywhere.
 
 The authors with their affiliations, the corresponding author, the acknowledgments, the funding, and the competing
 interests are the owner's, asked once at setup at every autonomy and answerable at any time later; until said, each
-is a marked placeholder in `front.md`. Record what they give as one JSON object on stdin:
+is a marked placeholder in `front.md`. Record what they give as one JSON object, the verb's own argument in single
+quotes:
 
 ```bash
-wayline paper front - --project . <<'EOF'
-{"authors": [{"name": "Ada Lovelace", "affiliations": ["Analytical Engines Ltd"], "corresponding": true,
-  "email": "ada@example.org"}], "funding": "None.", "competing_interests": "None declared."}
-EOF
+wayline paper front '{"authors": [{"name": "Ada Lovelace", "affiliations": ["Analytical Engines Ltd"], "corresponding": true, "email": "ada@example.org"}], "funding": "None.", "competing_interests": "None declared."}' --project .
 ```
 
 The data and code availability statements are code's, written from the records; never write them for the owner.

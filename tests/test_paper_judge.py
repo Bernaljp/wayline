@@ -70,6 +70,48 @@ class SetupAnswerTest(ProjectTestCase):
         self.assertIn("paper_order", err)
         self.assertNotIn("paper_order", read_harness(self.project))
 
+    def switch(self, *args):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = cli.main(["switch", *args, "--project", str(self.project)])
+        return code, out.getvalue(), err.getvalue()
+
+    def test_the_answer_is_recorded_by_flags_of_its_own_with_no_intake_spec(self):
+        """Ticket 126: the decider and the venue each take a flag of `switch`, so no spec is sent again."""
+        code, out, err = self.switch("--paper-decider", "yes", "--paper-venue", "arxiv")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(read_harness(self.project)["paper_order"], {"decider": True, "venue": "arxiv"})
+        self.assertIn("arxiv", out)
+        code, _, err = self.switch("--paper-venue", "none")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(read_harness(self.project)["paper_order"], {"decider": True, "venue": None}, "the decider's answer is kept")
+        code, _, err = self.switch("--paper-decider", "no")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(paper_judge.setting(read_harness(self.project)), {"decider": False, "venue": None})
+
+    def test_each_answer_is_journaled_as_control_paper_order_with_what_it_replaced(self):
+        """Review of ticket 126: the switch journals its setting as every other `wayline switch` does."""
+        from wayline.ledger import Ledger
+        self.assertEqual(self.switch("--paper-decider", "yes", "--paper-venue", "arxiv")[0], 0)
+        self.assertEqual(self.switch("--paper-decider", "no")[0], 0)
+        controls = [event["payload"] for event in Ledger(self.project).read_events()[0] if event["event"] == "control"]
+        self.assertEqual(controls, [
+            {"command": "paper_order", "args": {"paper_order": {"decider": True, "venue": "arxiv"},
+                                                "from": {"decider": True, "venue": None}}, "by": "cli"},
+            {"command": "paper_order", "args": {"paper_order": {"decider": False, "venue": "arxiv"},
+                                                "from": {"decider": True, "venue": "arxiv"}}, "by": "cli"}])
+
+    def test_a_venue_alone_on_a_project_with_no_answer_takes_the_recommended_yes(self):
+        code, _, err = self.switch("--paper-venue", "nature-methods")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(read_harness(self.project)["paper_order"], {"decider": True, "venue": "nature-methods"})
+
+    def test_a_venue_guidelines_does_not_hold_is_refused_by_the_switch(self):
+        code, _, err = self.switch("--paper-decider", "yes", "--paper-venue", "no-such-venue")
+        self.assertEqual(code, 2)
+        self.assertIn("no-such-venue", err)
+        self.assertNotIn("paper_order", read_harness(self.project))
+
 
 # --- code's five checks ------------------------------------------------------------------------------------------------
 

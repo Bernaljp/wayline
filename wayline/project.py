@@ -2248,7 +2248,9 @@ def switch_command(args):
                     "with --plotting, set the library its results are drawn in at any time; "
                     "with --stop-at or --cheap-at, set its pacing thresholds at any time; "
                     "with --stop-when, set its stopping rule; with --budget, set one of its budgets "
-                    "(after setup, a changed rule or a raised budget is the owner's word alone)")
+                    "(after setup, a changed rule or a raised budget is the owner's word alone); "
+                    "with --code-shape, --code-license, --code-remote, or --code-visibility, settle its code repository; "
+                    "with --paper-decider or --paper-venue, set who orders its paper under autonomous and for which venue")
     parser.add_argument("path", nargs="?", help="the project to switch to")
     parser.add_argument("--autonomy", choices=list(AUTONOMY), help="the autonomy to set on the project, instead of switching")
     parser.add_argument("--fallback", choices=list(CONSENTS),
@@ -2273,12 +2275,42 @@ def switch_command(args):
     parser.add_argument("--budget", metavar="NAME=HOURS",
                         help="one budget to set on the project, instead of switching: wallclock_hours=<hours> or "
                              "gpu_hours=<hours>, or =none for no limit")
+    # Setup's seventh and eighth answers, each part a flag of its own, so neither sends the intake's spec again (ticket 126).
+    parser.add_argument("--code-shape", choices=["package", "reproducibility"],
+                        help="the code repository's shape, instead of switching: the setup's answer, which creates its private "
+                             "GitHub repository when it has no remote yet")
+    parser.add_argument("--code-license", metavar="SPDX", help="the code repository's license, the inherited one by default")
+    parser.add_argument("--code-remote", metavar="OWNER/NAME",
+                        help="the owner's own GitHub repository for wayline to take over, instead of a new private one")
+    parser.add_argument("--code-visibility", choices=["private", "public"],
+                        help="public makes the code repository public: on the irreversible list, the owner's word only")
+    parser.add_argument("--confirm-public", action="store_true",
+                        help="with --code-remote, the owner's one confirmation that their own public repository may be taken over")
+    parser.add_argument("--paper-decider", choices=["yes", "no"],
+                        help="under autonomous, whether the decider judges the paper order when the run's rule ends, instead of switching")
+    parser.add_argument("--paper-venue", metavar="SLUG",
+                        help="the venue the decider's paper order is for, a slug of the harness's guidelines/, or none")
     parser.add_argument("--project",
-                        help="with --autonomy, --fallback, --ladder, --environment, --plotting, --stop-at, --cheap-at, --stop-when, or "
-                             "--budget, the project to set; the active one by default")
+                        help="with --autonomy, --fallback, --ladder, --environment, --plotting, --stop-at, --cheap-at, --stop-when, "
+                             "--budget, a --code- or a --paper- flag, the project to set; the active one by default")
     options, code = parse_args(parser, args)
     if options is None:
         return code
+    code_flags = (options.code_shape, options.code_license, options.code_remote, options.code_visibility, options.confirm_public or None)
+    paper_flags = (options.paper_decider, options.paper_venue)
+    if any(value is not None for value in code_flags + paper_flags):
+        others = (options.path, options.autonomy, options.fallback, options.ladder, options.environment, options.plotting,
+                  options.stop_at, options.cheap_at, options.stop_when, options.budget)
+        both = any(value is not None for value in code_flags) and any(value is not None for value in paper_flags)
+        if both or any(value is not None for value in others):
+            print("wayline switch: give the code repository's flags (--code-...) or the paper order's (--paper-...) on their own, "
+                  "not with a project to switch to or another setting (--project names the project they set)", file=sys.stderr)
+            return 2
+        if any(value is not None for value in code_flags):
+            from wayline import code_repository
+            return code_repository.switch_command(options)
+        from wayline import paper_judge
+        return paper_judge.switch_command(options)
     if options.stop_when is not None or options.budget is not None:
         others = (options.path, options.autonomy, options.fallback, options.ladder, options.environment, options.plotting,
                   options.stop_at, options.cheap_at)

@@ -18,8 +18,10 @@ raises one, with `wayline switch --budget`.
 
 **The switches.** `wayline switch --stop-when <rule>` and `wayline switch --budget <name>=<value>` write `harness.json`
 and then journal `control` (`stop_when`, `budget`), so a crash between the two leaves a run that starts from the new
-setting. After setup, changing the rule or raising a budget is on the irreversible list (decision 4): the owner's word
-alone, which the decider is refused and which the switch, the owner's own verb, says when it applies.
+setting. A value equal to the current one is written and journaled too, `from` equal to it: it is the owner's answer
+to setup's fifth question, which would otherwise live only in the conversation (ticket 126). After setup, changing the
+rule or raising a budget is on the irreversible list (decision 4): the owner's word alone, which the decider is refused
+and which the switch, the owner's own verb, says when it applies.
 """
 
 import json
@@ -268,7 +270,9 @@ def set_stop_when(project, rule, by="cli"):
     """`wayline switch --stop-when`: write the stopping rule to `harness.json`, then journal `control stop_when`.
 
     `rule` is `objectives`, `frontier`, or a list of ids of objectives the project holds. Returns
-    `{from, to, changed, after_setup}`; nothing is written or journaled when it does not change.
+    `{from, to, changed, after_setup}`. An answer equal to the rule is the owner's word all the same: it is written
+    and journaled with `from` equal to it (ticket 126), so setup's fifth answer reaches the ledger when it is the
+    default, which `harness.json` does not hold until then.
     """
     from wayline.objectives import read_objectives  # the objectives module imports the project module, as this one does
     project = Path(project).resolve()
@@ -287,8 +291,6 @@ def set_stop_when(project, rule, by="cli"):
         before = rule_of(harness)
         events, _ = ledger.read_events()
         report = {"from": before, "to": rule, "changed": before != rule, "after_setup": after_setup(events)}
-        if before == rule:
-            return report
         write_harness(project, dict(harness, stop_when=rule), "stopping rule %s" % (rule if isinstance(rule, str) else ",".join(rule)))
         control(project, "stop_when", {"stop_when": rule, "from": before}, by=by)
     return report
@@ -299,7 +301,8 @@ def set_budget(project, name, value, by="cli"):
 
     `name` is `wallclock_hours` or `gpu_hours` and `value` a number of hours, 0 or more, or None for no limit.
     Returns `{name, from, to, changed, raised, after_setup}`; `raised` is a limit lifted or removed, which after setup
-    is on the irreversible list.
+    is on the irreversible list. A value equal to the budget is written and journaled all the same, as the stopping
+    rule's is (ticket 126).
     """
     if name not in BUDGETS:
         raise ProjectError("a budget is one of %s, got %r" % (", ".join(BUDGETS), name))
@@ -316,8 +319,6 @@ def set_budget(project, name, value, by="cli"):
         raised = before is not None and (value is None or value > before)
         report = {"name": name, "from": before, "to": value, "changed": before != value, "raised": raised,
                   "after_setup": after_setup(events)}
-        if before == value:
-            return report
         budgets[name] = value
         write_harness(project, dict(harness, budgets=budgets), "budget %s=%s" % (name, "none" if value is None else "%g" % value))
         control(project, "budget", {"name": name, "value": value, "from": before}, by=by)
@@ -356,7 +357,8 @@ def switch_command(options):
         return 1
     if options.stop_when is not None:
         if not report["changed"]:
-            print("the stopping rule is already %s on %s" % (describe_rule(report["to"]), project))
+            print("the stopping rule stays %s on %s: the owner's answer is recorded"
+                  % (describe_rule(report["to"]), project))
             return 0
         print("stopping rule from %s to %s on %s" % (describe_rule(report["from"]), describe_rule(report["to"]), project))
         if report["after_setup"]:
@@ -365,7 +367,8 @@ def switch_command(options):
         def shown(value):
             return "no limit" if value is None else "%g hour(s)" % value
         if not report["changed"]:
-            print("budget %s is already %s on %s" % (report["name"], shown(report["to"]), project))
+            print("budget %s stays %s on %s: the owner's answer is recorded"
+                  % (report["name"], shown(report["to"]), project))
             return 0
         print("budget %s from %s to %s on %s" % (report["name"], shown(report["from"]), shown(report["to"]), project))
         if report["raised"] and report["after_setup"]:

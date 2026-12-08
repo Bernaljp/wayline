@@ -155,7 +155,11 @@ class RoutingTest(unittest.TestCase):
         self.assertEqual(rules["consolidate"], {"confirm"})
         self.assertIn("confirm", rules["paper --yes"])
         self.assertIn("confirm", rules["paper"])
-        self.assertEqual(rules["paper front -"], {"record"})
+        self.assertEqual(rules["paper front"], {"record"})
+        self.assertEqual(rules["switch --code-shape"], {"record"}, "setup's seventh answer, without the intake's spec (ticket 126)")
+        self.assertEqual(rules["switch --paper-decider"], {"record"}, "setup's eighth answer, without the intake's spec")
+        self.assertEqual(rules["switch --code-visibility public"], {"confirm"})
+        self.assertNotIn("intake --from -", rules)
         self.assertEqual(rules["promote skill"], {"confirm"})
 
 
