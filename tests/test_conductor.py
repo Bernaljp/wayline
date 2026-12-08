@@ -89,7 +89,7 @@ def combined(results):
 
 
 def drive(conductor, waves=None):
-    """Waves until the run ends or nothing is in flight, settling the sessions in between; every wave's result.
+    """Waves until the run ends or nothing is in flight (workers, verdicts, the decider), settling the sessions in between.
 
     A wave does not wait for its workers, so a test that wants a ticket carried settles the sessions
     the last wave started before it takes the next one. `waves` bounds how many it takes.
@@ -97,7 +97,7 @@ def drive(conductor, waves=None):
     results = []
     while True:
         results.append(conductor.wave())
-        if results[-1].ended or not conductor.flight or (waves is not None and len(results) >= waves):
+        if results[-1].ended or not (conductor.flight or conductor.judging) or (waves is not None and len(results) >= waves):
             return results
         conductor.settle()
 

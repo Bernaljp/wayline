@@ -591,8 +591,8 @@ class ConductorVerdictTest(ConductorCase):
 
     def test_a_failing_verdict_fails_the_ticket_with_the_findings_as_its_output(self):
         self.quality()
-        result = combined(self.conduct_with([failing()]))
-        self.assertEqual(self.ticket()["status"], "failed")
+        result = combined(self.conduct_with([failing()], waves=3))
+        self.assertEqual(self.ticket()["status"], "running", "the wave that carried the verdict took its resume up (ticket 129)")
         payload = self.payload("ticket_failed")
         self.assertEqual(payload["next"], "resume")
         self.assertEqual(payload["attempt"], 1)
@@ -626,10 +626,10 @@ class ConductorVerdictTest(ConductorCase):
 
     def test_the_second_verdict_is_not_spent_once_the_first_has_failed(self):
         self.quality(difficulty=4)
-        self.conduct_with([failing(), passing()])
+        self.conduct_with([failing(), passing()], waves=3)
         self.assertEqual([event["payload"]["verdict_type"] for event in self.events("verdict")],
                          [gates.QUALITY])
-        self.assertEqual(self.ticket()["status"], "failed")
+        self.assertEqual(self.first("ticket_failed")["attempt"], 1)
 
     def test_the_diff_verdict_of_a_difficulty_three_ticket_names_the_integrated_commit(self):
         self.quality(criteria=[], difficulty=3)
@@ -654,10 +654,14 @@ class ConductorVerdictTest(ConductorCase):
             fake.script(passing(), role=gates.VERIFIER)
             fake.script(passing(), role=gates.VERIFIER)
             self.conductor.action = schedule.NORMAL
-            second = self.conductor.wave()
+            # The verdicts run beside the waves, one after the other (ticket 129): the next waves carry them.
+            later = [self.conductor.wave()]
+            while self.conductor.judging:
+                self.conductor.settle()
+                later.append(self.conductor.wave())
         self.assertEqual(self.ticket()["status"], "accepted")
-        self.assertEqual((first.accepted, second.accepted), ([], [1]))
-        self.assertTrue(first.touched and second.touched)
+        self.assertEqual((first.accepted, [wave.accepted for wave in later]), ([], [[], [], [1]]))
+        self.assertTrue(first.touched and later[-1].touched)
 
     def test_the_verb_exits_nonzero_and_names_the_ticket_its_verdict_failed(self):
         """A rejected ticket is in neither the frontier nor the running set, so the verb says it."""

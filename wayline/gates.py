@@ -765,7 +765,7 @@ def findings_text(findings, empty="no finding was named"):
 def verdict(subject_kind, subject, question, paths, scope_limit, *, project, author_model,
             verdict_type, ticket=None, harness_root=HARNESS_ROOT, policy=None, ledger=None,
             cwd=None, memo=None, run_dir=None, role=VERIFIER, fall_back=None, rung=None, code_rule=None, inherited=None,
-            objectives=None, told=None):
+            objectives=None, told=None, on_start=None, adopted=None):
     """One Type-B verdict, journaled: every verdict in the harness comes through here.
 
     A verdict is journaled because its session id and its model are the whole of what makes it
@@ -776,7 +776,7 @@ def verdict(subject_kind, subject, question, paths, scope_limit, *, project, aut
                          author_model=author_model, verdict_type=verdict_type, ticket=ticket,
                          harness_root=harness_root, policy=policy, cwd=cwd, memo=memo,
                          run_dir=run_dir, role=role, fall_back=fall_back, rung=rung, code_rule=code_rule, inherited=inherited,
-                         objectives=objectives, told=told)
+                         objectives=objectives, told=told, on_start=on_start, adopted=adopted)
     ledger_for(ledger or Path(project).resolve()).append_event(
         VERDICT, taken.payload, ticket=taken.ticket, session_id=taken.session_id)
     return taken
@@ -798,7 +798,7 @@ def verdict_for(ask, **context):
 def take_verdict(subject_kind, subject, question, paths, scope_limit, *, project, author_model,
                  verdict_type, ticket=None, harness_root=HARNESS_ROOT, policy=None,
                  cwd=None, memo=None, run_dir=None, role=VERIFIER, fall_back=None, rung=None, code_rule=None, inherited=None,
-                 objectives=None, told=None):
+                 objectives=None, told=None, on_start=None, adopted=None):
     """One verifier session, validated but not journaled; `verdict` is this plus the journal.
 
     `role` names the judging role, the verifier unless a decision names another; whichever it
@@ -828,6 +828,11 @@ def take_verdict(subject_kind, subject, question, paths, scope_limit, *, project
     (ticket 97), held the same way: each one judged, and one that does not hold fails the verdict. `objectives` is the
     ticket's objective proposals waiting for their judgment (ticket 91): each one judged, an upheld `answer` written and
     passing the numbers and locator checks (`objective_changes.answer_problem`); one not upheld fails nothing.
+
+    `on_start(Started)` fires when each of its sessions' processes exists, the launch and its resume (ticket 129: the
+    conductor keeps where to find a verdict in flight, for the conductor after a restart). `adopted` is an `Adopted`
+    session a conductor that died launched: nothing is launched, its stream is waited on and read as the launch's would
+    have been, and it is resumed once only when it was not itself the resume.
     """
     if verdict_type not in VERDICT_TYPES:
         raise GateError("verdict_type is one of %s, got %r" % (", ".join(VERDICT_TYPES), verdict_type))
@@ -863,7 +868,12 @@ def take_verdict(subject_kind, subject, question, paths, scope_limit, *, project
         schema_path=Path(harness_root).resolve() / "schemas" / (VERDICT_SCHEMA + ".json"),
         max_minutes=_budget(policy, "max_minutes"),
     )
-    envelope = worker.launch(request)
+    if adopted is None:
+        envelope, resumable = worker.launch(request, on_start=on_start), True
+    else:
+        if adopted.max_minutes is None:
+            adopted.max_minutes = request.max_minutes
+        envelope, resumable = adopted.wait(request.schema_path), not adopted.resumed
     raise_if_refused(envelope, model, what)
     heard = list(envelope.rate_limit_events)
     answer_check = None
@@ -873,8 +883,8 @@ def take_verdict(subject_kind, subject, question, paths, scope_limit, *, project
         def answer_check(text):
             return objective_changes.answer_problem(project, text)
     problem = _unusable(envelope, code_rule, inherited, objectives, answer_check)
-    if problem is not None and envelope.session_id:
-        envelope = worker.resume(request, envelope.session_id, RESUME_VERDICT % problem)
+    if problem is not None and envelope.session_id and resumable:
+        envelope = worker.resume(request, envelope.session_id, RESUME_VERDICT % problem, on_start=on_start)
         raise_if_refused(envelope, model, what)
         heard += envelope.rate_limit_events
         problem = _unusable(envelope, code_rule, inherited, objectives, answer_check)
@@ -900,6 +910,43 @@ def take_verdict(subject_kind, subject, question, paths, scope_limit, *, project
         model_ran=None if worker.ran_as_asked(model, envelope) else worker.model_ran(envelope),
         rate_limit_events=heard,
     )
+
+
+@dataclass
+class Adopted:
+    """A verdict session a conductor launched and died before it returned, taken up by the next one (ticket 129).
+
+    `run_dir` is the verdict's session directory, the one its process names in `WAYLINE_RUN`; `stream` is the stream
+    of the session itself, the launch's or its `resume-<k>`'s, and `resumed` says it is the resume. `wait` reads the
+    stream until its result or the process is gone, holding a session nobody's launcher times to `max_minutes` from
+    `started_at` (epoch seconds) as a re-adopted worker is held (SIGTERM, then SIGKILL past `STOP_WAIT_S`), and returns
+    its envelope, validated against `schema_path`.
+    """
+
+    pid: Optional[int]
+    run_dir: Path
+    stream: Path
+    resumed: bool = False
+    started_at: Optional[float] = None
+    max_minutes: Optional[float] = None
+    poll_s: float = 1.0
+
+    STOP_WAIT_S = 15
+
+    def alive(self):
+        return self.pid is not None and worker.pid_alive(self.pid, self.run_dir)
+
+    def wait(self, schema_path):
+        tail, terminated = worker.StreamTail(self.stream), None
+        while tail.read().result is None and self.alive():
+            if terminated is None and self.started_at is not None and self.max_minutes \
+                    and time.time() - self.started_at > self.max_minutes * 60:
+                worker.terminate(self.pid, self.run_dir)
+                terminated = time.monotonic()
+            elif terminated is not None and time.monotonic() - terminated > self.STOP_WAIT_S:
+                worker.terminate(self.pid, self.run_dir, hard=True)
+            time.sleep(self.poll_s)
+        return worker.read_envelope(self.stream, schema_path, record=True)
 
 
 def _budget(policy, key):

@@ -4,7 +4,7 @@
   "description": "The global defaults in policy.json (Implementation Decisions 14); a project overrides any key in harness.json.policy. `tiers` is the rung ladder of Implementation Decisions 16, cheapest first, and `difficulty` maps each level to a rung's 1-based index; a rung's effort never passes high (the cap), which binds neither `roles` nor `verifier`. The old `difficulty` shape (a level mapped to a model and an effort) is refused, and `wayline upgrade` rewrites a project's override of it to rungs; a `difficulty` naming a rung the list does not have is refused by `project.check_policy`, which the schema cannot express.",
   "type": "object",
   "required": [
-    "tiers", "difficulty", "budget", "roles", "verifier", "max_parallel_workers", "poll_seconds", "heartbeat_stale_s",
+    "tiers", "difficulty", "budget", "roles", "verifier", "max_parallel_workers", "max_parallel_verdicts", "poll_seconds", "heartbeat_stale_s",
     "acceptance_timeout_s", "pacing", "model_fallback", "context_pack", "escalation", "stall", "proposals", "goal", "absorb",
     "consultant", "kb", "scout", "provenance", "artifacts", "reservations", "jobs", "tick", "dashboard", "fixtures",
     "figures", "plot_index", "plot_checks", "repeats", "quiet_hours", "per_window_worker_budget"
@@ -46,6 +46,7 @@
       }
     },
     "max_parallel_workers": {"type": "integer", "minimum": 1},
+    "max_parallel_verdicts": {"type": "integer", "minimum": 1, "description": "The verdict and decider sessions the conductor runs at once, in slots of their own beside the workers (ticket 129)."},
     "poll_seconds": {"type": "number", "minimum": 1},
     "heartbeat_stale_s": {"type": "number", "minimum": 1},
     "acceptance_timeout_s": {"type": "number", "minimum": 1},

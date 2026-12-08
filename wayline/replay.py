@@ -304,7 +304,8 @@ class View:
     `ladder_changes` is the ladder consent of decision 16, folded the same way from a
     `control ladder_changes`. `stall` is the stall counter of
     decision 5, rebuilt from the `wave` event the conductor journals at the end of every settling
-    wave: progress resets it, and so does a `stall`, after which the count starts again. Nothing
+    wave: progress resets it, a wave journaled `waiting` (a ticket still in its verdicts or a job running, ticket 129)
+    leaves it as it was, and a `stall` resets it, after which the count starts again. Nothing
     else does, so a run started with `--resume` and one started without rebuild the same view.
 
     What other processes ask for is held until the event that carries it out. A `stop` belongs to
@@ -425,7 +426,10 @@ class View:
             self._control(payload, identifier)
         elif name == WAVE:
             if (_int(payload.get("outcomes")) or 0) > 0:
-                self.stall = 0 if payload.get("progressed") else self.stall + 1
+                if payload.get("progressed"):
+                    self.stall = 0
+                elif not payload.get("waiting"):  # a ticket in its verdicts or a job running: the work moves (ticket 129)
+                    self.stall += 1
         elif name == STALL:
             self.stall = 0
             if payload.get("action") == "replan":

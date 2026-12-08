@@ -216,6 +216,7 @@ K_SIZE = "size"
 K_NUMBER = "number"
 K_OUTCOMES = "outcomes"
 K_PROGRESSED = "progressed"
+K_WAITING = "waiting"  # a settling wave with a ticket in its verdicts or a job running, which the stall counter skips (ticket 129)
 K_WAVES = "waves"
 K_SLUG = "slug"
 K_FROM_LEVEL = "from_level"
@@ -348,7 +349,7 @@ EVENTS = {
     JOB_CANCELLED: (K_JOB, K_REASON, K_LOG_TAIL),
     JOB_WAITING: (K_JOB, K_TICKET, K_REASON),
     MANIFEST: (K_PATH, K_SHA256, K_SIZE, K_JOB, K_RUN_ID),
-    WAVE: (K_NUMBER, K_OUTCOMES, K_PROGRESSED),
+    WAVE: (K_NUMBER, K_OUTCOMES, K_PROGRESSED, K_WAITING),
     STALL: (K_WAVES, K_ACTION),
     PROMOTED: (K_SLUG, K_FROM_LEVEL, K_TO_LEVEL, K_TRIGGER),
     DEMOTED: (K_SLUG, K_FROM_LEVEL, K_TO_LEVEL, K_TRIGGER),

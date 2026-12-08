@@ -48,6 +48,8 @@ What M0 and M1 build here, and what they leave to the tickets that extend them:
   tickets (`plan.cut_graph` with a replan, what `wayline plan --replan` runs), or, under radius
   `strict`, ends the run with `stall_strict` and renders `REPORT.md`. `wayline run --simulate-failure
   <id>` fails every acceptance of one ticket, so the owner can watch the whole ladder in minutes.
+  A verdict that passed is progress, and a settling wave in which a ticket is still in its verdicts or a job
+  is running is journaled `waiting` and counts neither way (ticket 129).
 - The integration protocol (ticket 08), one ticket at a time under the ledger lock. A rebase
   conflict is aborted and the `integrator` role is launched once in the worktree, on the
   conflicting paths, to finish the rebase itself; the conductor's second rebase is the check, and
@@ -129,8 +131,14 @@ What M0 and M1 build here, and what they leave to the tickets that extend them:
   `model_not_served`, which is never resumed or retried: the rung is held, one human-only decision ticket
   per held rung asks the owner to edit the policy, and launches at every other rung go on. The hold is that
   open ticket, so a replay rebuilds it and the owner's answer lifts it.
-- The Type-B gate of decision 11 (ticket 32): a done ticket's verdicts are queued and drained
-  later in the same wave, and the ticket is `accepted` when every one of them passed.
+- The Type-B gate of decision 11 (ticket 32): a done ticket's verdicts are queued, and the ticket is
+  `accepted` when every one of them passed. Verdicts off the wave's path (ticket 129): a verdict, and the
+  decider on a decision ticket or a parked proposal, is a session the wave launches and polls as it does a
+  worker's, in a thread of its own, at most `policy.max_parallel_verdicts` (2) of them at once, and the wave
+  goes on reading results, launching jobs, and launching tickets while they run. A ticket's verdicts run one
+  after another. Where a verdict's session runs is kept beside the attempt's session (`verdict-session.json`),
+  so a conductor restarted while it runs re-adopts it by its stream and pid, and launches it again only when it
+  died without its answer.
 - Drawings at rest points (decision 17; ticket 100, `wayline.drawings`). Before a run ends on an empty frontier, and
   before it comes to rest on a decision ticket the owner answers under `checkpoints` (a checkpoint pause), code opens
   one `drawing` ticket per result changed since its last drawing, and the run goes on until they are done. At an end
@@ -173,7 +181,7 @@ import uuid
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import NamedTuple, Optional
+from typing import Callable, NamedTuple, Optional
 
 from wayline import HARNESS_ROOT, code_repository, concerns, decider, decisions, drawings, gates, methods, notify, numbers, objective_changes, objectives, pacing, proposals, references, replay, reproduce, resources, schedule, sections, software, stopping, survey, tick, tickets, verification, worker
 from wayline import goal as goals
@@ -207,6 +215,9 @@ LEDGER_COMMIT = "ledger: wave %d"
 SECTIONS_CHECK = "wayline: the declared sections got their passages"
 VERIFICATION_CHECK = "wayline: the verification names its route"  # ticket 97: a verification ticket's verdict, at its acceptance
 INHERITED_FILE = "inherited.json"  # beside a ticket attempt's session: its verdicts on inherited claims, for its verdict (ticket 97)
+# Beside a ticket attempt's session: where its verdict in flight runs, for the conductor after a restart (ticket 129).
+VERDICT_SESSION_FILE = "verdict-session.json"
+VERDICT_SLOTS = 2  # `policy.max_parallel_verdicts` when the policy names none (ticket 129)
 # The acceptance result the check of a ticket's references adds in the worktree (decision 17; ticket 98).
 REFERENCES_CHECK = "wayline: every cited work is a dossier or listed, at a locator its level holds"
 # The acceptance result the provenance linter adds in the worktree over a result's passages and findings (decision 17; ticket 88).
@@ -606,6 +617,8 @@ class WaveResult:
     jobs_finished: int = 0
     # The changes keep-if-better kept: progress toward the goal, for the stall counter (ticket 39).
     kept: int = 0
+    # The verdicts that passed in this wave: progress, for the stall counter (ticket 129).
+    verdicts_passed: int = 0
     # The escalation steps this wave took, as `(ticket, step)`, and whether it journaled a stall (ticket 38).
     escalated: list = field(default_factory=list)
     stalled: bool = False
@@ -635,6 +648,28 @@ class _Queued:
     ticket: int
     attempt: int
     asks: list
+
+
+@dataclass
+class _Judging:
+    """A verdict or decider session in flight (ticket 129), in one of `policy.max_parallel_verdicts` slots.
+
+    Its thread blocks on the session as a worker's thread does, and the wave carries what it came to once the thread
+    has ended: `outcome`, what the session returned, or `failure`, what it raised. A verdict's `entry` is its ticket's
+    gate, the verdict in flight being `entry.asks[0]` and the rest following it one at a time; a decider's `carry(judging,
+    result)` is what the wave makes of its answer. `adopted` says a restart took the session over from the conductor
+    that launched it. `busy` is where its session writes while it runs, which the wave's ledger commit leaves alone.
+    """
+
+    key: tuple
+    what: str
+    thread: Optional[threading.Thread] = None
+    entry: Optional[_Queued] = None
+    carry: Optional[Callable] = None
+    outcome: object = None
+    failure: Optional[BaseException] = None
+    adopted: bool = False
+    busy: tuple = ()
 
 
 @dataclass
@@ -780,6 +815,9 @@ class Conductor:
         # The Type-B queue of decision 11: what each done ticket earned, drained later in the wave
         # because a verdict is model work like any other and is paced like any other.
         self.verdicts = []
+        # The verdict and decider sessions in flight, by key (ticket 129): `("verdict", ticket)`, `("decision", ticket)`, or
+        # `("proposal", id)`. The wave polls them as it polls workers, and launches no more than `max_parallel_verdicts`.
+        self.judging = {}
         # The pacing action of wave step 8, computed from the latest reading of each window, and the
         # resource answer of step 7, which the job poller replaces with the free-slot rule of
         # `wayline.resources`. `clock` is the time pacing reads, which a test moves across a reset.
@@ -936,6 +974,7 @@ class Conductor:
         # Jobs need no model, so they are polled, retried, closed, and launched whatever the pacing says (wave steps 2 and 8).
         self._poll_jobs(result)
         self._poll(result)
+        self._poll_judging(result)
         self._place_jobs(result)
         self._software(result)
         self._objective_changes()
@@ -1137,10 +1176,12 @@ class Conductor:
                 thread.join()
 
     def settle(self, timeout=None):
-        """Wait until every session this conductor started has returned; the next wave carries them."""
+        """Wait until every session this conductor started has returned, verdicts included; the next wave carries them."""
         for attempt in list(self.flight.values()):
             if attempt.thread is not None:
                 attempt.thread.join(timeout)
+        for judging in list(self.judging.values()):  # the verdict and decider sessions (ticket 129)
+            judging.thread.join(timeout)
         for thread in list(self.notifying):
             thread.join(timeout)
 
@@ -1163,6 +1204,8 @@ class Conductor:
             return True
         if any(attempt.adopted and attempt.tail.read().result is not None for attempt in self.flight.values()):
             return True
+        if any(not judging.thread.is_alive() for judging in self.judging.values()):
+            return True  # a verdict or the decider returned (ticket 129)
         try:
             return self.ledger.journal_path.stat().st_size > self.offset
         except OSError:
@@ -1191,9 +1234,28 @@ class Conductor:
         """The `wave` event of a settling wave, which is what lets a restart rebuild the stall counter."""
         closed, self._closed_without_step = self._closed_without_step, False
         if result.outcomes:
-            # A drawing that failed with no step closed its ticket, which is progress as much as one done (ticket 100).
-            self.ledger.append_event(WAVE, {"number": self.number, "outcomes": result.outcomes,
-                                            "progressed": bool(result.done or result.findings or result.jobs_finished or result.kept or closed)})
+            # A drawing that failed with no step closed its ticket, which is progress as much as one done (ticket 100), and
+            # a verdict that passed is progress too (ticket 129).
+            progressed = bool(self._progressed(result) or closed)
+            payload = {"number": self.number, "outcomes": result.outcomes, "progressed": progressed}
+            if not progressed and self._work_moves():
+                payload["waiting"] = True  # the stall counter skips the wave: a verdict or a job is under way (ticket 129)
+            self.ledger.append_event(WAVE, payload)
+
+    @staticmethod
+    def _progressed(result):
+        """Whether the wave closed a ticket, filed a finding, finished a job, kept a change, or passed a verdict."""
+        return bool(result.done or result.findings or result.jobs_finished or result.kept or result.verdicts_passed)
+
+    def _work_moves(self):
+        """Whether a ticket is still in its verdicts (queued or running) or a job is running (ticket 129).
+
+        A wave that carried a failure while either holds is not a settling wave without progress: on ticket 122's live
+        run, waves spent on verdicts started stall replans while the verdicts and the GPU jobs were the work.
+        """
+        if self.verdicts or any(key[0] == "verdict" for key in self.judging):
+            return True
+        return any((job or {}).get("status") == "running" for job in self.view.jobs.values())
 
     def _end(self, result):
         """`run_ended`: once a stop has been applied, or once the frontier is empty, nothing runs, and no verdict is queued.
@@ -1210,7 +1272,7 @@ class Conductor:
                 for identifier, attempt in list(self.flight.items()):
                     if attempt.want is not None and not attempt.running:
                         self.flight.pop(identifier)
-                if self.flight:
+                if self.flight or self.judging:
                     return
             else:
                 left = sorted(identifier for identifier, attempt in self.flight.items() if attempt.running or attempt.adopted)
@@ -1224,8 +1286,9 @@ class Conductor:
             return  # a paper order rests the run until its paper is composed (ticket 115)
         if self._resting is not None:
             return  # the run rests on an end that holds (the rule, a budget, a strict stall): that end, not this one, ends it
-        if self.flight or self.verdicts:
-            # Queued verdicts wait on pacing or on the hold on Fable's weekly window, and are taken once it allows.
+        if self.flight or self.verdicts or self.judging:
+            # Queued verdicts wait on pacing or on the hold on Fable's weekly window, and are taken once it allows; the
+            # verdict and decider sessions in flight are carried by a later wave (ticket 129).
             return
         if self._owed_steps() or self._owed_replan() is not None or self._owed_objective_replans():
             return  # a failed ticket still waits on its step, a stall or an empty frontier on its replan: all wait, like any model work
@@ -2216,7 +2279,8 @@ class Conductor:
         """Queue again the verdicts a done ticket earned and no conductor took (decision 11).
 
         The queue lived in the process that died. A verdict the journal already holds as passed is
-        not taken twice, and a ticket all of whose verdicts passed is accepted here.
+        not taken twice, and a ticket all of whose verdicts passed is accepted here. A verdict session
+        the dead conductor launched and that still runs, or returned unread, is re-adopted (ticket 129).
         """
         for identifier, entry in sorted(graph.items()):
             known = self.view.tickets.get(identifier)
@@ -2225,7 +2289,7 @@ class Conductor:
                 continue
             if identifier in self.view.discarded:
                 continue  # a discarded change is not on `main`, and earns no verdict (ticket 39)
-            if any(queued.ticket == identifier for queued in self.verdicts):
+            if identifier in self._in_verdicts():
                 continue
             ticket, _ = self._ticket(identifier)
             difficulty = launched.difficulty if launched.difficulty is not None else entry.get("difficulty", ticket["difficulty"])
@@ -2236,7 +2300,10 @@ class Conductor:
                                            inherited=self._inherited_items(identifier, launched.number),
                                            objectives=objective_changes.awaiting(self.project, identifier))
             if asks:
-                self.verdicts.append(_Queued(identifier, launched.number, asks))
+                queued = _Queued(identifier, launched.number, asks)
+                if self._readopt_verdict(queued):
+                    continue  # its verdict session outlived the conductor that launched it (ticket 129)
+                self.verdicts.append(queued)
                 self.say("  ticket %d is done and its %s verdict was never taken; queued again"
                          % (identifier, ", ".join(ask.verdict_type for ask in asks)))
             elif earned:
@@ -3396,7 +3463,7 @@ class Conductor:
         on a step, or open on the frontier."""
         from wayline import run_end
         frontier = {entry["id"] for entry in tickets.frontier(self._graph())}
-        judged = {entry.ticket for entry in self.verdicts}
+        judged = self._in_verdicts()
         stepping = set(self._owed_steps())
         return [fields["id"] for fields in run_end.scope_downs(self.project)
                 if fields["status"] == "running" or fields["id"] in self.flight or fields["id"] in judged
@@ -3512,11 +3579,11 @@ class Conductor:
         if self._draws_before_the_end(drawings.ORDER):
             self._say_order(order, "draws the changed results first")
             return
-        if self.verdicts and self.view.hold is None:
+        if self._in_verdicts() and self.view.hold is None:
             # A failed verdict sends its ticket back, whose findings the paper is made from; one held on Fable's spent
             # window is not waited for, or the order would wait for the window.
             self._say_order(order, "waits for the verdicts of ticket(s) %s" % ", ".join(
-                str(identifier) for identifier in sorted({entry.ticket for entry in self.verdicts})))
+                str(identifier) for identifier in sorted(self._in_verdicts())))
             return
         batch = paper.waiting_on(self.project, order)
         if batch:
@@ -5516,11 +5583,14 @@ class Conductor:
 
         One session per ticket, taken here like a verdict rather than picked as a worker: at the decider's
         tier (`policy.roles.decider`), with `decision.json` as its schema and no worktree, since it writes
-        nothing but its answer. It is model work, so it waits under pacing and, when its tier is Fable, under
-        the hold on Fable's weekly window, falling back to Opus when the consent says (decision 15). A ticket
-        answered is closed in this same wave, so what it paused launches now rather than a wave later; one the
-        decider was refused turns human-only and waits for the owner; one nobody could decide is handed to a
-        person (`ticket_needs_human`) rather than tried again every wave.
+        nothing but its answer. It runs beside the wave in a slot of `policy.max_parallel_verdicts`, as a
+        verdict does (ticket 129), and the wave that finds it returned carries it (`_carry_decided`). It is
+        model work, so it waits under pacing and, when its tier is Fable, under the hold on Fable's weekly
+        window, falling back to Opus when the consent says (decision 15). A ticket answered is closed in the
+        wave that carries it, so what it paused launches in that wave; one the decider was refused turns
+        human-only and waits for the owner; one nobody could decide is handed to a person (`ticket_needs_human`)
+        rather than tried again every wave. The empty frontier's tickets are decided in the wave, in one session
+        (`_decide_frontier`): nothing else is launchable then.
         """
         if not self._decider_takes():
             return
@@ -5535,24 +5605,69 @@ class Conductor:
         if frontier and not self._decide_frontier(frontier, result):
             return
         for fields, body, record in asked:
-            if self._holds_launches() or self.action != schedule.NORMAL:
+            if ("decision", fields["id"]) in self.judging:
+                continue  # its decider is running
+            if self._holds_launches() or self.action != schedule.NORMAL or not self._verdict_slot_free():
                 return
-            outcome, stopped = self._launch_decider("the decider on ticket %d" % fields["id"], lambda falls_back: decider.decide_ticket(
-                self.project, fields, body, record, harness_root=self.harness_root, policy=self.policy, fall_back=falls_back,
-                notify=self.notify))
-            if stopped:
-                return
-            if outcome is None:
-                continue
-            if outcome.status == "failed":
-                self._decider_failed(fields["id"], outcome.why)
-                continue
-            self.say("  ticket %d: %s" % (fields["id"], outcome.line))
-            if outcome.status == "decided":
-                result.decided.append(fields["id"])
-        if result.decided:
+            self._launch_decider_session(
+                ("decision", fields["id"]), "the decider on ticket %d" % fields["id"],
+                lambda falls_back, fields=fields, body=body, record=record: decider.decide_ticket(
+                    self.project, fields, body, record, harness_root=self.harness_root, policy=self.policy, fall_back=falls_back,
+                    notify=self.notify), self._carry_decided)
+
+    def _carry_decided(self, judging, result):
+        """The decider's answer on one decision ticket, carried by the wave that found it returned (ticket 129).
+
+        An answered ticket is closed at once, so what it paused is launchable in this same wave.
+        """
+        identifier = judging.key[1]
+        outcome = self._decider_outcome(judging)
+        if outcome is None:
+            return
+        if outcome.status == "failed":
+            self._decider_failed(identifier, outcome.why)
+            return
+        self.say("  ticket %d: %s" % (identifier, outcome.line))
+        if outcome.status == "decided":
+            result.decided.append(identifier)
             self._tail()
-            self._apply_answers()  # closed now, so what the answered tickets paused is launchable in this wave
+            self._apply_answers()  # closed now, so what the answered ticket paused is launchable in this wave
+
+    def _launch_decider_session(self, key, what, decide, carry):
+        """One decider session launched beside the wave in a slot of `max_parallel_verdicts` (ticket 129); whether it was.
+
+        `decide(falls_back)` is the launch, run in the session's thread. It waits for the hold on Fable's weekly window
+        when the decider's tier is Fable and the consent waits (named for the ask of decision 15), and `carry(judging,
+        result)` is what the wave that finds it returned makes of its outcome (`_decider_outcome` reads it).
+        """
+        on_fable = decider.decides_on_fable(self.policy) and self._fable_held()
+        falls_back = on_fable and self._falls_back()
+        if on_fable and not falls_back:
+            self._held_back(what)
+            return False
+        self._judge(key, what, lambda: decide(falls_back), carry=carry,
+                    busy=(self.project / RESEARCH / "sessions" / decider.SESSIONS,))
+        return True
+
+    def _decider_outcome(self, judging):
+        """What a decider session in flight came to, as `_launch_decider` reads a launch in the wave: an `Outcome`, or None.
+
+        The hold on Fable's window met in the session is named for the ask of decision 15, a usage window that refused
+        it pauses the run, and a launch that raised is a failed outcome for the caller to hand to a person or say aloud.
+        """
+        failure = judging.failure
+        if isinstance(failure, gates.FableHeld):
+            self._held_back(judging.what)
+            return None
+        if isinstance(failure, gates.UsageLimited):
+            self._pause(failure.limit, judging.what)
+            self.say("  %s: %s; it is launched again then" % (judging.what, pacing.refusal(failure.limit)))
+            return None
+        if isinstance(failure, (ValueError, OSError)):
+            return decider.Outcome(None, "failed", why=str(failure))
+        if failure is not None:
+            raise failure
+        return judging.outcome
 
     def _decide_frontier(self, entries, result):
         """The decider on an empty frontier's tickets, in one session (ticket 87); False when the wave decides no more.
@@ -5580,7 +5695,7 @@ class Conductor:
         return True
 
     def _launch_decider(self, what, decide):
-        """One launch of the decider under the wave's rules: `(outcome, stopped)`.
+        """One launch of the decider in the wave, under the wave's rules: `(outcome, stopped)`; the empty frontier's.
 
         `decide(falls_back)` is the launch. It waits for the hold on Fable's weekly window when the decider's tier is
         Fable and the consent waits (`outcome` None, named for the ask of decision 15), and a usage window that
@@ -5631,7 +5746,8 @@ class Conductor:
         Each answer is a `decision` with no ticket, `proposal <id>: admit` or `keep parked`. `decide_proposal`
         (ticket 31) only journals that opinion; `proposals.apply_admitted` (ticket 37) reads it back afterward and
         actually admits an `admit` within the cap, or leaves it parked for a later wave's cap to allow it. One
-        already reconsidered is not asked again. The same pacing and hold rules as `_decide`.
+        already reconsidered is not asked again. The same pacing and hold rules as `_decide`, and the same slots:
+        each session runs beside the wave, and a later wave carries it (`_carry_reconsidered`, ticket 129).
         """
         if not self._decider_takes():
             return
@@ -5640,21 +5756,15 @@ class Conductor:
             events, _ = self.ledger.read_events()
             taken = decider.reconsidered(self.project, events)
             for proposal in parked:
-                if str(proposal["id"]) in taken or self._holds_launches() or self.action != schedule.NORMAL:
+                key = ("proposal", str(proposal["id"]))
+                if str(proposal["id"]) in taken or key in self.judging or self._holds_launches() \
+                        or self.action != schedule.NORMAL or not self._verdict_slot_free():
                     continue
-                outcome, stopped = self._launch_decider(
-                    "the decider on parked proposal %s" % proposal["id"], lambda falls_back: decider.decide_proposal(
+                self._launch_decider_session(
+                    key, "the decider on parked proposal %s" % proposal["id"],
+                    lambda falls_back, proposal=proposal: decider.decide_proposal(
                         self.project, proposal, harness_root=self.harness_root, policy=self.policy, fall_back=falls_back,
-                        notify=self.notify))
-                if stopped:
-                    return
-                if outcome is None:
-                    continue
-                if outcome.status == "failed":
-                    self.say("  parked proposal %s: the decider could not reconsider it: %s" % (proposal["id"], outcome.why))
-                    continue
-                self.say("  %s" % outcome.line)
-                result.reconsidered.append(str(proposal["id"]))
+                        notify=self.notify), self._carry_reconsidered)
         try:
             admitted = proposals.apply_admitted(self.project, policy=self.policy, harness_root=self.harness_root,
                                                 wave_cap=self._proposal_cap, notify=self.notify)
@@ -5664,6 +5774,17 @@ class Conductor:
         for outcome in admitted:
             if outcome["outcome"] == "admitted":
                 self.say("  parked proposal %s: admitted as ticket %d" % (outcome["id"], outcome["ticket"]))
+
+    def _carry_reconsidered(self, judging, result):
+        """The decider's reconsideration of one parked proposal, carried by the wave that found it returned (ticket 129)."""
+        outcome = self._decider_outcome(judging)
+        if outcome is None:
+            return
+        if outcome.status == "failed":
+            self.say("  parked proposal %s: the decider could not reconsider it: %s" % (judging.key[1], outcome.why))
+            return
+        self.say("  %s" % outcome.line)
+        result.reconsidered.append(judging.key[1])
 
     # --- the Type-B gate (decision 11) ---
 
@@ -5696,7 +5817,7 @@ class Conductor:
 
         The queue is drained later in the wave, once every worker's outcome has been carried,
         because a verdict is model work like any other: it is paced with the rest, and it must not
-        hold the integration of the tickets behind it.
+        hold the integration of the tickets behind it; it runs beside the wave, in a slot of its own (ticket 129).
         """
         outputs = attempt.result.get("outputs_written") or attempt.ticket.get("outputs") or []
         try:
@@ -5717,13 +5838,19 @@ class Conductor:
                  % (attempt.id, len(asks), ", ".join(ask.verdict_type for ask in asks)))
 
     def _drain_verdicts(self, result):
-        """Take every queued verdict, ticket by ticket, and accept or fail each ticket.
+        """Launch the queued verdicts into the free slots of `policy.max_parallel_verdicts`, a ticket's one at a time.
+
+        A verdict is a session the wave polls, as a worker is (ticket 129): it is launched here, carried by the wave that
+        finds it returned (`_poll_judging`), and the wave goes on reading results, launching jobs, and launching tickets
+        meanwhile. A ticket's verdicts are taken one after another, its next one queued at the front once the one before
+        passed, and it is accepted only once every one of them passed.
 
         Pacing holds the whole queue rather than part of it: a ticket whose first verdict passed
         and whose second was never taken is neither accepted nor failed, and leaving one in that
         state across a window boundary is worse than leaving both for the next wave. `cheap_only`
         holds it too, because a verdict runs above the work it judges, is not on the rung ladder,
         and so is never stepped down to a cheaper rung the way a ticket launch is (decision 16).
+        A verdict already running when pacing turns finishes, as a worker does.
 
         While the hold on Fable's weekly window stands, a done ticket any of whose verdicts runs on
         Fable keeps every one of them queued, and the other tickets' verdicts are taken, unless the
@@ -5740,19 +5867,144 @@ class Conductor:
         for entry in queued:
             on_fable = self._verdicts_on_fable(entry) and self._fable_held()
             falls_back = on_fable and self._falls_back()
-            if (on_fable and not falls_back) or self._holds_launches() or self.action != schedule.NORMAL:
-                # The ticket's verdicts wait whole: on the hold, or on a refusal or a `/usage` reading met in this wave.
+            if (on_fable and not falls_back) or self._holds_launches() or self.action != schedule.NORMAL \
+                    or not self._verdict_slot_free():
+                # The ticket's verdicts wait whole: on the hold, on a refusal or a `/usage` reading met in this wave, or on a slot.
                 self.verdicts.append(entry)
                 if on_fable and not falls_back:
                     self._held_back("the verdicts on ticket %d" % entry.ticket)
                 continue
-            self._gate(entry, result, falls_back)
+            self._launch_verdict(entry, falls_back)
         waiting = (sorted(entry.ticket for entry in self.verdicts if self._verdicts_on_fable(entry))
                    if self.view.hold is not None and not self._falls_back() else None)
         if waiting and waiting != self._said_waiting:
             self.say("  ticket(s) %s wait for a verdict on Fable while Fable's weekly window is held"
                      % ", ".join(str(identifier) for identifier in waiting))
         self._said_waiting = waiting
+
+    def _verdict_slots(self):
+        """`policy.max_parallel_verdicts`: how many verdict and decider sessions this conductor runs at once (ticket 129)."""
+        slots = self.policy.get("max_parallel_verdicts", VERDICT_SLOTS)
+        if isinstance(slots, bool) or not isinstance(slots, int) or slots < 1:
+            raise ConductorError("policy.max_parallel_verdicts is %r; it is a whole number of sessions, at least 1" % (slots,))
+        return slots
+
+    def _verdict_slot_free(self):
+        return len(self.judging) < self._verdict_slots()
+
+    def _in_verdicts(self):
+        """The tickets still in their verdicts: queued, or with one running (ticket 129)."""
+        return {entry.ticket for entry in self.verdicts} | {key[1] for key in self.judging if key[0] == "verdict"}
+
+    def _judge(self, key, what, work, **fields):
+        """Start one verdict or decider session in a thread of its own, holding a slot until a wave carries it (ticket 129).
+
+        `work()` is the session, blocking on it; whatever it raises is carried to the main thread, which the wave that
+        carries the session reads. The thread is a daemon because the session is a process of its own: a conductor that
+        exits leaves it running, and the next one re-adopts a verdict (`_readopt_verdict`) or launches a decider again.
+        """
+        judging = _Judging(key, what, **fields)
+
+        def run():
+            try:
+                judging.outcome = work()
+            except Exception as failure:  # carried to the main thread, and read there
+                judging.failure = failure
+            finally:
+                self._wake.set()
+
+        judging.thread = threading.Thread(target=run, name="wayline-%s-%s" % key, daemon=True)
+        self.judging[key] = judging
+        judging.thread.start()
+        return judging
+
+    def _poll_judging(self, result):
+        """Wave step 3 for the verdict and decider sessions in flight (ticket 129): carry each one that returned.
+
+        A carry frees the slot the session held. One session's unexpected exception does not abandon the others: every
+        one is looked at, and then the first such exception is raised again, as `_poll` does for workers.
+        """
+        escaped = None
+        for key, judging in list(self.judging.items()):
+            if judging.thread.is_alive():
+                continue
+            del self.judging[key]
+            try:
+                if judging.entry is not None:
+                    self._carry_verdict(judging, result)
+                else:
+                    judging.carry(judging, result)
+            except Exception as failure:
+                escaped = failure if escaped is None else escaped
+        if escaped is not None:
+            raise escaped
+
+    def _launch_verdict(self, entry, fall_back, adopted=None):
+        """One ticket's next verdict, `entry.asks[0]`, launched (or a restart's `adopted` session taken up) in a slot.
+
+        `fall_back` is this wave's answer for a verdict on Fable (`_drain_verdicts`), handed to the gate so that it never
+        reads the consent apart from the wave: true takes it on Opus at the table's effort. Where the session runs is kept
+        beside the attempt's session (`VERDICT_SESSION_FILE`) as soon as its process exists, for a restart to re-adopt.
+        """
+        ask = entry.asks[0]
+        told = self._pinned_for(entry.ticket)
+        if adopted is None:
+            run_dir = gates.verdict_dir(self.project, ask.subject_kind, ask.subject)
+            run_dir.mkdir(parents=True, exist_ok=True)  # the number is this verdict's before another on the subject is taken
+        else:
+            run_dir = adopted.run_dir
+        record = worker.session_dir(self.project, entry.ticket, entry.attempt) / VERDICT_SESSION_FILE
+
+        def began(started):
+            record.parent.mkdir(parents=True, exist_ok=True)
+            record.write_text(json.dumps({
+                "verdict_type": ask.verdict_type, "pid": started.pid, "run_dir": str(run_dir), "stream": str(started.stream_path),
+                "resumed": Path(started.run_dir) != run_dir, "fall_back": bool(fall_back), "started_at": time.time(),
+            }, indent=2) + "\n", encoding="utf-8")
+
+        def work():
+            return gates.verdict_for(ask, project=self.project, harness_root=self.harness_root, policy=self.policy,
+                                     ledger=self.ledger, fall_back=fall_back, told=told, run_dir=run_dir, on_start=began,
+                                     adopted=adopted)
+
+        self._judge(("verdict", entry.ticket), "ticket %d's %s verdict" % (entry.ticket, ask.verdict_type), work,
+                    entry=entry, adopted=adopted is not None, busy=(run_dir, record.parent))
+
+    def _readopt_verdict(self, entry):
+        """Take up the verdict session a dead conductor launched for this ticket's next verdict; whether one was taken up.
+
+        A session whose stream holds its result, or whose process is still that verdict's, is waited on and read as its
+        launch would have been (decision 5's re-adoption, for a verdict: ticket 129). One that died without its answer is
+        forgotten, and the verdict is launched again, fresh, never resumed by a conductor that did not see it start.
+        A session re-adopted holds a slot even beyond `max_parallel_verdicts`: it runs whether this conductor counts it or not.
+        """
+        path = worker.session_dir(self.project, entry.ticket, entry.attempt) / VERDICT_SESSION_FILE
+        try:
+            record = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return False
+        ask = entry.asks[0]
+        try:
+            adopted = gates.Adopted(pid=record.get("pid"), run_dir=Path(record["run_dir"]), stream=Path(record["stream"]),
+                                    resumed=bool(record.get("resumed")), started_at=record.get("started_at"))
+        except (KeyError, TypeError, AttributeError):
+            adopted = None
+        if adopted is None or record.get("verdict_type") != ask.verdict_type:
+            self._forget_verdict_session(entry)
+            return False
+        if worker.StreamTail(adopted.stream).read().result is None and not adopted.alive():
+            self._forget_verdict_session(entry)
+            self.say("  ticket %d: its %s verdict session died without its answer; it is launched again" % (entry.ticket, ask.verdict_type))
+            return False
+        self._launch_verdict(entry, bool(record.get("fall_back")), adopted=adopted)
+        self.say("  ticket %d: re-adopted its verdict session (pid %s)" % (entry.ticket, adopted.pid))
+        return True
+
+    def _forget_verdict_session(self, entry):
+        try:
+            (worker.session_dir(self.project, entry.ticket, entry.attempt) / VERDICT_SESSION_FILE).unlink()
+        except FileNotFoundError:
+            pass
 
     def _pinned_for(self, ticket):
         """What a ticket's verdicts are told about the `res` tags of its findings and passages whose files a later run
@@ -5771,57 +6023,56 @@ class Conductor:
         """Whether any verdict a done ticket earned runs on Fable: its verifier's tier for the author names Fable."""
         return any(gates.verifies_on_fable(self.policy, ask.author_model) for ask in entry.asks)
 
-    def _gate(self, entry, result, fall_back):
-        """One done ticket's verdicts, in order; every one of them has to pass before it is accepted.
+    def _carry_verdict(self, judging, result):
+        """What one ticket's verdict in flight came to, carried by the wave that found it returned (ticket 129).
 
-        `fall_back` is this wave's answer for a verdict on Fable (`_drain_verdicts`), handed to the gate so
-        that it never reads the consent apart from the wave: true takes it on Opus at the table's effort.
+        A pass queues the ticket's next verdict at the front of the queue, which this wave's drain launches, or accepts
+        the ticket when it was the last; a fail fails the ticket with the findings. A verdict the hold on Fable's window
+        kept, or a usage window refused, is queued again whole from that verdict on; one nobody could take leaves the
+        ticket `done` and unaccepted.
         """
-        for index, ask in enumerate(entry.asks):
-            if index:
-                # A refusal an earlier verdict of this ticket carried may have paused the run or begun the hold since.
-                on_fable = gates.verifies_on_fable(self.policy, ask.author_model) and self._fable_held()
-                if self._holds_launches() or self.action != schedule.NORMAL or (on_fable and not self._falls_back()):
-                    self.verdicts.append(_Queued(entry.ticket, entry.attempt, entry.asks[index:]))
-                    if on_fable and not self._holds_launches() and self.action == schedule.NORMAL:
-                        self._held_back("the verdicts on ticket %d" % entry.ticket)
-                    return
-                fall_back = fall_back or on_fable
-            try:
-                verdict = gates.verdict_for(ask, project=self.project, harness_root=self.harness_root,
-                                            policy=self.policy, ledger=self.ledger, fall_back=fall_back,
-                                            told=self._pinned_for(entry.ticket))
-            except gates.FableHeld:
-                # The hold on Fable's weekly window waits under the consent: nothing was launched, and the rest stays queued.
-                self.verdicts.append(_Queued(entry.ticket, entry.attempt, entry.asks[index:]))
-                self._held_back("the verdicts on ticket %d" % entry.ticket)
-                self.say("  ticket %d: its %s verdict waits for Fable's weekly window" % (entry.ticket, ask.verdict_type))
-                return
-            except gates.UsageLimited as refused:
-                # A closed window, not a verdict: what is left of the ticket's verdicts stays queued, to be launched again.
-                self._pause(refused.limit, "ticket %d's %s verdict" % (entry.ticket, ask.verdict_type))
-                self.verdicts.append(_Queued(entry.ticket, entry.attempt, entry.asks[index:]))
-                self.say("  ticket %d's %s verdict: %s; it stays queued and is launched again, never resumed"
-                         % (entry.ticket, ask.verdict_type, pacing.refusal(refused.limit)))
-                return
-            except (ValueError, OSError) as failure:
-                # A verdict nobody could take is not a verdict against the ticket. It keeps the
-                # `done` its machine gates earned and is not accepted, which is what `wayline
-                # status` shows and what holds any dependent of a difficulty-5 ticket.
-                self.say("  ticket %d: the %s verdict could not be taken (%s); the ticket stays "
-                         "done and unaccepted" % (entry.ticket, ask.verdict_type, failure))
-                return
-            self.say("  ticket %d: the %s verdict %s on %s (session %s)%s"
-                     % (entry.ticket, ask.verdict_type, "passed" if verdict.passed else "failed",
-                        verdict.model or "an unnamed model", verdict.session_id or "unknown",
-                        ", falling back from %s" % verdict.fallback_from if verdict.fallback_from else ""))
-            self._heard_verdict(verdict, "ticket %d's %s verdict" % (entry.ticket, ask.verdict_type))
-            self._admit_verdict_proposals(entry.ticket, ask, verdict)
-            self._take_objective_judgments(entry, ask, verdict)
-            if not verdict.passed:
-                self._reject(entry, verdict)
-                result.rejected.append(entry.ticket)
-                return
+        entry = judging.entry
+        ask = entry.asks[0]
+        self._forget_verdict_session(entry)
+        failure = judging.failure
+        if isinstance(failure, gates.FableHeld):
+            # The hold on Fable's weekly window waits under the consent: nothing was launched, and the rest stays queued.
+            self.verdicts.insert(0, entry)
+            self._held_back("the verdicts on ticket %d" % entry.ticket)
+            self.say("  ticket %d: its %s verdict waits for Fable's weekly window" % (entry.ticket, ask.verdict_type))
+            return
+        if isinstance(failure, gates.UsageLimited):
+            # A closed window, not a verdict: what is left of the ticket's verdicts stays queued, to be launched again.
+            self._pause(failure.limit, "ticket %d's %s verdict" % (entry.ticket, ask.verdict_type))
+            self.verdicts.insert(0, entry)
+            self.say("  ticket %d's %s verdict: %s; it stays queued and is launched again, never resumed"
+                     % (entry.ticket, ask.verdict_type, pacing.refusal(failure.limit)))
+            return
+        if isinstance(failure, (ValueError, OSError)):
+            # A verdict nobody could take is not a verdict against the ticket. It keeps the
+            # `done` its machine checks earned and is not accepted, which is what the status
+            # verb shows and what holds any dependent of a difficulty-5 ticket.
+            self.say("  ticket %d: the %s verdict could not be taken (%s); the ticket stays "
+                     "done and unaccepted" % (entry.ticket, ask.verdict_type, failure))
+            return
+        if failure is not None:
+            raise failure
+        verdict = judging.outcome
+        self.say("  ticket %d: the %s verdict %s on %s (session %s)%s"
+                 % (entry.ticket, ask.verdict_type, "passed" if verdict.passed else "failed",
+                    verdict.model or "an unnamed model", verdict.session_id or "unknown",
+                    ", falling back from %s" % verdict.fallback_from if verdict.fallback_from else ""))
+        self._heard_verdict(verdict, "ticket %d's %s verdict" % (entry.ticket, ask.verdict_type))
+        self._admit_verdict_proposals(entry.ticket, ask, verdict)
+        self._take_objective_judgments(entry, ask, verdict)
+        if not verdict.passed:
+            self._reject(entry, verdict)
+            result.rejected.append(entry.ticket)
+            return
+        result.verdicts_passed += 1
+        if len(entry.asks) > 1:
+            self.verdicts.insert(0, _Queued(entry.ticket, entry.attempt, entry.asks[1:]))
+            return
         self._accept_ticket(entry, verdict)
         result.accepted.append(entry.ticket)
 
@@ -6440,7 +6691,7 @@ class Conductor:
 
     def _stops_at_stall(self, result):
         """Whether this wave ends the run on a strict stall: then it launches nothing, since nothing would carry what it started."""
-        if not result.outcomes or result.done or result.findings or result.jobs_finished or result.kept:
+        if not result.outcomes or self._progressed(result) or self._work_moves():
             return False
         return self.view.stall + 1 >= self._stall_waves() and self._radius() == "strict"
 
@@ -6744,13 +6995,16 @@ class Conductor:
     def _commit_ledger(self, rendered=()):
         """Commit what the wave wrote under `research/`, so `main` stays clean for the next fast-forward.
 
-        The session directories of the attempts still in flight are left for a later wave. Their
+        The session directories of the attempts, verdicts, and decider sessions still in flight are left for a later wave. Their
         worker, or the thread waiting on it, is still writing there (`result.json`, the worker's
         `acceptance.json`), and a file renamed into place while `git add` reads the directory fails
         the whole add. The wave that carries an attempt commits its directory.
         """
         busy = [":(exclude)" + self._attempt_dir(attempt).relative_to(self.project).as_posix()
                 for attempt in self.flight.values()]
+        # The verdict and decider sessions in flight write their own directories the same way (ticket 129).
+        busy += [":(exclude)" + Path(os.path.realpath(path)).relative_to(self.project).as_posix()
+                 for judging in self.judging.values() for path in judging.busy if _inside(Path(path), self.project)]
         rendered = list(rendered)
         with self.ledger.lock():  # a commit to `main`, like the fast-forward of an integration
             self._git(self.project, "add", "--", RESEARCH, *busy, *rendered)

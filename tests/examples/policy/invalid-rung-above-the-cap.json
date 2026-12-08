@@ -134,6 +134,7 @@
     }
   },
   "max_parallel_workers": 2,
+  "max_parallel_verdicts": 2,
   "poll_seconds": 60,
   "heartbeat_stale_s": 300,
   "acceptance_timeout_s": 600,
