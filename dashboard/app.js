@@ -553,7 +553,8 @@ function renderOverview(view, project) {
       ['phase', view.phase || 'not started'],
       ['autonomy', view.autonomy],
       ['radius', view.radius],
-      ['window', window_.paused ? `paused (${window_.window || 'unknown'}) until ${window_.resets_at || 'unknown'}` : (window_.action || 'normal')],
+      ['window', window_.paused && window_.reason === 'login' ? 'paused: the service refused the login'
+        : window_.paused ? `paused (${window_.window || 'unknown'}) until ${window_.resets_at || 'unknown'}` : (window_.action || 'normal')],
       ['five hour', window_.five_hour],
       ['seven day', window_.seven_day],
       ['fable', window_.fable],

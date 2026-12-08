@@ -994,7 +994,7 @@ def _decide(project, identifier, harness_root, policy, fall_back, notify, say):
         except gates.FableHeld as held:
             return "the decider waits for Fable's weekly window (until %s)" % held.resets_at
         except gates.UsageLimited as refused:
-            return "the usage limit refused the decider: %s" % refused
+            return str(refused)
         return outcome.line
     return "decision ticket %d is not the decider's to take now" % identifier
 
@@ -1509,7 +1509,7 @@ def amend(project, objective, *, harness_root=HARNESS_ROOT, policy=None, fall_ba
         except gates.FableHeld as held:
             report.update(waits=held, stopped="Fable's weekly window is held until %s and the consent waits: %s" % (held.resets_at, held))
         except gates.UsageLimited as refused_:
-            report.update(waits=refused_, stopped="the usage limit refused a session: %s" % refused_)
+            report.update(waits=refused_, stopped=str(refused_))
         except (gates.GateError, worker.LaunchError, worker.RoleError, ValueError, OSError) as failure:
             report["stopped"] = str(failure)
             report["failures"] = list(getattr(failure, "failures", []) or [])
@@ -1653,7 +1653,7 @@ def specify(project, *, harness_root=HARNESS_ROOT, policy=None, fall_back=None, 
         except gates.FableHeld as held:
             report["stopped"] = "Fable's weekly window is held until %s and the consent waits: %s" % (held.resets_at, held)
         except gates.UsageLimited as refused:
-            report["stopped"] = "the usage limit refused a session: %s" % refused
+            report["stopped"] = str(refused)
         except (gates.GateError, worker.LaunchError, worker.RoleError) as failure:
             report["stopped"] = str(failure)
         else:
@@ -1679,7 +1679,7 @@ def specify(project, *, harness_root=HARNESS_ROOT, policy=None, fall_back=None, 
         except gates.FableHeld as held:
             report["stopped"] = "Fable's weekly window is held until %s and the consent waits: %s" % (held.resets_at, held)
         except gates.UsageLimited as refused:
-            report["stopped"] = "the usage limit refused a session: %s" % refused
+            report["stopped"] = str(refused)
         except (gates.GateError, worker.LaunchError, worker.RoleError) as failure:
             report["stopped"] = str(failure)
         else:

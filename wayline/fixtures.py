@@ -47,7 +47,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
-from wayline import HARNESS_ROOT, SCHEMAS_DIR, cli, project as projects, worker
+from wayline import HARNESS_ROOT, SCHEMAS_DIR, cli, pacing, project as projects, worker
 from wayline.frontmatter import FrontmatterError, load_document
 from wayline.jsonschema import load_schema, validate
 from wayline.ledger import Ledger, LedgerError, atomic_write, now_ts
@@ -650,11 +650,14 @@ def _stored(envelope):
         "stream": str(envelope.stream_path) if envelope.stream_path else None,
         # What the session said last when it returned nothing: an API error ends a session with a success result.
         "result_text": (envelope.result_text or result.get("result") or "")[:RESULT_TEXT_CHARS] if result.get("structured_output") is None else None,
+        # A session the service refused for its login (ticket 128): a refusal like a rejected window, saying nothing of the subject.
+        "login_refused": pacing.refused_login(envelope, worker.stderr_of(envelope)),
     }
 
 
 def _refused(stored):
-    return any((event or {}).get("status") == "rejected" for event in stored.get("rate_limit_events") or [])
+    """Whether a usage window or the login refused the session (`rate_limit_event` rejected, or `login_refused`, ticket 128)."""
+    return bool(stored.get("login_refused")) or any((event or {}).get("status") == "rejected" for event in stored.get("rate_limit_events") or [])
 
 
 # --- running --------------------------------------------------------------------------------------
@@ -883,7 +886,8 @@ def _subject_sample(directory, record, rendered, manifest, index, use_cache, bud
             # Kept under its own name and never served from the cache: a refusal says nothing about the subject.
             _write_json(attempt / "refused.json", stored)
             _account(run, budget, stored, cached)
-            budget.refused = "a usage window refused the subject session %s: nothing more is launched" % stored.get("session_id")
+            budget.refused = "%s refused the subject session %s: nothing more is launched" % (
+                "the service's login check" if stored.get("login_refused") else "a usage window", stored.get("session_id"))
             raise _CostStop()
         if _cut_short(stored):
             # Kept under its own name and never served from the cache: a session stopped at its time limit or its output

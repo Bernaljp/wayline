@@ -978,7 +978,7 @@ def position(project, *, harness_root=HARNESS_ROOT, policy=None, fall_back=None,
         report["stopped"] = "the critiques could not be split, so the critic would miss their concerns: %s" % failure
         return report
     except gates.UsageLimited as refused:
-        report["stopped"] = "the usage limit refused the critique splitter: %s" % refused
+        report["stopped"] = str(refused)
         return report
     if split["critiques"]:
         report["did"].append("split %s into %d new concern(s)%s" % (", ".join(split["critiques"]), len(split["added"]),
@@ -993,7 +993,7 @@ def position(project, *, harness_root=HARNESS_ROOT, policy=None, fall_back=None,
         report["stopped"] = "Fable's weekly window is held until %s and the consent waits: %s" % (held.resets_at, held)
         return report
     except gates.UsageLimited as refused:
-        report["stopped"] = "the usage limit refused the critic: %s" % refused
+        report["stopped"] = str(refused)
         return report
     except (worker.LaunchError, worker.RoleError) as failure:
         report["stopped"] = str(failure)
@@ -1023,8 +1023,8 @@ def _inherited_code(project, report, harness_root, policy, say):
     try:
         done = methods_inventory.setup(project, policy=policy, harness_root=harness_root, say=say)
     except gates.UsageLimited as refused:
-        report["did"].append("the reading of the inherited code was refused by the usage limit (%s); it runs at the next "
-                             "`wayline position`" % refused)
+        report["did"].append("the reading of the inherited code: %s; it runs at the next `wayline position`"
+                             % pacing.refusal(refused.limit))
         return
     except (worker.LaunchError, worker.RoleError, ValueError, OSError) as failure:
         report["did"].append("the inherited code could not be compared with the inherited Methods: %s" % failure)

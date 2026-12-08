@@ -59,11 +59,11 @@ from wayline.tickets import machine_acceptance
 
 __all__ = [
     "LaunchRequest", "Envelope", "RateLimitEvent", "Window", "Started", "Parsed", "Patch", "LaunchError",
-    "launch", "resume", "pid_alive", "terminate", "usage", "auth_status", "simulate_limit", "simulated_limit", "take_answered_refusals", "simulate_failure", "simulated_failure", "StreamTail", "backend", "build_argv", "spelled_argv", "parse_stream", "read_envelope",
+    "launch", "resume", "pid_alive", "terminate", "usage", "usage_reading", "UsageReading", "login_refused", "auth_status", "simulate_limit", "simulated_limit", "take_answered_refusals", "simulate_failure", "simulated_failure", "StreamTail", "backend", "build_argv", "spelled_argv", "parse_stream", "read_envelope",
     "launches_on", "fall_back", "stderr_tail", "stderr_of",
     "NO_LEGACY_REMAP", "NO_BYTECODE", "IMPORT_PATH_VAR", "MAX_OUTPUT_TOKENS", "OUTPUT_TOKENS", "NOT_SERVED_STATUS", "same_model", "model_ran", "ran_as_asked", "not_served",
     "session_dir", "session_env", "import_path_value", "STAGED", "staged_path", "with_staged", "place_staged", "use_fake", "ClaudeCli", "FakeLauncher", "CLAUDE_CLI", "FAKE",
-    "describe_windows", "launch_verb", "MODEL_ALIASES", "EFFORTS", "setup_token", "setup_token_command", "login_command", "auth_status_command",
+    "describe_windows", "launch_verb", "MODEL_ALIASES", "EFFORTS", "setup_token", "setup_token_command", "login_command", "sign_in_again", "auth_status_command",
     "Role", "RoleError", "Prompt", "Pack", "read_role", "assemble_prompt", "integrator_prompt", "read_locator", "CONSULT_MAX", "SCOUT_MAX", "SEARCH_MAX", "has_scout",
     "schema_bullets", "schema_section", "protocol_for",
 ]
@@ -85,6 +85,12 @@ NO_MCP_ARGV = ("--strict-mcp-config", "--mcp-config", '{"mcpServers": {}}')
 # decision 5; research-notes/02 launch 4. The MCP flags too: `/usage` starts the owner's servers as a session does.
 USAGE_ARGV = ("-p", "/usage", "--output-format", "json", "--no-session-persistence", *NO_MCP_ARGV)
 USAGE_TIMEOUT_S = 60
+# What the CLI's own debug log of that `/usage` says when the service refused its login (ticket 128). `/usage` takes no
+# turn and its JSON result stays `is_error: false` with no `api_error_status` on a refused token, but the requests it
+# makes to the service log their 401: recorded with Claude Code 2.1.339 for a made-up `CLAUDE_CODE_OAUTH_TOKEN`
+# ("OAuth 401: keeping the user-supplied CLAUDE_CODE_OAUTH_TOKEN", "fetch failed (auth 401)", "Request failed with
+# status code 401", "Fetch failed (http_401)"), none of them for a working login. Nothing else of the log is read.
+_DEBUG_REFUSED_RE = re.compile(r"OAuth 40[13]\b|\(auth 40[13]\)|status code 40[13]\b|http_40[13]\b")
 AUTH_STATUS_ARGV = ("auth", "status", "--json")  # decision 7, the tick's login check; research-notes/02: exit 0 when logged in
 AUTH_STATUS_TIMEOUT_S = 30
 PROC = Path("/proc")  # where a pid's environment says which session it belongs to
@@ -1551,6 +1557,9 @@ class StreamTail:
         return self
 
 
+_NO_OUTPUT = "the result carries no structured_output"
+
+
 def _envelope_from(parsed, stream_path, schema_path, exit_code, errors):
     errors = list(errors)
     result = parsed.result
@@ -1566,7 +1575,7 @@ def _envelope_from(parsed, stream_path, schema_path, exit_code, errors):
             errors.append("the result is error_max_structured_output_retries: the worker never returned an output the schema accepts")
         elif schema_path is not None:
             if "structured_output" not in result:
-                errors.append("the result carries no structured_output (subtype %s); the worker stopped without returning it" % subtype)
+                errors.append("%s (subtype %s); the worker stopped without returning it" % (_NO_OUTPUT, subtype))
             elif not isinstance(result["structured_output"], dict):
                 errors.append("structured_output is not an object (got %s)" % type(result["structured_output"]).__name__)
             else:
@@ -1577,7 +1586,7 @@ def _envelope_from(parsed, stream_path, schema_path, exit_code, errors):
                     structured_output = result["structured_output"]
     is_error = result is None or bool(result.get("is_error")) or (schema_path is not None and structured_output is None)
     result = result or {}
-    return Envelope(
+    envelope = Envelope(
         session_id=parsed.session_id or (result.get("session_id") if isinstance(result.get("session_id"), str) else None),
         model=parsed.model,
         structured_output=structured_output,
@@ -1599,6 +1608,13 @@ def _envelope_from(parsed, stream_path, schema_path, exit_code, errors):
         # A turn shows as an assistant message of the session's own model, or, where a stream holds none, as output tokens.
         answered=parsed.answered or bool(_integer((result.get("usage") if isinstance(result.get("usage"), dict) else {}).get("output_tokens"))),
     )
+    if pacing.refused_login(envelope, " ".join(errors)):
+        # A refused login is not a worker that stopped without its output (ticket 128): say which it was.
+        said = (envelope.result_text or "").strip()
+        envelope.errors = ["the service refused the login%s%s" % (
+            " (api_error_status %d)" % envelope.api_error_status if envelope.api_error_status is not None else "",
+            ": " + said if said else "")] + [item for item in errors if not item.startswith(_NO_OUTPUT)]
+    return envelope
 
 
 def _integer(value):
@@ -1633,6 +1649,13 @@ def setup_token_command():
 def login_command():
     """How the tick names the command that signs the owner in again when it asks them to."""
     return "%s auth login" % ClaudeCli.executable
+
+
+def sign_in_again():
+    """What the owner does when the service refused the login (ticket 128): sign in again, or write a new token for the units."""
+    from wayline.project import home  # the project module imports the launcher's neighbours; only this line needs it
+    return ("Sign in again with `%s`, or write a new token from `%s` into %s; a unit that loaded the old token (the "
+            "conductor, the dashboard) keeps it until it is restarted." % (login_command(), setup_token_command(), home() / "env"))
 
 
 def auth_status_command():
@@ -1714,6 +1737,33 @@ class ClaudeCli:
         if not isinstance(text, str):
             raise LaunchError("%s -p /usage printed no result text (exit %d)" % (self.executable, done.returncode))
         return text
+
+    def usage_reading(self, timeout=USAGE_TIMEOUT_S):
+        """`/usage` as `usage` runs it, with the evidence of a refused login beside its text (ticket 128): a `UsageReading`.
+
+        The CLI writes its debug log for the call to a private temporary file (`--debug-file`), which is read for the
+        refusal's lines (`login_refused`) and removed at once; no line of it is kept or said. `text` is None when the
+        call printed no result text. Raises `LaunchError` when the executable cannot be run.
+        """
+        executable = self._executable()
+        environment = dict(os.environ)
+        environment.pop("CLAUDE_CODE_RETRY_WATCHDOG", None)
+        folder = Path(tempfile.mkdtemp(prefix="wayline-usage-"))
+        try:
+            done = subprocess.run([executable, *USAGE_ARGV, "--debug-file", str(folder / "debug.txt")],
+                                  stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout, env=environment)
+            log = (folder / "debug.txt").read_text(encoding="utf-8", errors="replace") if (folder / "debug.txt").is_file() else ""
+        except (OSError, subprocess.SubprocessError) as failure:
+            raise LaunchError("%s -p /usage did not run: %s" % (self.executable, failure))
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+        try:
+            message = json.loads(done.stdout)
+        except ValueError:
+            message = None
+        message = message if isinstance(message, dict) else {}
+        text = message.get("result") if isinstance(message.get("result"), str) else None
+        return UsageReading(text, login_refused(message, log))
 
     def auth_status(self, timeout=AUTH_STATUS_TIMEOUT_S):
         """`claude auth status --json` (decision 7, the tick's login check): a local command, no model call.
@@ -1932,6 +1982,7 @@ class FakeLauncher:
             self._loaded = None
             self._next_pid = 100000
             self.usage_text = None
+            self.usage_refused = False  # whether the scripted `/usage` carries the evidence of a refused login (ticket 128)
             self.auth = None
 
     def usage(self):
@@ -1939,6 +1990,10 @@ class FakeLauncher:
         if isinstance(self.usage_text, BaseException):
             raise self.usage_text
         return self.usage_text
+
+    def usage_reading(self):
+        """The scripted `/usage` text and `usage_refused`, the evidence of a refused login, as a `UsageReading`."""
+        return UsageReading(self.usage(), bool(self.usage_refused))
 
     def auth_status(self):
         """The scripted `claude auth status` (`auth`, shaped as `ClaudeCli.auth_status` returns it), None when unscripted; an exception put there is raised."""
@@ -2284,6 +2339,33 @@ def usage():
 def auth_status():
     """Whether the login works, as `claude auth status` says, through the selected backend (decision 7, the tick)."""
     return backend().auth_status()
+
+
+@dataclass(frozen=True)
+class UsageReading:
+    """What `/usage` printed (`text`, None when nothing) and whether the service refused the login it ran on (ticket 128)."""
+
+    text: Optional[str]
+    refused: bool
+
+
+def usage_reading():
+    """`/usage` with the evidence of a refused login, through the selected backend (decision 7, the tick's login check)."""
+    return backend().usage_reading()
+
+
+def login_refused(result, debug_log=""):
+    """Whether a `/usage` call shows the service refused its login: evidence only, never a missing window line.
+
+    `result` is the JSON result it printed: `is_error` with `api_error_status` 401 or 403, or "Failed to authenticate".
+    `debug_log` is the CLI's debug log of the call, whose requests to the service log their 401 (`_DEBUG_REFUSED_RE`).
+    Text that is empty, reworded, or a network failure is no evidence, and reads as no reading.
+    """
+    result = result if isinstance(result, dict) else {}
+    if result.get("is_error") and (result.get("api_error_status") in pacing.LOGIN_STATUSES
+                                   or "failed to authenticate" in str(result.get("result") or "").lower()):
+        return True
+    return bool(_DEBUG_REFUSED_RE.search(debug_log or ""))
 
 
 # --- the simulated limit (decision 5; M1's demo) ----------------------------------------------------

@@ -616,9 +616,8 @@ def workflow_fanout(context):
             return outcome
         limit = pacing.hit_limit(envelope, worker.stderr_of(envelope), model=request.model)
         if limit is not None:
-            outcome.problems.append("the usage limit refused the absorb session on %s; it is not launched again with other "
-                                    "rules, and absorbing again once the window allows launches it fresh"
-                                    % ("Fable's weekly window" if limit.model == pacing.FABLE else "the %s window" % limit.window))
+            outcome.problems.append("the absorb session: %s; it is not launched again with other rules, and absorbing "
+                                    "again then launches it fresh" % pacing.refusal(limit))
             return outcome
         refused = _refused(envelope)
         detail = "; ".join(envelope.errors) or (envelope.result_text or "").strip() or "no reason given"
@@ -804,9 +803,10 @@ def _consult_readers(context, asked, outcome):
             consultations.append(dict(item, answer=None, reason="the consultant could not be launched: %s" % failure))
             continue
         envelope = _launch(context, request, outcome)
-        if envelope is not None and not envelope.valid \
-                and pacing.hit_limit(envelope, worker.stderr_of(envelope), model=request.model) is not None:
-            refused = "the usage limit refused the consultant, and no further question is put to it in this read"
+        stopped = pacing.hit_limit(envelope, worker.stderr_of(envelope), model=request.model) \
+            if envelope is not None and not envelope.valid else None
+        if stopped is not None:
+            refused = "the consultant: %s; no further question is put to it in this read" % pacing.refusal(stopped)
             consultations.append(dict(item, answer=None, reason=refused))
             continue
         if envelope is None or not envelope.valid:
@@ -871,8 +871,9 @@ def _read_chunk(context, request, chunk, outcome, asked):
     missing = [item for item in chunk["obligations"] if item not in {entry["item_id"] for entry in got}]
     if envelope.valid and not missing:
         return got, None
-    if not envelope.valid and pacing.hit_limit(envelope, worker.stderr_of(envelope), model=request.model) is not None:
-        return got, "the usage limit refused the reader, and a refused session is never resumed; absorb again once the window allows"
+    limit = pacing.hit_limit(envelope, worker.stderr_of(envelope), model=request.model) if not envelope.valid else None
+    if limit is not None:
+        return got, "the reader: %s; a refused session is never resumed, so absorb again then" % pacing.refusal(limit)
     if not envelope.session_id:
         return got, "the reader returned no valid entries and no session to resume: %s" % "; ".join(envelope.errors)
     message = MISSING_RESUME % ", ".join(missing) if envelope.valid else INVALID_RESUME % ("; ".join(envelope.errors) or "no structured output")

@@ -292,8 +292,7 @@ def _raise_on_limit(envelope, request):
     """Say so plainly when a usage window refused the consultant, so the asker waits rather than rephrases."""
     limit = pacing.hit_limit(envelope, worker.stderr_of(envelope), model=request.model)
     if limit is not None:
-        window = "Fable's weekly window" if limit.model == pacing.FABLE else "the %s window" % limit.window
-        raise ConsultError("the usage limit refused the consultant (%s); ask again once the window allows" % window)
+        raise ConsultError("the consultant: %s; ask again then" % pacing.refusal(limit))
 
 
 def _resume_once(request, envelope, problems, resumer):

@@ -5,7 +5,8 @@ tick itself, `wayline tick`, which relaunches the conductor through `launch_deta
 
 - **The tick.** What `wayline-tick.service` runs every fifteen minutes, doing what the owner would
   otherwise do by hand. Under `flock -n ~/.wayline/tick.lock` it reads the active project, checks the
-  login (a `human_only` decision ticket when it nears its end), reads `/usage` with its Fable line and
+  login (a `human_only` decision ticket when it nears its end, or when the service refuses it: the `/usage`
+  call, which takes no turn, shows the refusal; ticket 128), reads `/usage` with its Fable line and
   journals `pacing` on a change, retries the flagged references while a run is live (decision 17),
   and stops there while a conductor is alive and waving. Otherwise,
   whatever the window says, it polls the jobs, runs the output check due on the ones that exited,
@@ -53,7 +54,7 @@ from typing import Callable, Optional
 from wayline import HARNESS_ROOT, pacing, replay
 from wayline.ledger import (
     CONTROL, DECISION, DECISION_OPENED, NOTIFIED, PACING, PAUSED, REPORT_RENDERED, RUN_ENDED, RUN_STARTED, TICKET_CREATED,
-    TICKET_NEEDS_HUMAN, Ledger, atomic_write, conductor_holder,
+    TICKET_NEEDS_HUMAN, UNPAUSED, Ledger, atomic_write, conductor_holder,
 )
 from wayline.project import (
     ProjectError, ask_falls_back_at, consent_for, falls_back_now, home, is_project, journal_written_answers, policy_for, read_active, read_harness,
@@ -70,7 +71,7 @@ __all__ = [
     "install_units", "uninstall_units", "detach_argv", "launch_detached", "ensure_dashboard",
     "write_env_file", "offer_env_file", "use_fake_systemd", "FakeSystemd",
     "TICK_LOCK", "LOGIN_ORIGIN", "FINAL_ENDS", "RELAUNCH_REFUSED", "Machine", "TickResult", "tick", "tick_command", "tick_lock",
-    "check_login", "read_credentials", "login_expiry", "credentials_path", "read_usage", "poll_jobs", "due_checks",
+    "check_login", "usage_reading", "login_paused", "LoginState", "open_login_ticket", "read_credentials", "login_expiry", "credentials_path", "read_usage", "poll_jobs", "due_checks",
     "render_report", "report_due", "due_notifications", "send_due_notifications", "notify_refused", "journal_answers",
     "owed_verdicts", "work_remaining", "window_closed", "fable_spent", "answered_since", "ended_for_good", "relaunch_decision", "relaunch",
 ]
@@ -668,13 +669,18 @@ def tick(project=None, machine=None, harness_root=None, out=None):
     policy = step("policy", lambda: policy_for(project, harness_root)) or {}
     days = (policy.get("tick") or {}).get("login_warning_days", LOGIN_WARNING_DAYS)
 
-    result.login = step("login", lambda: check_login(project, ledger, machine, now, days, say))
+    # `/usage` is read once, before the login: it asks the service and takes no turn, so it is also the login's check.
+    reading = step("usage", lambda: usage_reading(say))
+    result.login = step("login", lambda: check_login(project, ledger, machine, now, days, say,
+                                                     service_refused=reading is not None and reading.refused))
     if result.login is not None and result.login["lapsed"]:
         result.jobs = step("jobs", lambda: machine.poll_jobs(project)) or []
         _say_jobs(result, say)
-        return end(LAPSED, "the login lapsed: the jobs were polled, and nothing that needs the subscription runs until it is renewed")
+        return end(LAPSED, "the %s: the jobs were polled, and nothing that needs the subscription runs until %s"
+                   % (("service refused the login", "a login works again") if result.login.get("refused")
+                      else ("login lapsed", "it is renewed")))
 
-    result.pacing = step("usage", lambda: read_usage(project, ledger, policy, now, say))
+    result.pacing = step("usage", lambda: read_usage(project, ledger, policy, now, say, reading.text if reading else None))
     if step("references", lambda: run_live(ledger.read_events()[0])):
         result.references = step("references", lambda: machine.references(project, machine.clock))
         _say_references(result.references, say)
@@ -686,8 +692,15 @@ def tick(project=None, machine=None, harness_root=None, out=None):
     stale_s = policy.get("heartbeat_stale_s", HEARTBEAT_STALE_S)
     holder = "the conductor%s" % ("" if pid is None else " (pid %s)" % pid)
     if alive and (age is None or age < stale_s):
-        return end(CONDUCTOR_ALIVE, "%s holds the project and %s; it does the rest"
-                   % (holder, "has not written its first heartbeat yet" if age is None else "waved %ds ago" % age))
+        stale_login = ""
+        if result.pacing is not None and step("heartbeat", lambda: login_paused(ledger)):
+            # The conductor's unit loaded `~/.wayline/env` when it started, and checks its own login at every wave. A token
+            # the owner wrote since reaches the tick, a fresh unit each time, and never that conductor, which stays paused
+            # on the rejected one until it is restarted (ticket 128; the dashboard's unit kept its file on the toy run).
+            stale_login = ("; it is paused on a refused login although the tick's login works, so its unit may hold an old "
+                           "token: wayline stop, and the next tick relaunches it")
+        return end(CONDUCTOR_ALIVE, "%s holds the project and %s; it does the rest%s"
+                   % (holder, "has not written its first heartbeat yet" if age is None else "waved %ds ago" % age, stale_login))
     if alive:
         say("  %s holds the project but has not waved for %ds (heartbeat_stale_s %s)" % (holder, age, stale_s))
     else:
@@ -709,6 +722,11 @@ def tick(project=None, machine=None, harness_root=None, out=None):
     if alive:
         return end(NOT_RELAUNCHED, "not relaunched: %s still holds the project (systemctl --user status %s, or wayline stop)"
                    % (holder, CONDUCTOR_UNIT))
+    if result.pacing is not None and step("login", lambda: login_paused(ledger)):
+        # Only while no conductor holds the project: a live one checks its own login, which may be an old token its unit
+        # loaded, and an unpause it cannot use would launch a session only to be refused again.
+        ledger.append_event(UNPAUSED, {})
+        say("  login: the login works again (/usage read the windows); unpaused the run")
     result.answers = sorted(step("answers", lambda: journal_answers(project, ledger, say)) or {})
     decided = step("relaunch", lambda: relaunch_decision(project, ledger, policy, result.pacing, now))
     if decided is None:
@@ -804,8 +822,46 @@ def login_expiry(oauth):
     return None, None
 
 
-def check_login(project, ledger, machine, now, warning_days, say):
+def usage_reading(say):
+    """`/usage` with the evidence of a refused login (`worker.UsageReading`), through the launcher seam; None when it could not run (said)."""
+    from wayline import worker  # the launcher module is the one place that runs the executable
+    try:
+        return worker.usage_reading()
+    except worker.LaunchError as failure:
+        say("  usage: /usage could not be read (%s)" % failure)
+        return None
+
+
+def login_paused(ledger):
+    """Whether the journal holds the run paused on a refused login (ticket 128)."""
+    return pacing.login_pause(replay.replay(ledger.read_events()[0]).pause)
+
+
+# What the login check found that asks the owner (`LoginState.kind`): the service refused the login (ticket 128), `auth
+# status` reports none, the stored login ended, or it ends within `login_warning_days`.
+REFUSED, LOGGED_OUT, ENDED, ENDING = "refused", "logged_out", "ended", "ending"
+
+
+@dataclass(frozen=True)
+class LoginState:
+    """What asks the owner to sign in again: one of `REFUSED`, `LOGGED_OUT`, `ENDED`, `ENDING`, and the expiry the last two name."""
+
+    kind: str
+    expiry: Optional[float] = None
+
+    @property
+    def lapsed(self):
+        """Every state but a warning: nothing that needs the subscription runs until a login works."""
+        return self.kind != ENDING
+
+
+def check_login(project, ledger, machine, now, warning_days, say, service_refused=False):
     """The login check of decision 7: `auth status`, then when the stored login ends. Returns what it found.
+
+    `service_refused` is the `/usage` call's evidence that the service refused the login (`worker.login_refused`):
+    `auth status` only reads what is stored, and on the toy's live run reported a login the service had rejected
+    (ticket 128). A refused login lapses the tick and asks the owner, as a lapsed one does. A `/usage` that said
+    nothing either way is no evidence, and the check goes on from `auth status` and the stored login.
 
     A `human_only` decision ticket asks the owner to sign in again once the login's end is `warning_days`
     away or past. `auth status` outranks the file: when it says the login works, an expiry read from the
@@ -813,9 +869,10 @@ def check_login(project, ledger, machine, now, warning_days, say):
     lapsed. Units that load `CLAUDE_CODE_OAUTH_TOKEN` from `~/.wayline/env` run on that one-year token,
     which outranks the stored login (research-notes 02), so the file says nothing about them.
 
-    Returns `{"logged_in", "expires_at", "token", "lapsed", "ticket"}`: `logged_in` is None when `auth
-    status` could not say, and `lapsed` is True when it said there is no login, or when it could not say
-    and the stored login has ended.
+    Returns `{"logged_in", "expires_at", "token", "lapsed", "refused", "ticket"}`: `logged_in` is None when
+    `auth status` could not say, `refused` is True when the service refused the login, and `lapsed` is True
+    when it was refused, when `auth status` said there is no login, or when it could not say and the stored
+    login has ended.
     """
     from wayline import worker  # the launcher module is the one place that runs the executable
     token = bool(machine.environ.get(TOKEN_VARIABLE))
@@ -829,10 +886,14 @@ def check_login(project, ledger, machine, now, warning_days, say):
     expiry, source = (None, None) if token else login_expiry(read_credentials(machine.credentials))
     if source == ACCESS_EXPIRY and logged_in is True:
         expiry = None
-    lapsed = logged_in is False or (logged_in is None and expiry is not None and expiry <= now)
-    login = {"logged_in": logged_in, "expires_at": expiry, "token": token, "lapsed": lapsed, "ticket": None}
-    if lapsed or (expiry is not None and expiry - now <= warning_days * DAY_S):
-        login["ticket"] = open_login_ticket(project, ledger, machine, now, expiry, lapsed, logged_in is False, warning_days, say)
+    refused = bool(service_refused) and logged_in is not False
+    state = (LoginState(REFUSED) if refused else LoginState(LOGGED_OUT) if logged_in is False
+             else LoginState(ENDED, expiry) if logged_in is None and expiry is not None and expiry <= now
+             else LoginState(ENDING, expiry) if expiry is not None and expiry - now <= warning_days * DAY_S else None)
+    lapsed = state is not None and state.lapsed
+    login = {"logged_in": logged_in, "expires_at": expiry, "token": token, "lapsed": lapsed, "refused": refused, "ticket": None}
+    if state is not None:
+        login["ticket"] = open_login_ticket(project, ledger, machine.notify, now, state, warning_days, say)
     elif expiry is not None:
         say("  login: the stored login ends at %s, in %.1f days" % (pacing.iso(expiry), (expiry - now) / DAY_S))
     elif token:
@@ -842,23 +903,30 @@ def check_login(project, ledger, machine, now, warning_days, say):
     return login
 
 
-def open_login_ticket(project, ledger, machine, now, expiry, lapsed, logged_out, warning_days, say):
+def open_login_ticket(project, ledger, notify, now, state, warning_days, say, by="tick", since=None):
     """Open the `human_only` decision ticket that asks the owner to sign in again, and notify them; its id, or None.
 
-    One ticket asks at a time, so an open login ticket is left to ask. A warning is not asked again for
-    the same login: a closed ticket that warned of an expiry within `warning_days` of this one was
-    answered. A lapse is asked again at most every `warning_days` while the login stays lapsed. The id
-    is taken and the ticket written under the ledger's lock. The owner is notified here rather than at the
-    tick's notification step, which a live conductor keeps the tick from reaching; the notifier's claim
-    keeps that step from sending it twice.
+    `state` is the `LoginState` that asks. One ticket asks at a time, so an open login ticket is left to ask,
+    whoever opened it: the tick, or the conductor (`by`) when a session was refused for its login, so that one
+    refusal sends one notice whichever of the two sees it first (ticket 128). A warning is not asked again for
+    the same login: a closed ticket that warned of an expiry within `warning_days` of this one was answered.
+    A lapse is asked again at most every `warning_days` while the login stays lapsed, and a refusal the
+    conductor paused on at `since` is asked again unless a ticket asked since then. The id is taken and the
+    ticket written under the ledger's lock. The owner is notified here, through `notify(event, text, project,
+    ticket)`, rather than at the tick's notification step, which a live conductor keeps the tick from reaching;
+    the notifier's claim keeps that step from sending it twice.
     """
     from wayline import worker  # the launcher module names the executable's commands
     window = warning_days * DAY_S
     asked_at = pacing.iso(now)
-    if logged_out:
+    expiry, lapsed = state.expiry, state.lapsed
+    if state.kind == REFUSED:
+        summary = "the service refused the login"
+        origin = "%s: the service refused the login (asked at %s)" % (LAPSED_ORIGIN, asked_at)
+    elif state.kind == LOGGED_OUT:
         summary = "%s reports no login" % worker.auth_status_command()
         origin = "%s: auth status reports no login (asked at %s)" % (LAPSED_ORIGIN, asked_at)
-    elif lapsed:
+    elif state.kind == ENDED:
         summary = "the login ended at %s" % pacing.iso(expiry)
         origin = "%s at %s (asked at %s)" % (LAPSED_ORIGIN, pacing.iso(expiry), asked_at)
     else:
@@ -881,15 +949,18 @@ def open_login_ticket(project, ledger, machine, now, expiry, lapsed, logged_out,
                 continue
             match = pattern.search(ticket["origin"])
             then = pacing.epoch(match.group(1)) if match else None
+            if since is not None and then is not None and then < since:
+                continue  # asked before the refusal the conductor paused on: this one is asked again
             if then is not None and abs((now if lapsed else expiry) - then) < window:
                 say("  login: %s; ticket %d %s and was answered" % (
                     summary, ticket["id"], "asked less than %s days ago" % warning_days if lapsed else "warned of it"))
                 return None
         identifier = next_id(project)
         fields = {
-            "id": identifier, "title": "Sign in again: the login lapsed" if lapsed else "Renew the login before it ends",
+            "id": identifier, "title": ("Sign in again: the service refused the login" if state.kind == REFUSED
+                                        else "Sign in again: the login lapsed" if lapsed else "Renew the login before it ends"),
             "kind": DECISION_KIND, "difficulty": 1, "status": "open", "blocked_by": [], "blocking": None, "human_only": True,
-            "touches": [], "role": "decider", "acceptance": {}, "proposed_by": "tick", "context_pack": [], "origin": origin,
+            "touches": [], "role": "decider", "acceptance": {}, "proposed_by": by, "context_pack": [], "origin": origin,
             "demo": "Run %s on the workstation, check %s, then wayline answer %d \"renewed\"."
                     % (worker.login_command(), worker.auth_status_command(), identifier),
         }
@@ -906,10 +977,10 @@ def open_login_ticket(project, ledger, machine, now, expiry, lapsed, logged_out,
         ) % (summary[0].upper() + summary[1:], worker.login_command(), worker.setup_token_command(), env_path(), later,
              worker.auth_status_command(), identifier)
         write_ticket(ledger, fields, body)
-        ledger.append_event(TICKET_CREATED, {"ticket": identifier, "kind": DECISION_KIND, "proposed_by": "tick", "origin": origin,
+        ledger.append_event(TICKET_CREATED, {"ticket": identifier, "kind": DECISION_KIND, "proposed_by": by, "origin": origin,
                                              "blocked_by": []}, ticket=identifier)
         ledger.append_event(DECISION_OPENED, {"ticket": identifier, "blocking": None, "human_only": True}, ticket=identifier)
-    machine.notify(DECISION_OPENED, "%s: ticket %d (human only): %s. Sign in again on the workstation with %s, then "
+    notify(DECISION_OPENED, "%s: ticket %d (human only): %s. Sign in again on the workstation with %s, then "
                    "wayline answer %d \"renewed\"" % (project.name, identifier, summary, worker.login_command(), identifier),
                    project, identifier)
     say("  login: %s; opened ticket %d and notified the owner" % (summary, identifier))
@@ -919,20 +990,14 @@ def open_login_ticket(project, ledger, machine, now, expiry, lapsed, logged_out,
 # --- the window ---
 
 
-def read_usage(project, ledger, policy, now, say):
-    """`claude -p "/usage"` through the launcher seam, its Fable line included, with `pacing` journaled when the reading changed.
+def read_usage(project, ledger, policy, now, say, text):
+    """The text `/usage` printed (`usage_reading`'s, None when it printed none), parsed with its Fable line; `pacing` journaled when the reading changed.
 
     Returns the reading (`five_hour`, `seven_day`, `fable`, `action`, `fable_action`), or None when
     `/usage` gave none. Both actions are the conductor's: `action` from the windows every model draws on
     and `fable_action` from the windows a Fable rung reads (decision 16), under the project's thresholds;
     a conductor running or relaunched takes the event in as a reading taken when it was journaled.
     """
-    from wayline import worker  # the launcher module is the one place that runs the executable
-    try:
-        text = worker.usage()
-    except worker.LaunchError as failure:
-        say("  usage: /usage could not be read (%s)" % failure)
-        return None
     usage = pacing.parse_usage(text, now) if text is not None else None
     if usage is None:
         say("  usage: %s" % ("/usage printed none of the windows" if text is not None else "no reading"))
@@ -965,6 +1030,8 @@ def window_closed(view, reading, stop_at, now):
     readings = [reading.get(name) for name in pacing.WINDOWS if reading.get(name) is not None] if reading else []
     if readings:
         return None if max(readings) < stop_at else "/usage reads %s, at or above stop_at %s" % (max(readings), stop_at)
+    if pacing.login_pause(view.pause):  # nothing resets it: only a reading, which a refused login is told none of, ends it
+        return "the run is paused: the login was refused, and no /usage reading says it works again"
     resets = pacing.epoch((view.pause or {}).get("resets_at"))
     if view.pause is not None and resets is not None and resets > now:
         return "the run is paused until %s" % view.pause.get("resets_at")

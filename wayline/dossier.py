@@ -2709,6 +2709,11 @@ def absorb_level_1(project, slugs=None, launcher=None, harness_root=None, ledger
             capped, cut = l1_input(ledger, slug, max_chars)
             request = l1_request(project, slug, capped, cut, harness_root=harness_root, intent=intent)
             envelope = launcher(request)
+            limit = None if envelope.valid else pacing.hit_limit(envelope, worker.stderr_of(envelope), model=request.model)
+            if limit is not None:  # every later skim would be refused too (ticket 128): stop, and skim again then
+                report["problems"].append({"slug": slug, "problem": "the L1 session: %s; skim again then" % pacing.refusal(limit)})
+                report["stopped"] = pacing.refusal(limit)
+                break
             if not envelope.valid:
                 raise DossierError("the L1 session for %s returned no valid structured result: %s"
                                    % (slug, "; ".join(envelope.errors) or "no reason given"))
