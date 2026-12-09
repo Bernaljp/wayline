@@ -440,7 +440,8 @@ class CutTest(PlanCase):
         nine = self.ticket(9)
         self.assertEqual((nine["blocking"], nine["human_only"]), ("all", True))
         self.assertEqual(self.ticket(6)["blocked_by"], [1, 3])
-        self.assertIn("blocking: `all`, so no other ticket launches until it is answered", self.body(9))
+        self.assertIn("blocking: `all`, so no other ticket launches until it is answered, except the drawing tickets code opened "
+                      "at a rest point", self.body(9), "a decision of the planner's holds no drawing ticket (ticket 136)")
         self.assertIn("human-only: yes", self.body(9))
 
     def test_a_failing_check_returns_the_plan_once_with_every_failure(self):

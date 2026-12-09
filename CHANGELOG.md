@@ -41,7 +41,8 @@ lists it read-only, marked with its tag.
   drawing ticket. The graph the planner is shown says so on each drawing ticket's line, and its prompt says it. No
   decision the planner writes, or a cut opens, holds a drawing ticket: the frontier lets drawing tickets through the
   graph's "Confirm the graph" and any other `blocking: all` decision of the planner's (`tickets.holds`; a decision's
-  `graph.json` entry now carries its `proposed_by`), while the owner's and code's own asks hold everything as before.
+  `graph.json` entry now carries its `proposed_by`), and such a decision's body and notification say it spares
+  them (`decisions.spares_drawings`), while the owner's and code's own asks hold everything as before.
   A drawing ticket whose plotter reports `blocked_on`, or writes outside its touch set, now fails by the drawings'
   rules, its one resume and then no step, the resume told that a drawing is read-only on the research and that data
   it lacks is an open question (`drawings.BLOCKED`), instead of waiting `blocked` for a re-cut that no longer takes
