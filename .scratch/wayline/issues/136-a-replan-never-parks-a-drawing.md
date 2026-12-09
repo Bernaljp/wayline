@@ -18,4 +18,4 @@ On the toy's live run (ticket 122, `docs/verification/m8.md`), the run end opene
 
 - [x] A replayed journal with open drawing tickets and a stall re-cuts the graph without parking any drawing; covered with the fake launcher.
 - [x] The plan schema check refuses a cut that parks a drawing ticket.
-- [ ] `python -m unittest` passes.
+- [x] `python -m unittest` passes.
