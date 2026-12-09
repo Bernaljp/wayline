@@ -605,7 +605,7 @@ def take_intake(project, spec, base=None, run=run_tool, tools=None, push_url=Non
     (decision 17); a repository given as `code` or as a loose material is one the work builds on,
     and is only listed, pinned to its commit. The setup answer on the code repository
     (`code_repository`: its shape, remote, visibility, and license) is settled last, once the rest
-    is written, since it creates the private GitHub repository. `run`, `tools`, and `push_url` are
+    is written, since it may move the project's code under `code/` (its `move`; ticket 132). `run`, `tools`, and `push_url` are
     the tool runner's, which tests record.
     """
     project = Path(project).resolve()
@@ -657,7 +657,7 @@ def take_intake(project, spec, base=None, run=run_tool, tools=None, push_url=Non
     if spec.get("ladder_changes"):
         set_ladder_changes(project, spec["ladder_changes"])
     if spec.get("code_repository"):
-        # Last, since it creates the private GitHub repository and pushes `code/`'s split there: one setup question (decision 17).
+        # Last, since it may move the code under `code/` (ticket 132); the remote waits for the first publish: one setup question (decision 17).
         try:
             updated = dict(updated, code_repository=code_repository.settle(
                 project, spec["code_repository"], run=run, tools=tools, **({"push_url": push_url} if push_url else {})))

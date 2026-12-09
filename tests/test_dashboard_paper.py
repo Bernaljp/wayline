@@ -74,8 +74,8 @@ class PaperViewTest(MidwayServedCase):
 
     def test_the_code_repository_shows_its_link_its_visibility_and_its_last_push(self):
         self.assertEqual(self.api("/paper").json["code_repository"],
-                         {"settled": False, "repository": None, "url": None, "visibility": None, "shape": None, "license": None,
-                          "last_push": None})
+                         {"settled": False, "pending": False, "repository": None, "url": None, "visibility": None, "shape": None,
+                          "license": None, "last_push": None})
         from wayline.project import HARNESS_JSON, read_harness
         harness = read_harness(self.project)
         harness["code_repository"] = {"shape": "reproducibility", "visibility": "private", "license": "MIT", "remote": {

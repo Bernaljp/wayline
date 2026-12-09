@@ -22,6 +22,7 @@ from wayline import account, drawings, paper, paper_code, provenance, resources,
 from wayline.conductor import Conductor
 from wayline.ledger import Ledger
 from wayline.project import init_project, read_harness
+from wayline.tools import ToolOutput
 
 TRAIN = "def window_ratio(samples):\n    return sum(samples) / len(samples)\n"
 TRAIN_LATER = TRAIN + "\n\ndef smooth(samples):\n    return samples\n"
@@ -225,6 +226,21 @@ class TheTagTest(CodeAtOrderCase):
         self.assertFalse(tagged["pushed"])
         self.assertIn("no remote", tagged["reason"])
         self.assertFalse(self.run.ran("push"))
+        self.assertEqual(git(self.project, "rev-parse", "paper-1^{commit}"), tagged["commit"])
+
+    def test_the_order_creates_a_remote_the_setup_answer_left_pending(self):
+        """Ticket 132: the paper order publishes, so it makes the remote setup recorded; gh failing keeps the tag local."""
+        harness = read_harness(self.project)
+        harness["code_repository"] = {"shape": "reproducibility", "visibility": "private", "license": "MIT", "remote": None,
+                                      "pending": {"how": "new", "name": "lantern"}}
+        (self.project / "harness.json").write_text(json.dumps(harness, indent=2) + "\n")
+        git(self.project, "commit", "-q", "-am", "the code repository's answer")
+        self.run.gh[("repo", "create")] = ToolOutput(1, b"", b"GraphQL: Name already exists on this account (createRepository)")
+        self.take(self.order())
+        tagged = self.code_events()[0]
+        self.assertFalse(tagged["pushed"])
+        self.assertIn("could not be created", tagged["reason"])
+        self.assertEqual(read_harness(self.project)["code_repository"]["pending"], {"how": "new", "name": "lantern"})
         self.assertEqual(git(self.project, "rev-parse", "paper-1^{commit}"), tagged["commit"])
 
     def test_a_repository_still_private_at_the_order_is_waiting_on_the_owner(self):

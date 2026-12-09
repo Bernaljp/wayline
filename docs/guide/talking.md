@@ -98,7 +98,7 @@ Lowering autonomy means stopping the conductor first; the session never lowers i
 `wayline plan confirm`, `wayline answer`, `wayline mark`, `wayline ticket add` (work you ask for, drafted as one
 ticket and checked like the planner's), `wayline feedback` (comments on how the harness behaved, for the evolve
 loop), `wayline switch --autonomy <level>`, `wayline switch --stop-when <rule>` and `--budget <name>=<hours>`,
-`wayline switch --code-shape <shape>` (with `--code-license`, `--code-remote`; `--code-visibility public` only on
-your confirmed word), `wayline switch --paper-decider yes|no --paper-venue <slug>|none`, and `wayline run --detach`.
+`wayline switch --code-question` and `wayline switch --code-shape <shape>` (with `--code-license`, `--code-remote`,
+`--code-move`; `--code-visibility public` only on your confirmed word), `wayline switch --paper-decider yes|no --paper-venue <slug>|none`, and `wayline run --detach`.
 A JSON object a verb takes (the intake's spec, a drafted ticket, the front matter) is the verb's own argument: under
 the session's permission rules a heredoc is refused. Every command runs with `--project .`.

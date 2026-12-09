@@ -152,6 +152,17 @@
             "confirmed_public": {"type": "boolean", "description": "the owner's one confirmation that their own public repository may be taken over"}
           }
         },
+        "pending": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["how", "name"],
+          "description": "the remote the setup's answer asked for and code has not made yet (ticket 132): created when code/ first has something to publish, the first push after a wave or the paper order's tag",
+          "properties": {
+            "how": {"type": "string", "enum": ["new", "copy"], "description": "a new private repository, or a new private one carrying a taken-over repository's history"},
+            "name": {"type": "string", "pattern": "\\S", "description": "the new repository's name"},
+            "public": {"type": "boolean", "description": "the owner said public at setup: made public right after the first push"}
+          }
+        },
         "upstream": {
           "type": "object",
           "additionalProperties": false,

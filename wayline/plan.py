@@ -81,7 +81,7 @@ from wayline.tickets import (
 
 __all__ = [
     "PLANNER", "PLAN_SCHEMA", "PLAN_JSON", "KINDS", "RECUT", "PlanError", "Cut", "Prepared", "is_existing", "existing_id",
-    "ticket_body", "adds_public_api", "retry_steps", "touch_problem", "base_checkout", "criteria_at_base", "check_tickets",
+    "ticket_body", "adds_public_api", "owner_asked", "retry_steps", "touch_problem", "base_checkout", "criteria_at_base", "check_tickets",
     "check_graph", "superseded_by", "prepare", "check_plan", "read_all", "registry_text", "rubric_text", "journal_text", "graph_text",
     "plan_prompt", "cut_graph", "write_plan", "park_open", "read_plan", "graph_sha", "plan_state", "graph_sent_back", "confirm",
     "advance", "plan", "replan", "split", "render_report", "plan_command", "SPLIT_NOTE", "split_from",
@@ -1055,6 +1055,21 @@ def _ask(project, sha, tickets, opened, notify):
         context_pack=[SUBJECT, "research/plan.json"], notify=notify)["ticket"]
 
 
+def owner_asked(project, events):
+    """Whether a planner's decision ticket may be opened human-only on the planner's say: not under `autonomous` once setup
+    ended (ticket 132).
+
+    Under `autonomous` nothing is asked after setup. On the toy's live run a stall's re-cut, its code tickets refused by
+    the touch-set rule, opened a human-only decision ticket asking how the project's code gets under `code/`, which
+    waited on the owner. A re-cut during the run opens the planner's decisions for the decider, which takes each one
+    within the radius or, refused by its line (a goal's measure, the data, a class the project holds human-only, an
+    irreversible answer), hands it back as human-only with the reason (`decider.refusal`). At setup, and under the
+    other autonomies, the planner's word stands.
+    """
+    from wayline import stopping  # the stopping module reads the objectives, which import the gates
+    return read_harness(project).get("autonomy") != AUTONOMOUS or not stopping.after_setup(events)
+
+
 def write_plan(project, ledger, record, index, cut, *, expected=None, autonomy=None, session=None, notify=None, then=None):
     """Write what a checked plan becomes, under the ledger's lock; returns what was written.
 
@@ -1063,7 +1078,8 @@ def write_plan(project, ledger, record, index, cut, *, expected=None, autonomy=N
     the ids the planner was shown as re-cut, so two cuts of one graph at once cannot both land. The
     superseded tickets are parked first, so the frontier never holds a ticket and its replacement at
     once; then the new tickets are written and journaled (`ticket_created`, and `assigned` through the
-    librarian), a split's dependents re-pointed, the decision tickets opened, the record kept as
+    librarian), a split's dependents re-pointed, the decision tickets opened (human-only only where `owner_asked`), the
+    record kept as
     `research/plan.json` (not for a split, which inherits the graph's confirmation), `graph.json`
     regenerated, and, under `checkpoints` or `autonomous`, the confirmation opened in this same locked
     section, so no wave can find the new tickets without their gate. A cut for an amendment, like a split, asks
@@ -1098,10 +1114,11 @@ def write_plan(project, ledger, record, index, cut, *, expected=None, autonomy=N
         for identifier, fields in sorted(prepared.repointed.items()):
             write_ticket(ledger, fields, existing[identifier][1])
         opened = []
+        asks_owner = owner_asked(project, ledger.read_events()[0])
         for position, (item, pauses, origin) in enumerate(prepared.decisions, 1):
             report = decisions.open_decision(
                 project, item["question"], options=item.get("options") or (), recommended=item.get("recommended"),
-                evidence=item.get("evidence") or (), blocking=item["blocking"], human_only=bool(item.get("human_only")),
+                evidence=item.get("evidence") or (), blocking=item["blocking"], human_only=asks_owner and bool(item.get("human_only")),
                 pauses=pauses, proposed_by=PLANNER, origin="plan %s: %s" % (_digest(record), origin or "decision %d" % position),
                 context_pack=["research/SPEC.md"], notify=notify)
             opened.append(report["ticket"])

@@ -383,11 +383,19 @@ def _prepare_and_tag(project, book, order, record, run, push_url, say):
     record["commit"] = main
     remote = code_repository.record(project).get("remote")
     split = None
-    if not (project / CODE).is_dir() or _git(run, project, "cat-file", "-e", "%s:%s" % (main, CODE), ok=None).returncode != 0:
+    has_code = (project / CODE).is_dir() and _git(run, project, "cat-file", "-e", "%s:%s" % (main, CODE), ok=None).returncode == 0
+    if has_code and not remote:
+        # The paper order publishes: a remote the setup's answer left pending is created now (ticket 132).
+        try:
+            remote = code_repository.ensure_remote(project, run=run)
+        except code_repository.CodeRepositoryError as failure:
+            record["push_problem"] = "the code repository's remote could not be created: %s: the tag is local" % _one_line(failure)
+    if not has_code:
         record["push_problem"] = "code/ holds nothing at the tag, so there is no code repository to tag"
     elif not remote:
         split = code_repository.split(project, run, at=main)
-        record["push_problem"] = "the code repository has no remote yet (the setup question makes one): the tag is local"
+        record["push_problem"] = record.get("push_problem") or ("the code repository has no remote yet (setup's seventh question "
+                                                                "asks for one): the tag is local")
     else:
         url = (push_url or code_repository._push_url)(remote)
         try:
@@ -400,6 +408,7 @@ def _prepare_and_tag(project, book, order, record, run, push_url, say):
                                      main=main, run=run)
             code_repository.push_tag(project, split, url, remote["repository"], tag, run=run)
             record["pushed"] = True
+            code_repository.public_owed(project, run=run)
         except code_repository.CodeRepositoryError as failure:
             record["push_problem"] = _one_line(failure)
             say("  paper order %d: the code repository was not pushed with %s: %s" % (number, tag, failure))

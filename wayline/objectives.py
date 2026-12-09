@@ -50,7 +50,7 @@ __all__ = [
     "OPEN", "is_open", "named", "check_named", "check_goal", "ObjectivesUnreadable", "reframe_objective", "following",
     "set_aside", "UNCHECKED_KEY", "ACCEPTED", "UNCHECKED", "is_unchecked", "measure_from_fields", "checked_on_artifact",
     "send_back", "send_back_origin", "sent_back_ticket", "NO_ARTIFACT", "EXITED", "KILLED", "NO_NUMBER", "FAILED_CHECK",
-    "import_path",
+    "import_path", "move_commands",
 ]
 
 OBJECTIVES_JSON = "objectives.json"
@@ -475,6 +475,28 @@ def add_measure(project, identifier, measure, sample=None, by="owner", timeout_s
         objective["measure"] = check.measure
         _write(ledger, objectives, objective, by)
     return objective, check
+
+
+def move_commands(project, rewrite, by="owner"):
+    """Rewrite every measure's `eval_command` with `rewrite(command)`; returns the ids of the objectives it changed.
+
+    The move of the project's own code under `code/` (ticket 132) calls this in the same step as the move: the measure
+    stays the one the owner stated, its paths where the code now lies, so the change is journaled as an `objective`
+    event `by` whoever answered (the owner at setup). An objective whose command `rewrite` leaves as it is is untouched.
+    """
+    ledger = Ledger(project)
+    changed = []
+    with ledger.lock():
+        records = read_objectives(project)
+        for objective in records:
+            measure = objective.get("measure")
+            command = (measure or {}).get("eval_command")
+            moved = rewrite(command) if isinstance(command, str) else command
+            if moved != command:
+                measure["eval_command"] = moved
+                _write(ledger, records, objective, by)
+                changed.append(objective["id"])
+    return changed
 
 
 def checked_on_artifact(project, identifier):

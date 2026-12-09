@@ -67,8 +67,12 @@ the software versions from the locks, and proposed citations. `code/REPRODUCE.md
 command, commit, inputs, and outputs.
 
 The **code repository** is cut from `code/` and pushed by code to a private GitHub repository (setup's seventh
-question sets its shape, license, and remote). Making it public is your word only: the session confirms it with a card,
-and the decider never may.
+question sets its shape, license, and remote). Your answer creates nothing: the private repository is created when
+`code/` first has something to publish, the first wave that finds code there or the paper order. When your own code
+starts outside `code/` (a package under `src/`, tests under `tests/`), the question says so and offers two ways on:
+move it under `code/` now, which rewrites your measure's command and the planned tickets' paths in the same step, or
+no code repository yet. Making it public is your word only: the session confirms it with a card, and the decider
+never may.
 
 ## The paper order
 

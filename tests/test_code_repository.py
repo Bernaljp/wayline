@@ -275,8 +275,12 @@ class IntakeAbsorbsTest(CodeRepositoryCase):
                                     push_url=lambda record: str(remote))
         record = read_harness(self.project)["code_repository"]
         self.assertEqual(report["harness"]["code_repository"], record)
-        self.assertEqual((record["shape"], record["license"], record["remote"]["how"]), ("package", "MIT", "copy"))
+        self.assertEqual((record["shape"], record["license"], record["pending"]["how"]), ("package", "MIT", "copy"))
         self.assertEqual(record["upstream"]["commit"], self.clone_head)
+        self.assertFalse(self.run.ran("repo", "create"), "recording the answer creates nothing (ticket 132)")
+        code_repository.push_if_changed(self.project, None, run=self.run, tools=gh_record(self.temp / "tools"),
+                                        push_url=lambda record: str(remote))
+        self.assertEqual(read_harness(self.project)["code_repository"]["remote"]["how"], "copy")
         self.assertEqual(git(remote, "rev-parse", "main"), self.clone_head)
 
     def test_a_bad_setup_answer_is_refused_before_anything_is_written(self):
@@ -443,9 +447,18 @@ class SettleTest(CodeRepositoryCase):
         return code_repository.settle(self.project, answer, run=self.run, tools=self.tools,
                                       push_url=lambda remote: str(self.remote), **kwargs)
 
+    def publish(self):
+        """The first publish, which creates a remote the answer left pending (ticket 132); the record after it."""
+        code_repository.push_if_changed(self.project, code_repository.last_push(self.project), run=self.run, tools=self.tools,
+                                        push_url=lambda remote: str(self.remote))
+        return read_harness(self.project)["code_repository"]
+
     def test_a_new_private_repository_is_created_with_gh_and_recorded(self):
         self.absorb()
         settled = self.settle({"shape": "package", "license": "MIT"})
+        self.assertEqual(read_harness(self.project)["code_repository"], settled)
+        self.assertFalse(self.run.ran("repo", "create"), "the answer alone creates nothing (ticket 132)")
+        settled = self.publish()
         created = self.run.ran("repo", "create")
         self.assertEqual(len(created), 1)
         self.assertEqual(created[0][0], str(self.temp / "tools" / "bin" / "gh"), "gh runs by its recorded executable")
@@ -461,6 +474,8 @@ class SettleTest(CodeRepositoryCase):
     def test_the_first_push_carries_the_split_and_its_upstream_history(self):
         self.absorb()
         self.settle({"shape": "reproducibility"})
+        self.assertFalse(self.run.ran("push"))
+        self.publish()
         self.assertTrue(self.run.ran("push", str(self.remote), "%s:refs/heads/main" % self.clone_head))
         self.assertEqual(git(self.remote, "rev-parse", "main"), self.clone_head)
         self.assertEqual(len(git(self.remote, "log", "--format=%s", "main").splitlines()), 3)
@@ -470,7 +485,8 @@ class SettleTest(CodeRepositoryCase):
         (self.project / "code" / "README.md").write_text("# lantern\n")
         git(self.project, "add", "code")
         git(self.project, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "code: start")
-        record = self.settle({"shape": "package"})
+        self.settle({"shape": "package"})
+        record = self.publish()
         self.assertEqual(self.run.ran("repo", "create")[0][3], "lantern")
         self.assertEqual(record["remote"]["how"], "new")
         self.assertIsNone(record["license"])
@@ -489,6 +505,7 @@ class SettleTest(CodeRepositoryCase):
     def test_a_second_answer_keeps_the_remote_and_creates_nothing(self):
         self.absorb()
         self.settle({"shape": "package"})
+        self.publish()
         record = self.settle({"shape": "reproducibility"})
         self.assertEqual(len(self.run.ran("repo", "create")), 1)
         self.assertEqual(record["shape"], "reproducibility")
@@ -497,7 +514,9 @@ class SettleTest(CodeRepositoryCase):
         git(self.clone, "remote", "add", "origin", "https://github.com/ines-varga/phaselock.git")
         self.absorb()
         self.run.gh[("repo", "view")] = recorded("gh-repo-view-theirs.json")
-        record = self.settle({"shape": "package", "remote": "ines-varga/phaselock"})
+        self.settle({"shape": "package", "remote": "ines-varga/phaselock"})
+        self.assertFalse(self.run.ran("repo", "create"))
+        record = self.publish()
         self.assertEqual(self.run.ran("repo", "create")[0][3:5], ["phaselock", "--private"])
         self.assertEqual(record["remote"]["how"], "copy")
         self.assertEqual(record["remote"]["repository"], "jpbernal/lantern")
@@ -518,6 +537,9 @@ class SettleTest(CodeRepositoryCase):
         self.absorb()
         self.run.gh[("repo", "view")] = recorded("gh-repo-view-own-private.json")
         record = self.settle({"shape": "package", "remote": "jpbernal/phaselock"})
+        self.assertNotIn("pending", record, "the owner's own repository exists, so it is the remote at once")
+        self.assertFalse(self.run.ran("push"), "recording it pushes nothing; the first publish does (ticket 132)")
+        self.publish()
         self.assertFalse(self.run.ran("repo", "create"))
         self.assertEqual(record["remote"], {"repository": "jpbernal/phaselock", "url": "https://github.com/jpbernal/phaselock",
                                             "how": "owners_own", "branch": "master"})
@@ -554,7 +576,9 @@ class SettleTest(CodeRepositoryCase):
 
     def test_public_at_setup_is_the_owners_word_and_runs_after_the_private_push(self):
         self.absorb()
-        record = self.settle({"shape": "package", "visibility": "public"})
+        self.settle({"shape": "package", "visibility": "public"})
+        self.assertFalse(self.run.ran("repo", "edit"))
+        record = self.publish()
         create, = self.run.ran("repo", "create")
         edit, = self.run.ran("repo", "edit")
         self.assertIn("--private", create)
@@ -565,6 +589,7 @@ class SettleTest(CodeRepositoryCase):
     def test_making_it_public_later_is_the_owners_word_only(self):
         self.absorb()
         self.settle({"shape": "package"})
+        self.publish()
         for who in ("decider", "code", "worker"):
             with self.subTest(by=who), self.assertRaises(CodeRepositoryError) as caught:
                 code_repository.make_public(self.project, by=who, run=self.run, tools=self.tools)
@@ -578,10 +603,11 @@ class SettleTest(CodeRepositoryCase):
     def test_gh_failing_records_no_remote(self):
         self.absorb()
         self.run.gh[("repo", "create")] = ToolOutput(1, b"", b"GraphQL: Name already exists on this account (createRepository)")
+        self.settle({"shape": "package"})
         with self.assertRaises(CodeRepositoryError) as caught:
-            self.settle({"shape": "package"})
+            self.publish()
         self.assertIn("Name already exists", str(caught.exception))
-        self.assertNotIn("remote", read_harness(self.project)["code_repository"])
+        self.assertIsNone(read_harness(self.project)["code_repository"]["remote"])
 
 
 class SwitchAnswerTest(CodeRepositoryCase):
@@ -599,10 +625,15 @@ class SwitchAnswerTest(CodeRepositoryCase):
         return code_repository.switch_answer(self.project, run=self.run, tools=self.tools,
                                              push_url=lambda remote: str(self.remote), **flags)
 
+    def publish(self):
+        code_repository.push_if_changed(self.project, code_repository.last_push(self.project), run=self.run, tools=self.tools,
+                                        push_url=lambda remote: str(self.remote))
+
     def test_the_shape_and_license_settle_the_question_and_create_the_private_repository(self):
         self.absorb()
         record = self.switch(shape="package", license="MIT")
-        self.assertEqual(len(self.run.ran("repo", "create")), 1)
+        self.assertFalse(self.run.ran("repo", "create"), "created by the first publish (ticket 132)")
+        self.assertEqual(record["pending"], {"how": "copy", "name": "lantern"})
         self.assertEqual((record["shape"], record["license"], record["visibility"]), ("package", "MIT", "private"))
         self.assertEqual(read_harness(self.project)["code_repository"], record)
 
@@ -632,6 +663,7 @@ class SwitchAnswerTest(CodeRepositoryCase):
     def test_a_later_flag_alone_keeps_the_shape_and_the_remote(self):
         self.absorb()
         self.switch(shape="package")
+        self.publish()
         record = self.switch(license="Apache-2.0")
         self.assertEqual((record["shape"], record["license"]), ("package", "Apache-2.0"))
         self.assertEqual(len(self.run.ran("repo", "create")), 1, "the remote is kept and nothing more is created")
@@ -651,6 +683,7 @@ class SwitchAnswerTest(CodeRepositoryCase):
     def test_another_remote_once_one_is_recorded_is_refused(self):
         self.absorb()
         self.switch(shape="package")
+        self.publish()
         with self.assertRaises(CodeRepositoryError) as caught:
             self.switch(remote="jpbernal/phaselock")
         self.assertIn("jpbernal/lantern", str(caught.exception))
@@ -658,6 +691,7 @@ class SwitchAnswerTest(CodeRepositoryCase):
     def test_public_through_the_switch_is_the_owners_word_after_the_private_push(self):
         self.absorb()
         self.switch(shape="package")
+        self.publish()
         record = self.switch(visibility="public")
         self.assertEqual(len(self.run.ran("repo", "edit", "jpbernal/lantern", "--visibility", "public")), 1)
         self.assertEqual(record["visibility"], "public")

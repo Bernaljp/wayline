@@ -181,7 +181,10 @@ def touch_problem(touch, project, kind=None):
     if parts[0] == RESEARCH:
         return "is under research/, which the ledger alone writes"
     if kind == CODE_KIND and parts[0] != CODE_DIR and keeps_code(project):
-        return "is not under code/, where everything the code repository publishes lives"
+        # Said so that the planner cuts within the rule (ticket 132): on the toy's live run a refused re-cut became a
+        # human-only ask of how the project's code gets under code/, a question setup settles, never a run.
+        return ("is not under code/, where everything the code repository publishes lives: cut it as `%s/%s`; where the "
+                "project's code lies was settled at setup, so it is not a question for a decision ticket" % (CODE_DIR, "/".join(parts)))
     return None
 
 

@@ -17,13 +17,13 @@ What to build:
 
 **Blocked by:** None - can start immediately.
 
-**Status:** ready-for-agent
+**Status:** done
 
 **GitHub:** [#339](https://github.com/Bernaljp/wayline/issues/339) (mirror; the local file is the source)
 
 **Milestone:** after M8 (v1.1.x). **Spec:** Implementation Decision 17 (methods and the code: the code repository; setup's seventh question; under `autonomous` nothing is asked after setup); ticket 109; ticket 122's live record.
 
-- [ ] Over a temporary project with `src/` and a measure naming it, Setup 7's package answer moves the code under `code/` by a verb, rewrites the measure's command, and leaves every cut code ticket accepted by the touch-set check.
-- [ ] Recording a code repository creates no remote; the first publish does.
-- [ ] A re-cut under `autonomous` with a code repository opens no human-only decision ticket; covered by replay.
+- [x] Over a temporary project with `src/` and a measure naming it, Setup 7's package answer moves the code under `code/` by a verb, rewrites the measure's command, and leaves every cut code ticket accepted by the touch-set check.
+- [x] Recording a code repository creates no remote; the first publish does.
+- [x] A re-cut under `autonomous` with a code repository opens no human-only decision ticket; covered by replay.
 - [ ] `python -m unittest` passes.

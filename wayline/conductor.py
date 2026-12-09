@@ -902,6 +902,7 @@ class Conductor:
         self.readings = None
         # The tool runner the push of the code repository's split goes through (decision 17, seam 6); a test records it.
         self.code_run = run_tool
+        self.code_tools = None         # the `tools.json` `gh` is resolved through when the first push creates the remote (ticket 132)
         self.methods_run = run_tool    # the parsers of the rule from code to Methods (ticket 107); tests replay recordings
         self.methods_tools = None      # `tools.json` as the machine records it, unless a test hands one in
         # The embedding model the repeated-claims check at acceptance runs through (ticket 95); tests replay recordings.
@@ -1156,13 +1157,14 @@ class Conductor:
 
         What was pushed last is the latest `code_pushed` the view folded, so a restart pushes nothing a run before it
         already pushed, and the split walks only what `main` gained since. A push the network or a credential failed
-        is said and tried again by the next wave. A push the remote refused (its branch holds commits the split does
+        is said and tried again by the next wave, and so is a remote the setup's answer left pending that `gh` could not
+        create: the first push that has something to publish creates it (ticket 132). A push the remote refused (its branch holds commits the split does
         not descend from) is never forced: the owner is told once, and that split is not pushed again, since pushing
         it again cannot mend it; a later change to `code/` makes a new split, which is tried.
         """
         try:
             pushed = code_repository.push_if_changed(self.project, self.view.code_pushed, run=self.code_run,
-                                                     skip=self._code_rejected)
+                                                     skip=self._code_rejected, tools=self.code_tools)
         except code_repository.CodePushRejected as rejected:
             self._code_rejected = rejected.commit
             self.say("  the code repository refused the push: %s" % rejected)
