@@ -186,6 +186,9 @@ class TicketView:
     # Whether the last rerun was `--fresh` (ticket 128): the ticket launches at its own difficulty level, whatever the run
     # raised its kind to, since the failures that raised it may be ones no work was done in (a refused login before 128).
     fresh: bool = False
+    # The last of the ticket's verdicts that failed since it was last rerun (ticket 134): `attempt`, the attempt it judged,
+    # `verdict_type`, `model`, and `findings`, which a `retry` on the top rung is handed. None while none failed.
+    rejected: Optional[dict] = None
 
     @property
     def step(self):
@@ -476,6 +479,11 @@ class View:
         elif name == VERDICT and identifier is not None:
             self.verdicts.setdefault(identifier, []).append(
                 {"verdict_type": payload.get("verdict_type"), "pass": payload.get("pass")})
+            known = self.tickets.get(identifier)
+            if known is not None and payload.get("pass") is False and payload.get("subject_kind") == "ticket":
+                # A ticket's verdict reads the attempt that was done (decision 11; ticket 129): its latest.
+                known.rejected = {"attempt": known.attempt, "verdict_type": payload.get("verdict_type"),
+                                  "model": payload.get("model"), "findings": list(payload.get("findings") or [])}
         elif name == SLOT_SESSION:
             self._slot_session(payload, event.get("ts"))
         elif name == FINDING and payload.get("id"):
@@ -525,7 +533,7 @@ class View:
             if payload.get("next") == "tier_up" and failed is not None and failed.rung is not None:
                 ticket.rung_floor = max(ticket.rung_floor or 0, failed.rung + 1)
         elif name == TICKET_RERUN:
-            ticket.steps, ticket.failure, ticket.rung_floor = [], None, None
+            ticket.steps, ticket.failure, ticket.rung_floor, ticket.rejected = [], None, None, None
             ticket.fresh = bool(payload.get("fresh"))
 
     def _control(self, payload, identifier):

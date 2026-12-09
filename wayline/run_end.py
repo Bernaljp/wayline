@@ -397,7 +397,7 @@ def owed(project, events=None):
 
     def under_way(fields):
         return fields["status"] in ("open", "running") or (
-            fields["status"] == "failed" and steps.get(fields["id"]) in ("resume", "split", "tier_up"))
+            fields["status"] == "failed" and steps.get(fields["id"]) in ("resume", "split", "tier_up", "retry"))
 
     found = []
     every = tickets.read_tickets(project)

@@ -408,7 +408,7 @@ PAYLOAD_ENUMS = {
     (ACCEPTANCE, K_WHERE): ("worktree", "rebased", "main"),
     (INTEGRATED, K_RESOLVED_BY): ("none", "integrator"),
     # `none`: a drawing that still fails takes no step; its result keeps its last accepted drawing (decision 17; ticket 100).
-    (TICKET_FAILED, K_NEXT): ("resume", "tier_up", "split", "needs_human", "none"),
+    (TICKET_FAILED, K_NEXT): ("resume", "tier_up", "retry", "split", "needs_human", "none"),
     # Why a ticket was handed to a person when the escalation chain named it (decision 16); absent for any other hand-off.
     (TICKET_NEEDS_HUMAN, K_REASON): ("top_rung",),
     (VERDICT, K_SUBJECT_KIND): ("ticket", "claim", "figure", "spec", "dossier", "paper", "report"),

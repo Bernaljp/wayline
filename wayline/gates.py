@@ -80,6 +80,7 @@ __all__ = [
     "fallback_now",
     "verifies_on_fable",
     "verdict",
+    "concrete_findings",
     "verdict_for",
     "verdict_dir",
     "verdict_env",
@@ -760,6 +761,19 @@ def findings_text(findings, empty="no finding was named"):
     ranked = sorted(findings, key=lambda finding: order.get(finding.get("severity"), len(SEVERITIES)))
     return "\n".join("- [%s] %s (%s)" % (finding.get("severity", "?"), (finding.get("text") or "").strip(),
                                          finding.get("locator", "?")) for finding in ranked)
+
+
+# A locator that names a file and a line in it: `path:12`, `path:12-20`, `path#L12`, `path line 12`, `path, line 12`.
+_AT_A_LINE = re.compile(r"[\w./-]+\.\w+(?::|#L|,? line )\d+")
+
+
+def concrete_findings(findings):
+    """The blockers among `findings` a fresh attempt can act on (ticket 134): each names a file and a line, and says what
+    is wrong there. A blocker at a heading, at a whole file, or at no file is not concrete; a major or a minor finding
+    fails nothing on its own, so it is not either."""
+    return [finding for finding in findings or ()
+            if isinstance(finding, dict) and finding.get("severity") == "blocker"
+            and str(finding.get("text") or "").strip() and _AT_A_LINE.search(str(finding.get("locator") or ""))]
 
 
 def verdict(subject_kind, subject, question, paths, scope_limit, *, project, author_model,
