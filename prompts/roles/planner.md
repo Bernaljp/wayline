@@ -135,10 +135,11 @@ The planner has one protocol per phase; the harness gives you the one below that
    a decision: take the answer, and say so in `notes`.
 6. In a re-cut after a stall, every ticket that is `open` or `blocked` is yours to cut again;
    `running`, `done`, `accepted`, `failed`, and `needs_human` tickets stay, and a new ticket waits
-   on one of them as `#<id>`. A `drawing` ticket is code's, whatever its status: it is never yours
-   to re-cut, split, or wait on, and a ticket about its result (a finding to re-file) stands beside
-   it with no `#<id>` of it in `blocked_by` or `pauses`. Read why each open ticket did not close (a touch set too narrow, a
-   criterion nothing could pass, a question nobody answered) and cut so that it does. In a split,
+   on one of them as `#<id>`. A drawing ticket (kind `drawing`) is code's, whatever its status: it
+   is never yours to re-cut, split, or wait on, and a ticket about its result (a finding to
+   re-file) stands beside it, with no `#<id>` of it in `blocked_by` or `pauses`. Read why each open
+   ticket did not close (a touch set too narrow, a criterion nothing could pass, a question nobody
+   answered) and cut so that it does. In a split,
    return at least two tickets, none harder than the one that failed, each with its own demo and
    criteria; they inherit its blockers, and what waited on it will wait on them. Never return a
    ticket that waits on one being re-cut.

@@ -58,8 +58,8 @@ from wayline.project import (
 from wayline.schedule import awaits_owner
 from wayline.tickets import (
     DECISION as DECISION_KIND, SATISFIED, TicketError, answer_section, answered_graph, answers_applied, build_graph, empty_graph,
-    filename, next_id, open_decisions, paused_by, read_graph, read_ticket, read_tickets, relative_path, section, tickets_dir,
-    with_answer, write_ticket,
+    filename, holds, next_id, open_decisions, paused_by, read_graph, read_ticket, read_tickets, relative_path, section,
+    tickets_dir, with_answer, write_ticket,
 )
 
 __all__ = [
@@ -674,7 +674,7 @@ def _open_entry(entry, ticket, body, graph, view, autonomy, decider, problems, h
         problems.append("ticket %d: %s" % (identifier, failure))
     if entry.get("blocking") == "all":
         pauses = sorted(item["id"] for item in graph["tickets"]
-                        if item["id"] != identifier and item["kind"] != DECISION_KIND and item["status"] in PAUSABLE)
+                        if item["id"] != identifier and holds(entry, item) and item["status"] in PAUSABLE)
     else:
         pauses = sorted(item["id"] for item in graph["tickets"]
                         if item["id"] in paused_by(graph, [identifier]) and item["status"] not in SATISFIED + ("parked",))

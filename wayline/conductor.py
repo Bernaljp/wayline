@@ -45,9 +45,10 @@ What M0 and M1 build here, and what they leave to the tickets that extend them:
   the rung an attempt launched at, and those failures are counted by the difficulty.
 - The stall (ticket 38). A settling wave journals `wave`, and when the counter the replayed journal
   keeps reaches `policy.stall.waves` the conductor journals `stall` and has the planner re-cut the open
-  tickets but the drawings, which code owns (`plan.cut_graph` with a replan, what `wayline plan --replan`
-  runs; ticket 136), or, under radius `strict`, ends the run with `stall_strict` and renders `REPORT.md`. `wayline run --simulate-failure
-  <id>` fails every acceptance of one ticket, so the owner can watch the whole ladder in minutes.
+  tickets but the drawing tickets, which code owns (`plan.cut_graph` with a replan, what `wayline plan
+  --replan` runs; ticket 136), or, under radius `strict`, ends the run with `stall_strict` and renders
+  `REPORT.md`. `wayline run --simulate-failure <id>` fails every acceptance of one ticket, so the owner
+  can watch the whole ladder in minutes.
   A verdict that passed is progress, and a settling wave in which a ticket is still in its verdicts or a job
   is running is journaled `waiting` and counts neither way (ticket 129).
 - The integration protocol (ticket 08), one ticket at a time under the ledger lock. A rebase
@@ -1640,7 +1641,7 @@ class Conductor:
         rung ladder carries no rung, and a rung this policy no longer has is read as its level's. A drawing
         (`ticket`) runs on the plotter's tier, the model and effort its launch (`replayed`) named.
         """
-        if ticket is not None and _is_drawing(ticket):
+        if ticket is not None and drawings.is_drawing(ticket):
             return self._drawing_tier(model=getattr(replayed, "model", None), effort=getattr(replayed, "effort", None))[0]
         if ticket is not None and _is_lit(ticket):
             return self._lit_tier(ticket, model=getattr(replayed, "model", None), effort=getattr(replayed, "effort", None))
@@ -2623,7 +2624,7 @@ class Conductor:
         # and a tier up has moved the second without moving the first (decision 16).
         attempt.difficulty = entry.get("difficulty", attempt.ticket["difficulty"])
         rung = self._effective_rung(attempt.ticket)
-        if _is_drawing(attempt.ticket):
+        if drawings.is_drawing(attempt.ticket):
             # A drawing runs on the plotter's own tier, never on a rung (decision 17; ticket 100).
             attempt.tier, attempt.stepped_from = self._drawing_tier(cheap=schedule.steps_down(self.action))
             running = rung
@@ -2643,7 +2644,7 @@ class Conductor:
         attempt.prompt = self._prompt(attempt)
         attempt.request = self._request(attempt, attempt.prompt)
         own = attempt.ticket.get("pinned_difficulty") or attempt.ticket["difficulty"]
-        climbed = rung != rung_of(self.policy, attempt.difficulty) and not _is_drawing(attempt.ticket)
+        climbed = rung != rung_of(self.policy, attempt.difficulty) and not drawings.is_drawing(attempt.ticket)
         self.say("wave %d: ticket %d %s (%s, %s, attempt %d)%s%s%s%s" % (
             self.number, attempt.id, attempt.ticket["title"], attempt.role.name,
             attempt.tier.label, attempt.number,
@@ -2680,7 +2681,7 @@ class Conductor:
         context cap."""
         from wayline import outline  # the outline reads every part of the ledger
         cap = attempt.tier.context_chars
-        if _is_drawing(attempt.ticket):
+        if drawings.is_drawing(attempt.ticket):
             # A drawing's brief, rendered by code at each launch (ticket 100): the owner's latest marks and notes are in it.
             return drawings.brief(self.project, attempt.ticket, self.policy)
         parts = [sections.pack_text(self.ledger, sections.declared(attempt.ticket), cap)]
@@ -3730,7 +3731,7 @@ class Conductor:
 
     def _order_ids(self):
         """The tickets a wave resting on a paper order launches: the drawings alone."""
-        return {fields["id"] for fields in tickets.read_tickets(self.project) if _is_drawing(fields)}
+        return {fields["id"] for fields in tickets.read_tickets(self.project) if drawings.is_drawing(fields)}
 
     def _order_graph(self):
         graph = self._graph()
@@ -3878,7 +3879,7 @@ class Conductor:
         from wayline import run_end
         scoped = run_end.continues(self._resting)
         return {fields["id"] for fields in tickets.read_tickets(self.project)
-                if _is_drawing(fields) or (scoped and run_end.is_scope_down(fields))}
+                if drawings.is_drawing(fields) or (scoped and run_end.is_scope_down(fields))}
 
     def _rest_graph(self):
         """The graph with only the tickets a wave resting on an end launches, and what runs."""
@@ -3894,7 +3895,7 @@ class Conductor:
         frontier = {entry["id"] for entry in tickets.frontier(self._graph())}
         owed = []
         for fields in tickets.read_tickets(self.project):
-            if not _is_drawing(fields):
+            if not drawings.is_drawing(fields):
                 continue
             known = self.view.tickets.get(fields["id"])
             if fields["status"] == "running" or fields["id"] in self.flight \
@@ -4071,7 +4072,7 @@ class Conductor:
             record = self._accept(attempt, "worktree", attempt.worktree)
             if not record["pass"]:
                 reason = "the machine acceptance still failed in the worktree after one resume"
-                if _is_drawing(attempt.ticket):
+                if drawings.is_drawing(attempt.ticket):
                     reason += ":\n" + _failures(record["results"])  # what the account lists of a drawing that failed (ticket 100)
                 self._fail(attempt, reason, self._step_from(attempt.id))
                 return "failed"
@@ -4430,14 +4431,14 @@ class Conductor:
             self._fail(attempt, "the worker reported %s under the simulated failure: %s"
                        % ("blocked" if blocked_on or status == "blocked" else status, said), self._next_step(attempt))
             return "failed"
-        if (outside or blocked_on) and _is_drawing(attempt.ticket):
-            # No cut of the graph takes a drawing back (ticket 136), so a drawing blocked on a path is not left for a re-cut:
-            # it fails by the drawings' rules (decision 17), its one resume and then no step, its result listed as not drawn.
-            said = "wrote outside its touch set: %s" % ", ".join(outside) if outside else "is blocked on %s" % blocked_on
-            self._fail(attempt, "the plotter %s" % said, self._next_step(attempt))
-            return "failed"
         if outside or blocked_on:
             path = ", ".join(outside) if outside else blocked_on
+            if drawings.is_drawing(attempt.ticket):
+                # No cut of the graph takes a drawing ticket back (ticket 136), so one is never left blocked for a re-cut: it
+                # fails by the drawings' rules (decision 17), its one resume and then no step, and the resume is told why.
+                did = "wrote outside its touch set" if outside else "reported itself blocked on"
+                self._fail(attempt, drawings.BLOCKED % (did, path), self._next_step(attempt))
+                return "failed"
             self._write_ticket(attempt, "blocked", attempt.result)
             self.ledger.append_event(TICKET_BLOCKED, {"ticket": attempt.id, "path": path}, ticket=attempt.id)
             gap = None if outside else software.gap_of(blocked_on)
@@ -5082,7 +5083,7 @@ class Conductor:
         fails it, and the worker is sent back with the problems, as for any machine criterion that failed in its worktree.
         """
         # A drawing whose finding cites a number its script computes declares Methods for that passage (ticket 108).
-        owes = _is_drawing(attempt.ticket) and bool(drawings.methods_owed(attempt.ticket, attempt.result))
+        owes = drawings.is_drawing(attempt.ticket) and bool(drawings.methods_owed(attempt.ticket, attempt.result))
         if not sections.declared(attempt.ticket) and not owes:
             return []
         problems = sections.check_result(self.ledger, attempt.ticket, attempt.result)
@@ -5099,7 +5100,7 @@ class Conductor:
         that still fails is left out and listed rather than failing the drawing; a problem of the drawing as a whole
         fails it. What it found is kept beside the session (`drawing.json`), which the close records.
         """
-        if not _is_drawing(attempt.ticket):
+        if not drawings.is_drawing(attempt.ticket):
             return []
         try:
             checked = drawings.check(self.project, attempt.ticket, attempt.worktree, final=attempt.stage == ACCEPTANCE_FAILED,
@@ -5614,7 +5615,7 @@ class Conductor:
         if waits_for_owner is not None:
             self.say("  ticket %d done and not integrated: its branch waits for the owner" % attempt.id)
             return
-        if _is_drawing(attempt.ticket):
+        if drawings.is_drawing(attempt.ticket):
             self._accept_drawing(attempt)  # a drawing's acceptance is its checks: it earns no verdict (ticket 100)
         else:
             self._queue_verdicts(attempt)
@@ -5642,7 +5643,7 @@ class Conductor:
         """File each finding whose provenance resolves, negative when `negative`; the notes on those refused."""
         refused = []
         # An inference a drawing makes about the research is a finding under its result's heading (ticket 100).
-        drawn = drawings.result_heading(self.project, attempt.ticket) if _is_drawing(attempt.ticket) else None
+        drawn = drawings.result_heading(self.project, attempt.ticket) if drawings.is_drawing(attempt.ticket) else None
         for index, finding in enumerate(findings, start=1):
             provenance = finding["provenance"]
             if negative:
@@ -6673,7 +6674,7 @@ class Conductor:
         A failure whose step is `needs_human` hands the ticket to a person at once (`_after_failure`). A drawing takes
         its one resume and then no step (`NO_STEP`, ticket 100).
         """
-        if _is_drawing(attempt.ticket) and next_step != RESUME:
+        if drawings.is_drawing(attempt.ticket) and next_step != RESUME:
             next_step = NO_STEP
         self.ledger.append_event(TICKET_FAILED, {
             "ticket": attempt.id, "attempt": attempt.number, "reason": reason, "next": next_step,
@@ -6685,7 +6686,7 @@ class Conductor:
             attempt.ticket = dict(attempt.ticket, status="needs_human")
 
     def _needs_human(self, attempt, question):
-        if _is_drawing(attempt.ticket):
+        if drawings.is_drawing(attempt.ticket):
             # A drawing asks nobody (ticket 100): the plotter's question is its failure, which takes its resume or no step.
             self._fail(attempt, "the plotter asked for a person: %s" % question, self._next_step(attempt))
             return
@@ -6837,7 +6838,7 @@ class Conductor:
         ladder, known, fields = self._ladder(), self.view.tickets.get(identifier), self._fields(identifier)
         if fields is None:
             return NEEDS_HUMAN
-        if _is_drawing(fields):
+        if drawings.is_drawing(fields):
             return NO_STEP  # a drawing past its resume takes no step (ticket 100)
         taken = known.taken if known is not None else (lambda name: 0)
         order = self._step_order(identifier)
@@ -6874,7 +6875,7 @@ class Conductor:
 
     def _climb(self, identifier, number, step, reason, note=(), session_id=None, said="failed"):
         """Journal `ticket_failed` with `step` for a ticket no attempt object is carrying, and act on it as `_fail` does."""
-        if step != RESUME and _is_drawing(self._fields(identifier)):
+        if step != RESUME and drawings.is_drawing(self._fields(identifier)):
             step = NO_STEP
         self.ledger.append_event(TICKET_FAILED, {"ticket": identifier, "attempt": number, "reason": reason, "next": step},
                                  ticket=identifier, session_id=session_id)
@@ -7140,7 +7141,8 @@ class Conductor:
 
         The counter is the replayed journal's (`View.stall`), which the `wave` event this wave journaled has moved.
         Under radius `strict` the run ends with `stall_strict` and `REPORT.md` is rendered; otherwise the planner
-        re-cuts the open tickets (`_replan`), at this wave's end or as soon as the run may launch model work.
+        re-cuts the open tickets but the drawing tickets (`_replan`), at this wave's end or as soon as the run may
+        launch model work.
         """
         if not result.outcomes or result.ended:
             return
@@ -7154,7 +7156,7 @@ class Conductor:
         result.stalled = True
         if not strict:
             self.say("  the run stalled: %d settling wave(s) without a closed ticket, a finding, or goal progress; the planner re-cuts "
-                     "the open tickets" % waves)
+                     "the open tickets, leaving out the drawing tickets, which code owns" % waves)
             if not self._holds_launches():
                 self._replan(result)
             return
@@ -7194,7 +7196,8 @@ class Conductor:
         return stalled
 
     def _replan(self, result):
-        """The stall's replan: the planner re-cuts every open or blocked ticket but the drawings from what the journal says failed."""
+        """The stall's replan: the planner re-cuts every open or blocked ticket but the drawing tickets, from what the
+        journal says failed."""
         stalled = self._owed_replan()
         if stalled is None or self._holds_launches() or self.action != schedule.NORMAL:
             return
@@ -7524,11 +7527,6 @@ def _frontier_key(entries):
     return ",".join(str(fields["id"]) for fields in sorted((entry[0] for entry in entries), key=lambda fields: fields["id"]))
 
 
-def _is_drawing(fields):
-    """Whether a ticket is a drawing, which code alone creates (decision 17; ticket 100)."""
-    return (fields or {}).get("kind") == drawings.KIND
-
-
 def _is_lit(fields):
     """Whether a ticket is a `lit` ticket, which runs on the surveyor's tier (decision 17; ticket 99)."""
     return (fields or {}).get("kind") == survey.KIND
@@ -7541,7 +7539,7 @@ def _role_model(policy, fields):
     Where the conductor asks whether a ticket is on a rung (a held rung, the hold on Fable, a tier up, the ladder's top),
     it asks this once, so a kind that runs on a role's tier is read the same way everywhere.
     """
-    if _is_drawing(fields):
+    if drawings.is_drawing(fields):
         return drawings.tier(policy).model
     if _is_lit(fields):
         return survey.role_tier(policy)[0]

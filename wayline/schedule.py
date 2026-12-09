@@ -13,7 +13,7 @@ and the conductor is left with the launching.
 import os
 from pathlib import Path
 
-from wayline.tickets import DECISION, HARDEST, SATISFIED, frontier, is_open_decision, open_decisions
+from wayline.tickets import DECISION, HARDEST, SATISFIED, frontier, holds, is_open_decision, open_decisions
 
 __all__ = [
     "NORMAL", "CHEAP_ONLY", "STOP", "steps_down",
@@ -240,8 +240,8 @@ def held_back(graph, autonomy=None, decider=True):
 
 def _waits_on(entry, entries, graph):
     """The one sentence that says what is holding this open ticket out of the frontier."""
-    everything = [item for item in open_decisions(graph) if item.get("blocking") == "all"]
-    if everything and entry["kind"] != DECISION:
+    everything = [item for item in open_decisions(graph) if item.get("blocking") == "all" and holds(item, entry)]
+    if everything:
         return ("the open decision ticket %d, which pauses every other ticket until it is answered"
                 % everything[0]["id"])
     decision = _decision_above(entry, entries)

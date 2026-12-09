@@ -323,18 +323,21 @@ class PlanCase(ProjectTestCase):
                      "## Demo\n\nThe planner cuts smaller tickets.\n")
         return identifier
 
-    def drawing_ticket(self, result, status="open"):
-        """A drawing ticket as code opens one at a run end (ticket 100), journaled as code journals it; its id."""
-        identifier = tickets.next_id(self.project)
-        write_ticket(self.ledger, fields(identifier, "Draw %s: the paired gain" % result, kind="drawing", role="plotter", status=status,
-                                         touches=["drawings/%s-1/" % result], resources={"gpu": 0, "cpu": 1}, acceptance={},
-                                         objectives=["O1"], context_pack=[], origin="drawing %s-1 at run_end" % result,
-                                         proposed_by="conductor", demo="%s explored in every useful plot" % result),
-                     "\n## Drawing %s-1\n\nCode opened this drawing of %s at a rest point (run_end).\n" % (result, result))
-        self.ledger.append_event("ticket_created", {"ticket": identifier, "kind": "drawing", "proposed_by": "conductor",
-                                                    "origin": "drawing %s-1 at run_end" % result, "blocked_by": []}, ticket=identifier)
-        self.ledger.append_event("drawing", {"result": result, "version": 1, "ticket": identifier, "rest": "run_end",
-                                             "outcome": "opened"}, ticket=identifier)
+    def drawing_ticket(self, heading):
+        """A drawing ticket as code opens one at a run end (ticket 100): a finding on the result `heading` from the project's
+        own evidence, then `drawings.open_drawings`, which opens the one ticket for it; its id."""
+        from wayline import drawings, sections
+        from wayline.provenance import register_artifact
+        summary = self.project / "results" / "summary.json"
+        if not summary.exists():
+            summary.parent.mkdir(exist_ok=True)
+            summary.write_text('{"auroc": 0.71}\n', encoding="utf-8")
+            register_artifact(self.ledger, "results/summary.json", None, "t1-a1", 1)
+        filed = len(self.events("finding")) + 1
+        sections.file_finding(self.ledger, {"id": "t1-a1-f%d" % filed, "ticket": 1, "text": "%s It holds at 0.71." % heading,
+                                            "provenance": ["results/summary.json#auroc"], "negative": False, "heading": heading,
+                                            "replaces": None, "objectives": []})
+        [identifier] = drawings.open_drawings(self.project, drawings.RUN_END)
         return identifier
 
 
@@ -746,11 +749,11 @@ class CheckpointsTest(PlanCase):
         self.assertNotIn(harness, report["written"]["superseded"])
         self.assertEqual(self.statuses()[harness], "open")
 
-    def test_a_revise_never_parks_a_drawing(self):
-        """Ticket 136: a graph sent back parks its open tickets, and a drawing, code's, is none of them."""
+    def test_a_revise_never_parks_a_drawing_ticket(self):
+        """Ticket 136: a graph sent back parks its open tickets, and a drawing ticket, code's, is none of them."""
         self.script(planned(cut()))
         self.plan()
-        drawing = self.drawing_ticket("R1")
+        drawing = self.drawing_ticket("Do the products raise the AUROC?")
         code, _, err = run("answer", "10", "revise: split the network experiment by seed", "--project", str(self.project))
         self.assertEqual(code, 0, err)
         self.assertEqual(self.statuses()[drawing], "open")
@@ -992,24 +995,25 @@ class ReplanTest(PlanCase):
         self.assertEqual(self.statuses()[drafted], "open")
         self.assertIn("- #%d [open, kept] code" % drafted, self.calls(plan.PLANNER)[0].request.prompt)
 
-    def test_a_stall_replan_never_parks_a_drawing(self):
-        """Ticket 136: the drawings code opened at a rest point stay code's; the stall's re-cut leaves every one open."""
-        first = self.drawing_ticket("R1")
-        second = self.drawing_ticket("R2", status="blocked")
+    def test_a_stall_replan_never_parks_a_drawing_ticket(self):
+        """Ticket 136: the drawing tickets code opened at a rest point stay code's; the stall's re-cut leaves each as it stands."""
+        taken = plan.superseded_by(plan.Cut("replan"), plan.read_all(self.project))  # what the re-cut takes with no drawing ticket
+        first, second = self.drawing_ticket("Do the products raise the AUROC?"), self.drawing_ticket("Does the loss fall?")
         self.script(planned(self.recut()))
         report = plan.cut_graph(self.project, plan.Cut("replan"), notify=self.notify, pre_check=False)  # what the stall launches
-        self.assertEqual(report["superseded"], [2, 4, 5, 6, 7, 8, 9], "the drawings are not the planner's to re-cut")
-        self.assertEqual((self.statuses()[first], self.statuses()[second]), ("open", "blocked"))
-        self.assertNotIn(first, [event["ticket"] for event in self.events("ticket_cancelled")])
-        self.assertNotIn(second, [event["ticket"] for event in self.events("ticket_cancelled")])
+        self.assertEqual(report["superseded"], taken, "the drawing tickets are not the planner's to re-cut")
+        self.assertEqual((self.statuses()[first], self.statuses()[second]), ("open", "open"))
+        self.assertFalse({first, second} & {event["ticket"] for event in self.events("ticket_cancelled")})
         prompt = self.calls(plan.PLANNER)[0].request.prompt
-        self.assertIn("- #%d [open, kept] drawing" % first, prompt)
-        self.assertIn("- #%d [blocked, kept] drawing" % second, prompt)
-        self.assertIn("code opened it at a rest point and owns it: no cut re-cuts, splits, or waits on it", prompt)
+        for drawing in (first, second):
+            self.assertIn("- #%d [open, kept] drawing" % drawing, prompt)
+        self.assertIn("a drawing ticket, which code opened at a rest point and owns: no cut re-cuts or splits it, and no ticket "
+                      "waits on it", prompt)
 
-    def test_the_plan_check_refuses_a_cut_that_parks_or_names_a_drawing(self):
-        """Ticket 136: what the planner proposes about a drawing's result is a new ticket beside the drawing, never instead of it."""
-        drawing = self.drawing_ticket("R1")
+    def test_the_plan_check_refuses_a_cut_that_parks_or_names_a_drawing_ticket(self):
+        """Ticket 136: what the planner proposes about a drawing's result is a new ticket beside the drawing ticket, never
+        instead of it."""
+        drawing = self.drawing_ticket("Do the products raise the AUROC?")
         existing, index = plan.read_all(self.project), registry.build(self.project, harness_root=HARNESS_ROOT, pre_check=False)
         failures, _ = plan.check_plan(self.recut(), self.project, existing, index, plan.Cut("split", of=drawing), base=False)
         self.assertIn("the cut parks ticket %d, a drawing ticket, which code opened at a rest point and owns; no cut takes it back"
@@ -1019,14 +1023,14 @@ class ReplanTest(PlanCase):
         naming["decisions"] = [{"question": "Is R1 drawn right?", "options": ["yes", "no"], "recommended": "yes", "evidence": ["the drawing"],
                                 "blocking": "subgraph", "human_only": False, "pauses": ["#%d" % drawing]}]
         failures, _ = plan.check_plan(naming, self.project, existing, index, plan.Cut("replan"), base=False)
-        self.assertIn("T2 (ticket %d) waits on #%d, a drawing ticket, which code owns; a ticket about its result stands beside it, "
-                      "waiting on no drawing" % (drawing + 2, drawing), failures)
-        self.assertIn("decision 1 (ticket %d) pauses #%d, a drawing ticket, which code owns; a ticket about its result stands beside it, "
-                      "waiting on no drawing" % (drawing + 3, drawing), failures)
+        beside = ("a drawing ticket, which code opened at a rest point and owns; a ticket about its result stands beside it, waiting "
+                  "on no drawing ticket")
+        self.assertIn("T2 (ticket %d) waits on #%d, %s" % (drawing + 2, drawing, beside), failures)
+        self.assertIn("decision 1 (ticket %d) pauses #%d, %s" % (drawing + 3, drawing, beside), failures)
 
-    def test_the_planner_is_never_asked_to_split_a_drawing(self):
+    def test_the_planner_is_never_asked_to_split_a_drawing_ticket(self):
         """A drawing that fails follows decision 17's rules for drawings, never a planner's cut (ticket 136)."""
-        drawing = self.drawing_ticket("R1", status="failed")
+        drawing = self.drawing_ticket("Do the products raise the AUROC?")
         report = plan.split(self.project, drawing, notify=self.notify, pre_check=False)
         self.assertIn("ticket %d is a drawing ticket, which code opened at a rest point and owns; it is not split" % drawing,
                       report["stopped"] or "")

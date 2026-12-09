@@ -35,14 +35,19 @@ lists it read-only, marked with its tag.
 
 - A replan never parks a drawing (ticket 136; Implementation Decisions 5, 10, and 17). The drawing tickets code opens at
   a rest point stay code's: no cut of the graph re-cuts, splits, or sends one back, so a stall's re-cut, a revise, and
-  `wayline plan --replan` leave every drawing as it stands, and `wayline plan --split` of one is refused before the
-  planner launches. The plan-time checks refuse a cut that parks a drawing ticket and a ticket or decision that names
-  one in `blocked_by` or `pauses`: a ticket about a drawing's result (a finding to re-file) stands beside the drawing.
-  The graph the planner is shown says so on each drawing's line, and its prompt says it. A drawing whose plotter
-  reports `blocked_on`, or writes outside its touch set, now fails by the drawings' rules, its one resume and then no
-  step, instead of waiting `blocked` for a re-cut that no longer takes it. On ticket 122's live run the stall's re-cut
-  parked nine of the eighteen drawings the run end opened, R14 to R17 among them, and the paper order waits on every
-  changed result drawn.
+  `wayline plan --replan` leave every drawing ticket as it stands, and `wayline plan --split` of one is refused before
+  the planner launches. The plan-time checks refuse a cut that parks a drawing ticket and a ticket or decision that
+  names one in `blocked_by` or `pauses`: a ticket about a drawing's result (a finding to re-file) stands beside the
+  drawing ticket. The graph the planner is shown says so on each drawing ticket's line, and its prompt says it. No
+  decision the planner writes, or a cut opens, holds a drawing ticket: the frontier lets drawing tickets through the
+  graph's "Confirm the graph" and any other `blocking: all` decision of the planner's (`tickets.holds`; a decision's
+  `graph.json` entry now carries its `proposed_by`), while the owner's and code's own asks hold everything as before.
+  A drawing ticket whose plotter reports `blocked_on`, or writes outside its touch set, now fails by the drawings'
+  rules, its one resume and then no step, the resume told that a drawing is read-only on the research and that data
+  it lacks is an open question (`drawings.BLOCKED`), instead of waiting `blocked` for a re-cut that no longer takes
+  it. One predicate, `drawings.is_drawing`, says what a drawing ticket is to the conductor and the planner. On ticket
+  122's live run the stall's re-cut parked nine of the eighteen drawing tickets the run end opened, R14 to R17 among
+  them, and the paper order waits on every changed result drawn.
 - Verdicts off the wave's path (ticket 129; Implementation Decisions 2, 5, 11, and 14). A ticket's verdict, the decider
   on a decision ticket, a parked proposal, or an empty frontier, and the run-end gates' sampled claim verdicts and kill
   argument each run in a verdict slot (CONTEXT.md), under `policy.max_parallel_verdicts` (2, new in the policy table):

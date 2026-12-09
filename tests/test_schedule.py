@@ -9,7 +9,7 @@ import unittest
 
 from tests.projects import ProjectTestCase
 from wayline import schedule
-from wayline.tickets import frontier
+from wayline.tickets import build_graph, frontier
 
 
 def entry(identifier, **fields):
@@ -67,6 +67,25 @@ class FrontierTest(unittest.TestCase):
         built = graph(entry(1, kind="decision", blocking="all"),
                       entry(2, kind="decision", blocking="subgraph"), entry(3), entry(4))
         self.assertEqual(ids(frontier(built)), [1, 2])
+
+    def test_a_planner_s_decision_that_pauses_everything_lets_the_drawing_tickets_through(self):
+        """Ticket 136: no decision the planner writes or a cut opens holds a drawing ticket; every other one holds everything."""
+        def ticket(identifier, **fields):
+            return dict({"id": identifier, "kind": "code", "status": "open", "difficulty": 1, "blocked_by": [], "touches": [],
+                         "role": "coder"}, **fields)
+        drawing = ticket(3, kind="drawing", role="plotter", proposed_by="conductor")
+        planner = build_graph([ticket(1, kind="decision", blocking="all", proposed_by="planner", role="decider"), ticket(2), drawing])
+        self.assertEqual(ids(frontier(planner)), [1, 3])
+        self.assertEqual(schedule.held_back(planner)[1:], ["  ticket 2 waits on the open decision ticket 1, which pauses every "
+                                                           "other ticket until it is answered"])
+        for proposed_by in ("human", "conductor", "evolve"):
+            with self.subTest(proposed_by=proposed_by):
+                other = build_graph([ticket(1, kind="decision", blocking="all", proposed_by=proposed_by, role="decider"), ticket(2),
+                                     drawing])
+                self.assertEqual(ids(frontier(other)), [1])
+        both = build_graph([ticket(1, kind="decision", blocking="all", proposed_by="planner", role="decider"),
+                            ticket(2, kind="decision", blocking="all", proposed_by="human", role="decider"), drawing])
+        self.assertEqual(ids(frontier(both)), [1, 2], "the owner's question still holds the drawing ticket")
 
     def test_a_decision_ticket_is_in_the_frontier_like_any_other(self):
         """The decider (ticket 35) is launched for one, so a paused project can still be unpaused."""
