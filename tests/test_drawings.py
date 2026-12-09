@@ -595,6 +595,22 @@ class DrawingRunTest(DrawingRunCase):
         self.assertIn("R1 keeps no accepted drawing yet", runs)
 
 
+class BlockedDrawingTest(DrawingRunCase):
+    def test_a_drawing_that_reports_blocked_fails_by_the_drawings_rules_and_waits_on_no_re_cut(self):
+        """Ticket 136: no cut takes a drawing back, so one blocked on a path takes its one resume and then no step."""
+        def blocked(request, message):
+            ticket = int(request.env["WAYLINE_TICKET"])
+            return done(ticket, status="blocked", summary="the data is elsewhere", outputs_written=[],
+                        blocked_on="results/raw/seeds.csv")
+        results = self.run_drawings(blocked, blocked)
+        self.assertEqual(self.events("ticket_blocked"), [], "a drawing is never left blocked for a planner's re-cut")
+        self.assertEqual([event["payload"]["next"] for event in self.events("ticket_failed")], ["resume", "none"])
+        self.assertIn("results/raw/seeds.csv", self.events("ticket_failed")[-1]["payload"]["reason"])
+        self.assertEqual(self.ticket(2)["status"], "failed")
+        self.assertEqual(drawings.read_records(self.project, "R1")[-1]["status"], "failed")
+        self.assertTrue(results[-1].ended)
+
+
 class NotServedTest(DrawingRunCase):
     def test_a_plotter_model_nobody_serves_fails_the_drawing_with_no_rung_held_and_no_ask(self):
         from tests.test_model_ran import not_served

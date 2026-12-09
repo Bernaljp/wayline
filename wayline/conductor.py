@@ -45,8 +45,8 @@ What M0 and M1 build here, and what they leave to the tickets that extend them:
   the rung an attempt launched at, and those failures are counted by the difficulty.
 - The stall (ticket 38). A settling wave journals `wave`, and when the counter the replayed journal
   keeps reaches `policy.stall.waves` the conductor journals `stall` and has the planner re-cut the open
-  tickets (`plan.cut_graph` with a replan, what `wayline plan --replan` runs), or, under radius
-  `strict`, ends the run with `stall_strict` and renders `REPORT.md`. `wayline run --simulate-failure
+  tickets but the drawings, which code owns (`plan.cut_graph` with a replan, what `wayline plan --replan`
+  runs; ticket 136), or, under radius `strict`, ends the run with `stall_strict` and renders `REPORT.md`. `wayline run --simulate-failure
   <id>` fails every acceptance of one ticket, so the owner can watch the whole ladder in minutes.
   A verdict that passed is progress, and a settling wave in which a ticket is still in its verdicts or a job
   is running is journaled `waiting` and counts neither way (ticket 129).
@@ -4430,6 +4430,12 @@ class Conductor:
             self._fail(attempt, "the worker reported %s under the simulated failure: %s"
                        % ("blocked" if blocked_on or status == "blocked" else status, said), self._next_step(attempt))
             return "failed"
+        if (outside or blocked_on) and _is_drawing(attempt.ticket):
+            # No cut of the graph takes a drawing back (ticket 136), so a drawing blocked on a path is not left for a re-cut:
+            # it fails by the drawings' rules (decision 17), its one resume and then no step, its result listed as not drawn.
+            said = "wrote outside its touch set: %s" % ", ".join(outside) if outside else "is blocked on %s" % blocked_on
+            self._fail(attempt, "the plotter %s" % said, self._next_step(attempt))
+            return "failed"
         if outside or blocked_on:
             path = ", ".join(outside) if outside else blocked_on
             self._write_ticket(attempt, "blocked", attempt.result)
@@ -7188,7 +7194,7 @@ class Conductor:
         return stalled
 
     def _replan(self, result):
-        """The stall's replan: the planner re-cuts every open or blocked ticket from what the journal says failed."""
+        """The stall's replan: the planner re-cuts every open or blocked ticket but the drawings from what the journal says failed."""
         stalled = self._owed_replan()
         if stalled is None or self._holds_launches() or self.action != schedule.NORMAL:
             return

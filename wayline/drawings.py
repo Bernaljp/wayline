@@ -1,7 +1,8 @@
 """Drawings and plots: each changed result explored in every useful plot at rest points (Implementation Decision 17; ticket 100).
 
 **When a result is drawn.** Code creates one ticket of the kind `drawing` per result (`open_drawings`); the planner
-never writes one (the plan schema's kinds leave it out). Results are drawn at rest points only (`RESTS`): at a run
+never writes one (the plan schema's kinds leave it out), and no cut of the graph re-cuts, splits, or waits on one: a
+drawing blocked on a path fails like any drawing (ticket 136). Results are drawn at rest points only (`RESTS`): at a run
 end, before a checkpoint pause under `checkpoints` (a run coming to rest on a decision ticket the owner answers), and
 on the owner's word ("draw R4 again", `draw_again`), and at a paper order before the paper is composed (`ORDER`, ticket 115). At a run end or a checkpoint only the results changed since
 their last drawing are drawn (`due`), and only those holding at least one finding from the project's own evidence

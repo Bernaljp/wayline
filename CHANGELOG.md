@@ -33,6 +33,16 @@ refuses a project made before it, which keeps its old tag or starts again on the
 project from the old one's materials), every verb that writes to it refuses with the same message, and the dashboard
 lists it read-only, marked with its tag.
 
+- A replan never parks a drawing (ticket 136; Implementation Decisions 5, 10, and 17). The drawing tickets code opens at
+  a rest point stay code's: no cut of the graph re-cuts, splits, or sends one back, so a stall's re-cut, a revise, and
+  `wayline plan --replan` leave every drawing as it stands, and `wayline plan --split` of one is refused before the
+  planner launches. The plan-time checks refuse a cut that parks a drawing ticket and a ticket or decision that names
+  one in `blocked_by` or `pauses`: a ticket about a drawing's result (a finding to re-file) stands beside the drawing.
+  The graph the planner is shown says so on each drawing's line, and its prompt says it. A drawing whose plotter
+  reports `blocked_on`, or writes outside its touch set, now fails by the drawings' rules, its one resume and then no
+  step, instead of waiting `blocked` for a re-cut that no longer takes it. On ticket 122's live run the stall's re-cut
+  parked nine of the eighteen drawings the run end opened, R14 to R17 among them, and the paper order waits on every
+  changed result drawn.
 - Verdicts off the wave's path (ticket 129; Implementation Decisions 2, 5, 11, and 14). A ticket's verdict, the decider
   on a decision ticket, a parked proposal, or an empty frontier, and the run-end gates' sampled claim verdicts and kill
   argument each run in a verdict slot (CONTEXT.md), under `policy.max_parallel_verdicts` (2, new in the policy table):
