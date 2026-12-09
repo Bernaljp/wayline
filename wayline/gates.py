@@ -763,14 +763,17 @@ def findings_text(findings, empty="no finding was named"):
                                          finding.get("locator", "?")) for finding in ranked)
 
 
-# A locator that names a file and a line in it: `path:12`, `path:12-20`, `path#L12`, `path line 12`, `path, line 12`.
-_AT_A_LINE = re.compile(r"[\w./-]+\.\w+(?::|#L|,? line )\d+")
+# A locator that names a file and a line in it: `path:12`, `path:12-20`, `path#L12`, `Makefile:12` (a file with no
+# extension takes the colon or `#L` form), and `path line 12`, `path, line 12`, `path lines 5, 141, 143` (where the word
+# `line` needs a path with an extension or a directory, so "see line 12" names no file).
+_AT_A_LINE = re.compile(r"[\w./-]*[A-Za-z][\w./-]*(?::|#L)\d+"
+                        r"|[\w./-]+(?:\.\w+|/[\w.-]+),? lines? \d+")
 
 
 def concrete_findings(findings):
-    """The blockers among `findings` a fresh attempt can act on (ticket 134): each names a file and a line, and says what
-    is wrong there. A blocker at a heading, at a whole file, or at no file is not concrete; a major or a minor finding
-    fails nothing on its own, so it is not either."""
+    """The blockers among a verdict's `findings` a fresh attempt can act on (ticket 134): each has a locator that names a
+    file and a line, and text that says what is wrong there. A blocker at a heading, at a whole file, or at no file is not
+    concrete; a major or a minor point fails nothing on its own, so it is not either."""
     return [finding for finding in findings or ()
             if isinstance(finding, dict) and finding.get("severity") == "blocker"
             and str(finding.get("text") or "").strip() and _AT_A_LINE.search(str(finding.get("locator") or ""))]

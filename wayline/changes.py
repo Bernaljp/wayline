@@ -69,7 +69,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
-from wayline import HARNESS_ROOT, decisions, evolve as versions, fixtures, gates, pacing, registry, specify, worker
+from wayline import HARNESS_ROOT, decisions, evolve as versions, fixtures, gates, pacing, registry, replay, specify, worker
 from wayline.cli import parse_args
 from wayline.jsonschema import ValidationError, check, load_schema
 from wayline.ledger import (
@@ -971,7 +971,7 @@ def retrospective(project, harness_root=HARNESS_ROOT, events=None, index=None, p
         elif name == TICKET_FAILED:
             line = "ticket %s attempt %s failed (next: %s): %s" % (ticket, payload.get("attempt"), payload.get("next"), _one_line(payload.get("reason")))
             retro["failures"].append(line)
-            if payload.get("next") in ("tier_up", "retry", "split", "needs_human"):
+            if payload.get("next") in replay.ESCALATIONS:
                 retro["escalations"].append("ticket %s escalated to `%s` after attempt %s" % (ticket, payload.get("next"), payload.get("attempt")))
         elif name == TICKET_NEEDS_HUMAN:
             retro["escalations"].append("ticket %s was handed to a person: %s" % (ticket, _one_line(payload.get("question"))))

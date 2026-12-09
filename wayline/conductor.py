@@ -37,10 +37,11 @@ What M0 and M1 build here, and what they leave to the tickets that extend them:
   cheaper remedy (decision 16). A split that fails goes on to the tier up. A ticket a split cut is never
   split again, and a pinned ticket skips the tier up; a ticket already on the ladder's top rung has
   nowhere to climb, so its tier up is skipped as spent and it ends `needs_human` with `reason: top_rung`
-  once the split has been tried. Under `autonomous` the tier up's place on the top rung takes `retry`
+  once the split has been tried. Under `autonomous` the tier up's place on the top rung takes `redo`
   once when a verdict on the latest attempt failed on a blocker naming a file and a line: a fresh attempt
-  on the same rung, never stepped down, handed the findings with the last failure (ticket 134). The step is read from the journal, so a restart takes the chain up where
-  it stood, and a run does not end while a failed ticket still waits on a step. A kind whose attempts
+  on the same rung, never stepped down, handed what the verdict found with the last failure (ticket
+  134). The step is read from the journal, so a restart takes the chain up where it stood, and a run
+  does not end while a failed ticket still waits on a step. A kind whose attempts
   failed twice at one difficulty level has its default level raised one for the rest of the run
   (`difficulty_raised`), and the rung follows from the level, except for pinned tickets and never
   counting an attempt that fell back to Opus (decision 15); `ticket_launched` carries the difficulty and
@@ -320,7 +321,7 @@ FALLBACK_RETURNED = (
 FALLBACK_LAST_MESSAGE = "The conductor's last message to that session, which this session answers in its place:\n\n%s"
 # Where an attempt that fell back keeps the notes its prompt carries, so a restart that relaunches it says them again.
 FALLBACK_NOTES = "fallback.json"
-# The last failure a tier-up or retry attempt carries in its prompt (tickets 68, 134), kept in its attempt's directory so a
+# The last failure a tier-up or redo attempt carries in its prompt (tickets 68, 134), kept in its attempt's directory so a
 # restart that relaunches the attempt says it again.
 LAST_FAILURE = "failure.json"
 LAST_FAILURE_HEADING = worker.LAST_FAILURE_HEADING
@@ -334,12 +335,12 @@ REVERT_TRAILER = "Wayline-Discarded: %s"
 DISCARDED_BRANCH = "ticket/%d-a%d"
 DISCARDED_WORKTREE = "%d-a%d"
 REVERT_MESSAGE = "ticket %d: discarded by keep-if-better\n\n" + REVERT_TRAILER
-# The steps of the escalation chain (decision 5; ticket 38), as `ticket_failed` names them in `next`.
-# A step is not a rung: a rung is a rung of the rung ladder, `policy.tiers` (decision 16).
-RESUME, TIER_UP, SPLIT, NEEDS_HUMAN = "resume", "tier_up", "split", "needs_human"
-# The step that stands in the tier up's place on the rung ladder's top rung, under `autonomous` (ticket 134): one fresh
-# attempt on the same rung, handed the findings of a verdict that named what to mend at a file and a line.
-RETRY = "retry"
+# The steps of the escalation chain (decision 5; ticket 38), as `ticket_failed` names them in `next`, defined with the
+# journal's view that reads them back (`replay`). A step is not a rung: a rung is a rung of the rung ladder (decision 16).
+RESUME, TIER_UP, REDO, SPLIT, NEEDS_HUMAN = replay.RESUME, replay.TIER_UP, replay.REDO, replay.SPLIT, replay.NEEDS_HUMAN
+# The steps that open the ticket again for a fresh attempt the chain sent: one rung up, or again on the top rung (ticket
+# 134). Its attempt carries the last failure in its prompt, and pacing never steps it down.
+FRESH_STEPS = (TIER_UP, REDO)
 # The step of a drawing that failed after its one resume (decision 17; ticket 100): none. Its result keeps its last
 # accepted drawing, with no tier up, split, or ask.
 NO_STEP = "none"
@@ -372,17 +373,17 @@ TIER_UP_FAILED = (
     "or on the ticket branch does not make the ticket done: mend what failed, then run `wayline accept`, commit "
     "on the ticket branch, and return the structured result."
 )
-# What a `retry` on the top rung carries in its prompt (ticket 134): the last failure, and the verdict's findings it rests
-# on when the last failure was another (a machine acceptance the resume failed after the verdict).
-RETRY_FAILED = (
+# What a `redo` on the top rung carries in its prompt (ticket 134): the last failure, and what the verdict it rests on
+# found when the last failure was another (a machine acceptance the resume failed after the verdict).
+REDO_FAILED = (
     "The attempt before this one failed on the rung ladder's top rung, where no tier up is left, and a verdict named "
     "what to mend at a file and a line, so the escalation chain sent the ticket to this fresh session on the same rung. "
     "The failure output its resume was given:\n\n%s\n\n%s"
     "The ticket file, %s, holds the whole failure output under its `## Result` section. Work already on `main` "
-    "or on the ticket branch does not make the ticket done: mend each finding where it points, then run "
+    "or on the ticket branch does not make the ticket done: mend each point where it is located, then run "
     "`wayline accept`, commit on the ticket branch, and return the structured result."
 )
-RETRY_VERDICT = "The %s verdict on %s it rests on found:\n\n%s\n\n"
+REDO_VERDICT = "The %s verdict on %s it rests on found:\n\n%s\n\n"
 # How much of a failed job's log the journal and the ticket's failure output carry.
 LOG_TAIL_CHARS = 4000
 REJECTED = (
@@ -1672,10 +1673,10 @@ class Conductor:
         return self.fable_action if rung_family(self.policy, rung) == pacing.FABLE else self.action
 
     def _climbed(self, identifier):
-        """Whether the escalation chain has taken this ticket up a tier, or sent it again on the top rung (`retry`, ticket
+        """Whether the escalation chain has taken this ticket up a tier, or sent it again on the top rung (`redo`, ticket
         134), which pacing never steps back down."""
         known = self.view.tickets.get(identifier)
-        return known is not None and bool(known.taken(TIER_UP) or known.taken(RETRY))
+        return known is not None and any(known.taken(step) for step in FRESH_STEPS)
 
     def _rung_held(self, entry):
         """The decision ticket holding the rung this ticket would launch at, or None when nothing holds it (decision 16).
@@ -2340,8 +2341,8 @@ class Conductor:
                 status = "open"
             if status is None or status == ticket["status"]:
                 continue
-            if known is not None and known.step in (TIER_UP, RETRY) and ticket["status"] == "open":
-                continue  # opened again for its tier up or its retry, which the next `ticket_launched` journals
+            if known is not None and known.step in FRESH_STEPS and ticket["status"] == "open":
+                continue  # opened again for its tier up or its redo, which the next `ticket_launched` journals
             if ticket["kind"] == tickets.DECISION and ticket["id"] in self.view.answers:
                 continue  # an answered decision ticket is closed by `_apply_answers`, once, with what it says and does
             self._set_status(ticket["id"], status)
@@ -2713,26 +2714,26 @@ class Conductor:
         """Write `failure.json` for an attempt a tier up launches: the failure output of the attempt before it (ticket 68).
 
         A tier up opens a fresh session, which would otherwise start from the ticket as the planner wrote it,
-        find the earlier work passing its machine criteria, and return `done` with nothing mended. A `retry` on the
-        top rung (ticket 134) is a fresh session too, and carries the verdict's findings with the last failure.
+        find the earlier work passing its machine criteria, and return `done` with nothing mended. A `redo` on the
+        top rung (ticket 134) is a fresh session too, and carries what the verdict found with the last failure.
         """
         known = self.view.tickets.get(attempt.id)
-        if known is None or not known.steps or known.steps[-1] not in (TIER_UP, RETRY):
+        if known is None or not known.steps or known.steps[-1] not in FRESH_STEPS:
             return
         failure = known.failure or "no reason was recorded"
         if known.steps[-1] == TIER_UP:
             text = TIER_UP_FAILED % (failure, tickets.relative_path(attempt.ticket))
         else:
-            rejected = known.rejected or {}
-            findings = gates.findings_text(rejected.get("findings"))
-            verdict = "" if findings in failure else RETRY_VERDICT % (
-                rejected.get("verdict_type") or "last", rejected.get("model") or "an unnamed model", findings)
-            text = RETRY_FAILED % (failure, verdict, tickets.relative_path(attempt.ticket))
+            failed = known.failed_verdict
+            found = gates.findings_text(failed.findings if failed else ())
+            verdict = "" if found in failure else REDO_VERDICT % (
+                (failed and failed.verdict_type) or "last", (failed and failed.model) or "an unnamed model", found)
+            text = REDO_FAILED % (failure, verdict, tickets.relative_path(attempt.ticket))
         self.ledger.write_json(self._attempt_dir(attempt).relative_to(self.ledger.research) / LAST_FAILURE,
                                {"failure": text})
 
     def _last_failure(self, attempt):
-        """The failure a tier-up or retry attempt carries in its prompt, from `failure.json`; None for any other attempt."""
+        """The failure a tier-up or redo attempt carries in its prompt, from `failure.json`; None for any other attempt."""
         try:
             text = json.loads((self._attempt_dir(attempt) / LAST_FAILURE).read_text(encoding="utf-8")).get("failure")
         except (OSError, ValueError, AttributeError):
@@ -6848,10 +6849,11 @@ class Conductor:
         A split is taken once, and never for a decision ticket, which is answered, nor for a ticket a split cut, so
         splits do not recurse, nor for the harness ticket of a change record, which the record owns as no cut of the
         graph takes it back (`plan.superseded_by`). A tier up is taken `policy.escalation.tier_up` times at most, and never for a pinned
-        ticket or one already on the ladder's top rung, which has nowhere to climb (decision 16). A step already
+        ticket or one already on the ladder's top rung, which has nowhere to climb (decision 16); there, under
+        `autonomous`, the tier up's place takes a `redo` once when `_takes_redo` says so (ticket 134). A step already
         taken counts as spent, so a step that could not be taken sends the ticket on to the next. `start` is where a
         failure that names its own step begins (an integration that conflicted starts at the split); `needs_human`
-        is what is left.
+        is what is left once every step is spent or none can be taken.
         """
         self._tail()  # what this wave journaled about the ticket so far counts
         ladder, known, fields = self._ladder(), self.view.tickets.get(identifier), self._fields(identifier)
@@ -6872,25 +6874,26 @@ class Conductor:
             if step == TIER_UP and taken(TIER_UP) < ladder["tier_up"] and fields.get("pinned_difficulty") is None \
                     and self._next_rung(identifier) is not None:
                 return TIER_UP
-            if step == TIER_UP and self._retries(identifier):
-                return RETRY
+            if step == TIER_UP and self._takes_redo(identifier):
+                return REDO
         return NEEDS_HUMAN
 
-    def _retries(self, identifier):
-        """Whether the tier up's place takes a `retry` for this ticket (ticket 134): under `autonomous`, on the rung
+    def _takes_redo(self, identifier):
+        """Whether the tier up's place takes a `redo` for this ticket (ticket 134): under `autonomous`, on the rung
         ladder's top rung, once, after a verdict on the ticket's latest attempt failed on a concrete blocker.
 
         A ticket on the top rung has no tier up, and a split of a one-module ticket recuts the same work, so on ticket
         122's live run four tickets whose verdicts named what to mend at a file and a line waited the night on a person.
-        The retry is the tier up's place, so the order of decision 16 stands: it comes before the split, as a tier up
-        inside a family does, and is never a climb onto Fable. Under `interactive` and `checkpoints` the owner is there
-        to be asked.
+        The redo is the tier up's place, so the order of decision 16 stands: it comes before the split, as a tier up
+        inside a family does, and it never climbs, onto Fable or anywhere (a project whose top rung is Fable redoes on
+        Fable before its split too). A pinned ticket takes it: the redo stays on the rung the pin names. Under
+        `interactive` and `checkpoints` the owner is there to be asked.
         """
         known = self.view.tickets.get(identifier)
-        if known is None or known.taken(RETRY) or self._autonomy() != schedule.AUTONOMOUS:
+        if known is None or known.taken(REDO) or self._autonomy() != schedule.AUTONOMOUS:
             return False
-        rejected = known.rejected
-        if not rejected or rejected.get("attempt") != known.attempt or not gates.concrete_findings(rejected.get("findings")):
+        failed = known.failed_verdict
+        if failed is None or failed.attempt != known.attempt or not gates.concrete_findings(failed.findings):
             return False
         return self._at_top_rung(identifier)
 
@@ -7008,10 +7011,10 @@ class Conductor:
             return True  # a policy with no rung for the level: the launch fails on it, and says so there
 
     def _owed_steps(self):
-        """The failed tickets that wait on a step a wave takes (`resume`, `tier_up`, `retry`, `split`), by id."""
+        """The failed tickets that wait on a step a wave takes (`replay.WAVE_STEPS`: resume, tier up, redo, split), by id."""
         found = {fields["id"]: fields for fields in tickets.read_tickets(self.project)}
         return [identifier for identifier, known in sorted(self.view.tickets.items())
-                if known.step in (RESUME, TIER_UP, RETRY, SPLIT) and identifier not in self.flight
+                if known.step in replay.WAVE_STEPS and identifier not in self.flight
                 and (found.get(identifier) or {}).get("status") == "failed"]
 
     def _escalate(self, result, only=None):
@@ -7046,8 +7049,8 @@ class Conductor:
                 took = self._resume_failed(identifier)
             elif step == TIER_UP:
                 took = self._tier_up(identifier)
-            elif step == RETRY:
-                took = self._retry(identifier)
+            elif step == REDO:
+                took = self._redo(identifier)
             else:
                 took = self._split(identifier)
         except (ValueError, OSError) as failure:  # a role, a prompt, a settings file, or a git step
@@ -7106,25 +7109,26 @@ class Conductor:
         nothing from here: it reads the same rung, and a Fable rung the hold is holding falls back, waits, or
         asks there as the fallback consent says (decision 15), like any other launch on Fable.
         """
-        fields = self._fields(identifier)
-        rung = self._effective_rung(fields)
-        tier = rung_tier(self.policy, rung, fields.get("budget"))
-        self._set_status(identifier, "open", ["Escalated one rung up: the next attempt launches on rung %d (%s), "
-                                              "in a new session." % (rung, tier.label)])
-        self.say("  ticket %d: escalation: its next attempt launches one rung up, on rung %d (%s)"
-                 % (identifier, rung, tier.label))
-        return True
+        return self._open_for_a_fresh_attempt(
+            identifier, "Escalated one rung up: the next attempt launches on rung %d (%s), in a new session.",
+            "its next attempt launches one rung up, on rung %d (%s)")
 
-    def _retry(self, identifier):
-        """The `retry` step (ticket 134): the ticket is opened again, and its next attempt launches on the same top rung in a
-        new session, handed the verdict's findings (`_keep_last_failure`) as a tier up is handed the last failure."""
+    def _redo(self, identifier):
+        """The `redo` step (ticket 134): the ticket is opened again, and its next attempt launches on the same top rung in a
+        new session, handed what the verdict found (`_keep_last_failure`) as a tier up is handed the last failure."""
+        return self._open_for_a_fresh_attempt(
+            identifier, "Redone on rung %d (%s), the rung ladder's top rung, in a new session handed what the verdict found.",
+            "its next attempt launches again on rung %d (%s), the top rung, handed what the verdict found")
+
+    def _open_for_a_fresh_attempt(self, identifier, note, said):
+        """Open the ticket again for the fresh attempt a `tier_up` or a `redo` sends, on the rung `_effective_rung` reads
+        back from the journal; `note` goes in the ticket file and `said` to the run's output, each given the rung and its
+        label. Returns True: the step is taken, and the launch does the rest."""
         fields = self._fields(identifier)
         rung = self._effective_rung(fields)
         tier = rung_tier(self.policy, rung, fields.get("budget"))
-        self._set_status(identifier, "open", ["Tried again on rung %d (%s), the rung ladder's top rung, in a new session "
-                                              "handed the verdict's findings." % (rung, tier.label)])
-        self.say("  ticket %d: escalation: its next attempt launches again on rung %d (%s), the top rung, handed the "
-                 "verdict's findings" % (identifier, rung, tier.label))
+        self._set_status(identifier, "open", [note % (rung, tier.label)])
+        self.say("  ticket %d: escalation: %s" % (identifier, said % (rung, tier.label)))
         return True
 
     def _planner_falls_back(self, what):
