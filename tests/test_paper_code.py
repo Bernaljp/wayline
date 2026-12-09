@@ -15,7 +15,7 @@ import sys
 
 from tests import machine
 from tests.projects import ProjectTestCase
-from tests.test_code_repository import Runner
+from tests.test_code_repository import Runner, gh_record, recorded
 from tests.test_drawings import DrawingRunCase
 from tests.test_paper import Writer
 from wayline import account, drawings, paper, paper_code, provenance, resources, sections, tickets, worker
@@ -99,12 +99,12 @@ class CodeAtOrderCase(ProjectTestCase):
         paper.order(self.project, start=None)
         return paper.open_order(self.project)
 
-    def take(self, payload, moved_to='{"loss": 0.4}\n', waves=4):
+    def take(self, payload, moved_to='{"loss": 0.4}\n', waves=4, **publishing):
         """Take code's steps with the re-runs scripted: ticket 3's numbers hold, ticket 5's move."""
         with resources.use_fake_jobs() as jobs:
             jobs.script(["running", "exited"], outputs={"results/t3-a1/metrics.json": '{"r": 0.91}\n'}, job_id="paper1-t3-1")
             jobs.script(["running", "exited"], outputs={"results/t5-a1/loss.json": moved_to}, job_id="paper1-t5-1")
-            taken = [paper_code.step(self.project, payload, run=self.run) for _ in range(waves)]
+            taken = [paper_code.step(self.project, payload, run=self.run, **publishing) for _ in range(waves)]
             self.launched = list(jobs.launched)
         return taken
 
@@ -228,18 +228,38 @@ class TheTagTest(CodeAtOrderCase):
         self.assertFalse(self.run.ran("push"))
         self.assertEqual(git(self.project, "rev-parse", "paper-1^{commit}"), tagged["commit"])
 
-    def test_the_order_creates_a_remote_the_setup_answer_left_pending(self):
-        """Ticket 132: the paper order publishes, so it makes the remote setup recorded; gh failing keeps the tag local."""
+    def pending(self):
+        """The setup's answer recorded with its remote still to make (ticket 132)."""
         harness = read_harness(self.project)
         harness["code_repository"] = {"shape": "reproducibility", "visibility": "private", "license": "MIT", "remote": None,
                                       "pending": {"how": "new", "name": "lantern"}}
         (self.project / "harness.json").write_text(json.dumps(harness, indent=2) + "\n")
         git(self.project, "commit", "-q", "-am", "the code repository's answer")
+
+    def test_the_order_creates_a_remote_the_setup_answer_left_pending(self):
+        """Ticket 132: the paper order publishes, so it makes the remote setup recorded, then pushes the split and the tag."""
+        self.pending()
+        bare = self.temp / "remote.git"
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(bare)], check=True)
+        self.run.gh[("repo", "create")] = recorded("gh-repo-create.txt")
+        self.take(self.order(), tools=gh_record(self.temp / "tools"), push_url=lambda remote: str(bare))
+        tagged = self.code_events()[0]
+        self.assertTrue(tagged["pushed"], tagged["reason"])
+        create, = self.run.ran("repo", "create")
+        self.assertIn("--private", create)
+        record = read_harness(self.project)["code_repository"]
+        self.assertEqual(record["remote"]["repository"], "jpbernal/lantern")
+        self.assertNotIn("pending", record)
+        self.assertEqual(git(bare, "rev-parse", "paper-1^{commit}"), tagged["split"])
+        self.assertEqual(git(bare, "rev-parse", "main"), tagged["split"])
+
+    def test_gh_failing_at_the_order_keeps_the_tag_local_and_the_answer_pending(self):
+        self.pending()
         self.run.gh[("repo", "create")] = ToolOutput(1, b"", b"GraphQL: Name already exists on this account (createRepository)")
-        self.take(self.order())
+        self.take(self.order(), tools=gh_record(self.temp / "tools"))
         tagged = self.code_events()[0]
         self.assertFalse(tagged["pushed"])
-        self.assertIn("could not be created", tagged["reason"])
+        self.assertIn("Name already exists", tagged["reason"])
         self.assertEqual(read_harness(self.project)["code_repository"]["pending"], {"how": "new", "name": "lantern"})
         self.assertEqual(git(self.project, "rev-parse", "paper-1^{commit}"), tagged["commit"])
 

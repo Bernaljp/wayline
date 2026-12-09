@@ -90,6 +90,15 @@ class CodeRepositoryCase(ProjectTestCase):
     def absorb(self, clone=None):
         return code_repository.absorb_clone(self.project, clone or self.clone, run=self.run)
 
+    def publish(self):
+        """The publish after a wave, which creates a remote the answer left pending (ticket 132); the record after it.
+
+        `gh` resolves through `self.tools` and the push goes to `self.remote`, a local bare repository in GitHub's place.
+        """
+        code_repository.push_if_changed(self.project, code_repository.last_push(self.project), run=self.run, tools=self.tools,
+                                        push_url=lambda remote: str(self.remote))
+        return read_harness(self.project)["code_repository"]
+
 
 class AbsorbTheSyntheticRepositoryTest(CodeRepositoryCase):
     """The start-midway project's repository arrives in `code/` with its history and no gitlink."""
@@ -447,12 +456,6 @@ class SettleTest(CodeRepositoryCase):
         return code_repository.settle(self.project, answer, run=self.run, tools=self.tools,
                                       push_url=lambda remote: str(self.remote), **kwargs)
 
-    def publish(self):
-        """The first publish, which creates a remote the answer left pending (ticket 132); the record after it."""
-        code_repository.push_if_changed(self.project, code_repository.last_push(self.project), run=self.run, tools=self.tools,
-                                        push_url=lambda remote: str(self.remote))
-        return read_harness(self.project)["code_repository"]
-
     def test_a_new_private_repository_is_created_with_gh_and_recorded(self):
         self.absorb()
         settled = self.settle({"shape": "package", "license": "MIT"})
@@ -624,10 +627,6 @@ class SwitchAnswerTest(CodeRepositoryCase):
     def switch(self, **flags):
         return code_repository.switch_answer(self.project, run=self.run, tools=self.tools,
                                              push_url=lambda remote: str(self.remote), **flags)
-
-    def publish(self):
-        code_repository.push_if_changed(self.project, code_repository.last_push(self.project), run=self.run, tools=self.tools,
-                                        push_url=lambda remote: str(self.remote))
 
     def test_the_shape_and_license_settle_the_question_and_create_the_private_repository(self):
         self.absorb()

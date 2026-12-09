@@ -15,28 +15,29 @@ One setup question settles the repository's shape (a package or a reproducibilit
 remote, its visibility, and its license (`settle`), recorded in `harness.json` under `code_repository`.
 Recording the answer creates nothing (ticket 132): a remote still to be made is recorded as `pending`,
 and it is created with `gh` through the tool runner when the code repository first has something to
-publish (`ensure_remote`): the first push after a wave that finds `code/` on `main`, or the paper order's
-tag. It is a new private repository by default; a new private one carrying the upstream history for a
-taken-over repository that is not the owner's, never a fork, since a fork of a public repository stays
-public; the owner's own repository only on their word, confirmed once when it is public, which exists
-already and is recorded at once. Code, never a worker, pushes `code/`'s split after every wave that
-changed it (`push_if_changed`, which the conductor calls and journals as `code_pushed`). Making the
-repository public is on the irreversible list and is the owner's word only (`make_public`); said at
-setup for a repository not made yet, it is done right after the first push.
+publish (`publish`, the one sequence of every publish: `ensure_remote`, the push, `public_owed`): the first
+push after a wave that finds `code/` on `main`, or the paper order's tag. It is a new private repository by
+default; a new private one carrying the upstream history for a taken-over repository that is not the owner's,
+never a fork, since a fork of a public repository stays public; the owner's own repository only on their word,
+confirmed once when it is public, which exists already and is recorded at once. Code, never a worker, pushes
+`code/`'s split after every wave that changed it (`push_if_changed`, which the conductor calls and journals as
+`code_pushed`). Making the repository public is on the irreversible list and is the owner's word only
+(`make_public`); said at setup for a repository not made yet, it is done once it exists, tried at every wave
+until it is.
 
 A project whose own code lies outside `code/` (a package under `src/`, tests under `tests/`; `outside_code`)
 cannot keep a code repository as it stands, since a code ticket's touch set goes under `code/`. Setup's
-seventh question says so in code's words (`question`, `wayline switch --code-question`) and offers the two
-ways on: move it under `code/` now (`move_code`, the answer's `move`, `wayline switch --code-move`), which
-rewrites every measure's `eval_command` and the cut tickets' touch sets, criteria, and context packs in the
-same step, an objective change the owner's answer at setup covers; or no code repository yet. An answer
-without the move is refused while the code lies outside. Whether the cut graph goes back to the planner
-after the answer is code's reading too (`tickets_outside`): a code ticket whose touch set the project
-now refuses.
+seventh question says so in code's words (`setup_seven_question`, `wayline switch --code-question`) and offers
+the two ways on: move it under `code/` now (`move_code`, the answer's `move`, `wayline switch --code-move`),
+which rewrites every measure's `eval_command` and the tickets still to run in the same step, an objective change
+the owner's answer at setup covers; or no code repository yet. An answer that records or changes the shape
+without the move is refused while the code lies outside (`OutsideCode`). Whether the cut graph goes back to the
+planner after the answer is code's reading too (`recut_line`, from `tickets.code_tickets_outside`).
 
-The setup's answer comes through `wayline switch` (`switch_answer`; ticket 126): `--code-shape`, `--code-license`,
-`--code-remote`, and `--code-visibility` each carry one part, so the question is recorded without the intake's spec
-sent again, and a later flag alone keeps what the first answer settled.
+The setup's answer comes through `wayline switch` (`switch_answer`; ticket 126) or the intake's `code_repository`,
+both recorded by `answer_question`: `--code-shape`, `--code-license`, `--code-remote`, `--code-visibility`, and
+`--code-move` each carry one part, so the question is recorded without the intake's spec sent again, and a later
+flag alone keeps what the first answer settled.
 
 `git` is plain `git` here, run through the runner so a test can read back what ran; `gh` is resolved
 through its `tools.json` record like every recorded tool (seam 6).
@@ -48,6 +49,7 @@ import re
 import shutil
 import sys
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 
 from wayline import real_backend
@@ -60,7 +62,8 @@ __all__ = [
     "CODE", "CLONES", "SHAPES", "VISIBILITIES", "HOWS", "CodeRepositoryError", "record", "absorb_clone", "inherited_license",
     "split", "check_answer", "ANSWER_FIELDS", "settle", "push", "push_if_changed", "make_public", "main_commit",
     "head_commit", "absorbed_clone", "CodePushRejected", "last_push", "push_tag", "switch_answer", "switch_command",
-    "ensure_remote", "public_owed", "outside_code", "OutsideCode", "move_code", "question", "tickets_outside", "moved_command",
+    "ensure_remote", "public_owed", "outside_code", "OutsideCode", "move_code", "setup_seven_question", "moved_command", "moved_path",
+    "Publisher", "publish", "answer_question", "answer_lines", "recut_line", "outside_code_refusal", "SEND_BACK",
 ]
 
 CODE = "code"
@@ -446,41 +449,69 @@ def push_tag(project, commit, url, repository, tag, run=run_tool):
     return commit
 
 
+@dataclass(frozen=True)
+class Publisher:
+    """How code reaches the code repository's remote: the tool runner, the `tools.json` `gh` resolves through, and the URL a
+    remote's split is pushed to (a test hands in a local bare repository in GitHub's place)."""
+
+    run: object = run_tool
+    tools: object = None
+    push_url: object = _push_url
+
+
+def publish(project, commit, main, publisher=Publisher(), tag=None, pushed=False):
+    """Publish `commit`, `code/`'s split cut from `main`; returns the remote, or None when there is none and none pending.
+
+    The one sequence every publish takes (ticket 132): the remote a setup answer left pending is created
+    (`ensure_remote`), the split pushed (unless `pushed`: the last push already carried it), the tag `tag` pushed with it
+    at a paper order, and the repository made public when the owner said so at setup (`public_owed`).
+    """
+    remote = ensure_remote(project, publisher)
+    if remote is None:
+        return None
+    url = publisher.push_url(remote)
+    if not pushed:
+        push(project, commit, url, remote["repository"], branch=remote.get("branch") or MAIN, main=main, run=publisher.run)
+    if tag:
+        push_tag(project, commit, url, remote["repository"], tag, run=publisher.run)
+    public_owed(project, publisher)
+    return remote
+
+
 def push_if_changed(project, last_pushed, run=run_tool, push_url=_push_url, skip=None, tools=None):
     """After a wave: push `code/`'s split when it changed since `last_pushed`, the last `code_pushed` (`{commit, main}`).
 
     `code/` changed when its tree on `main` is not the tree of the commit last pushed, which a first push
     always is; a project with no remote and none pending, or no `code/`, pushes nothing, and neither does a split
-    equal to `skip` (one the remote refused, which pushing again cannot mend). A remote the setup's answer left
-    pending is created here, by the first push that has something to publish (`ensure_remote`; ticket 132), and made
-    public after it when the owner said so at setup (`public_owed`). Returns the commit pushed, or None.
+    equal to `skip` (one the remote refused, which pushing again cannot mend). A changed split is published
+    (`publish`), which creates a remote the setup's answer left pending (ticket 132). A public step the owner's word at
+    setup still owes, one whose first attempt failed, is tried at every wave whether or not `code/` changed.
+    Returns the commit pushed, or None.
     """
     project = Path(project)
+    publisher = Publisher(run, tools, push_url)
     current = record(project)
     if not current.get("remote") and not current.get("pending"):
         return None
     at = main_commit(project, run)
     tree = _out(_git(run, project, "rev-parse", "--verify", "--quiet", "%s:%s" % (at, CODE), ok=None)) if at else ""
-    if not tree:
-        return None
     last = (last_pushed or {}).get("commit")
-    if last and _out(_git(run, project, "rev-parse", "--verify", "--quiet", "%s^{tree}" % last, ok=None)) == tree:
+    changed = bool(tree) and not (last and _out(_git(run, project, "rev-parse", "--verify", "--quiet", "%s^{tree}" % last,
+                                                     ok=None)) == tree)
+    commit = split(project, run, since=last_pushed, at=at) if changed else None
+    if commit is None or commit == skip:
+        public_owed(project, publisher)
         return None
-    cut = split(project, run, since=last_pushed, at=at)
-    if cut is None or cut == skip:
-        return None
-    remote = ensure_remote(project, run=run, tools=tools)
-    pushed = push(project, cut, push_url(remote), remote["repository"], branch=remote.get("branch") or MAIN, main=at, run=run)
-    public_owed(project, run=run, tools=tools)
-    return pushed
+    publish(project, commit, at, publisher)
+    return commit
 
 
-def ensure_remote(project, run=run_tool, tools=None):
+def ensure_remote(project, publisher=Publisher()):
     """The code repository's remote, created now when the setup's answer left it `pending` (ticket 132); None with neither.
 
-    Code calls this only when `code/` has something to publish: the first push after a wave, or the paper order's tag.
-    The record is written as soon as `gh` made the repository, so a push that fails after it never creates a second
-    one; `pending` stays only while the owner's public word at setup is still owed (`public_owed`).
+    Code calls this only when `code/` has something to publish (`publish`): the first push after a wave, or the paper
+    order's tag. The record is written as soon as `gh` made the repository, so a push that fails after it never creates
+    a second one; `pending` stays only while the owner's public word at setup is still owed (`public_owed`).
     """
     current = record(project)
     if current.get("remote"):
@@ -488,12 +519,12 @@ def ensure_remote(project, run=run_tool, tools=None):
     pending = current.get("pending")
     if not pending:
         return None
-    made = dict(_create(run, tools, pending["name"]), how=pending["how"])
+    made = dict(_create(publisher.run, publisher.tools, pending["name"]), how=pending["how"])
     return _write_record(project, {"remote": made}, drop=() if pending.get("public") else ("pending",))["remote"]
 
 
-def public_owed(project, run=run_tool, tools=None):
-    """Make the code repository public when the owner said so at setup, before it existed: right after its first push.
+def public_owed(project, publisher=Publisher()):
+    """Make the code repository public when the owner said so at setup, before it existed: once it exists.
 
     The setup's answer is the owner's word (`make_public` with `by="owner"`); nothing is owed without it. Returns the
     record, or None when nothing was owed.
@@ -501,9 +532,8 @@ def public_owed(project, run=run_tool, tools=None):
     current = record(project)
     if not current.get("remote") or not (current.get("pending") or {}).get("public"):
         return None
-    make_public(project, by="owner", run=run, tools=tools)
+    make_public(project, by="owner", run=publisher.run, tools=publisher.tools)
     return _write_record(project, {}, drop=("pending",))
-
 
 # --- code that starts outside code/ (ticket 132) -----------------------------------------------------------------
 
@@ -517,10 +547,6 @@ _REQUIREMENTS = re.compile(r"^requirements[\w.-]*\.(?:txt|in)$")
 # What the harness keeps at the top of a project, and where the owner's materials usually lie: never the project's code.
 _NOT_CODE = frozenset((CODE, "research", "harness.json", "CLAUDE.md", "owner", "jobs", "results", "docs", "data", "materials",
                        "papers", "references", "refs"))
-
-
-class OutsideCode(CodeRepositoryError):
-    """The project's own code lies outside `code/`, and the answer does not move it: Setup 7's two ways on, in code's words."""
 
 
 def _is_code(name):
@@ -568,38 +594,25 @@ def moved_command(command, names):
     return pattern.sub(lambda match: match.group(1) + (match.group(2) or "") + CODE + "/" + match.group(3), command)
 
 
-def _moved_path(path, names):
+def moved_path(path, names):
+    """`path` moved under `code/` when it starts at one of `names` (`src/toy/eval.py` becomes `code/src/toy/eval.py`)."""
     text = str(path)
     bare = text[2:] if text.startswith("./") else text
     return CODE + "/" + bare if bare.split("/", 1)[0] in names else text
 
 
-def _movable_tickets(project):
-    """The tickets the move rewrites: every work ticket but a done one, which is history."""
-    from wayline.tickets import DECISION, read_tickets
-    return [fields for fields in read_tickets(project) if fields.get("kind") != DECISION and fields.get("status") != "done"]
-
-
-def _ticket_moved(fields, names):
-    acceptance = dict(fields.get("acceptance") or {})
-    if acceptance.get("machine"):
-        acceptance["machine"] = [moved_command(command, names) for command in acceptance["machine"]]
-    return dict(fields, touches=[_moved_path(touch, names) for touch in fields.get("touches") or []],
-                context_pack=[_moved_path(entry, names) for entry in fields.get("context_pack") or []], acceptance=acceptance)
-
-
-def _what_moves(project, outside):
-    """`(objective ids, ticket ids)` whose commands or paths the move of `outside` rewrites."""
-    from wayline import objectives
-    names = _names(outside)
+def _what_moves(project, names):
+    """`(objective ids, ticket ids)` whose commands or paths the move of the entries `names` would rewrite."""
+    from wayline import objectives, tickets
     try:
         records = objectives.read_objectives(project)
     except objectives.ObjectivesUnreadable:
         records = []
     measures = [record["id"] for record in records if (record.get("measure") or {}).get("eval_command")
                 and moved_command(record["measure"]["eval_command"], names) != record["measure"]["eval_command"]]
-    cut = [fields["id"] for fields in _movable_tickets(project) if _ticket_moved(fields, names) != fields]
-    return measures, sorted(cut)
+    ticket_ids = tickets.move_paths(project, lambda path: moved_path(path, names), lambda command: moved_command(command, names),
+                                    write=False)
+    return measures, ticket_ids
 
 
 def move_code(project, run=run_tool):
@@ -607,12 +620,12 @@ def move_code(project, run=run_tool):
 
     Each entry `outside_code` names is moved with `git mv` to `code/<entry>` and committed on its own, so its history
     follows it; changes git did not hold yet under those entries go first, in a commit named as such. Then, in the same
-    step, every measure's `eval_command` (an objective change the owner's answer at setup covers, journaled `by: owner`)
-    and every work ticket not done (its touch set, machine criteria, and context pack) are rewritten to the new paths.
-    An entry `code/` already holds, or a project with no repository on `main`, is refused before anything moves.
+    step, every measure's `eval_command` (`objectives.move_commands`: an objective change the owner's answer at setup
+    covers, journaled `by: owner`) and the tickets still to run (`tickets.move_paths`: touch sets, machine criteria, and
+    context packs) are rewritten to the new paths. An entry `code/` already holds, or a project with no repository on
+    `main`, is refused before anything moves. With nothing outside `code/`, nothing moves and `paths` is empty.
     """
-    from wayline import objectives
-    from wayline.tickets import filename, read_ticket, refresh_graph, tickets_dir, write_ticket
+    from wayline import objectives, tickets
     project = Path(project)
     outside = outside_code(project, run)
     if not outside:
@@ -637,74 +650,77 @@ def move_code(project, run=run_tool):
          "--", *names, *("%s/%s" % (CODE, name) for name in names))
     commit = main_commit(project, run)
     moved_objectives = objectives.move_commands(project, lambda command: moved_command(command, names), by="owner")
-    moved_tickets = []
-    ledger = Ledger(project)
-    with ledger.lock():
-        for fields in _movable_tickets(project):
-            changed = _ticket_moved(fields, names)
-            if changed != fields:
-                _, body = read_ticket(tickets_dir(project) / filename(fields))
-                write_ticket(ledger, changed, body)
-                moved_tickets.append(fields["id"])
-        refresh_graph(project, ledger=ledger, force=True)
-    return {"paths": names, "commit": commit, "objectives": moved_objectives, "tickets": sorted(moved_tickets)}
+    moved_tickets = tickets.move_paths(project, lambda path: moved_path(path, names), lambda command: moved_command(command, names))
+    return {"paths": names, "commit": commit, "objectives": moved_objectives, "tickets": moved_tickets}
 
 
-def tickets_outside(project):
-    """The unfinished code tickets the touch-set rule refuses now (a code ticket writing outside `code/` in a project keeping
-    one): the cut graph goes back to the planner when this is not empty. Code's reading, never the session's (ticket 132)."""
-    from wayline.tickets import CODE_KIND, touches_problems
-    return sorted(fields["id"] for fields in _movable_tickets(project)
-                  if fields.get("kind") == CODE_KIND and fields.get("status") in ("open", "blocked", "failed")
-                  and touches_problems(fields.get("touches"), project, CODE_KIND))
-
-
-RECUT = 'wayline plan revise "code tickets write under code/" --project ., then wayline plan --cut-only --project .'
+SEND_BACK = 'wayline plan revise "code tickets write under code/" --project ., then wayline plan --cut-only --project .'
 
 
 def recut_line(project):
-    """The line an answer ends with: whether the cut graph goes back to the planner, by `tickets_outside`."""
-    from wayline.tickets import read_tickets
-    if not read_tickets(project):
+    """The line an answer ends with: whether the cut graph goes back to the planner, by `tickets.code_tickets_outside`."""
+    from wayline import tickets
+    if not tickets.read_tickets(project):
         return "the plan: no graph is cut yet"
-    outside = tickets_outside(project)
+    outside = tickets.code_tickets_outside(project)
     if not outside:
         return "the plan: every cut code ticket writes under code/ or the project keeps no code repository; nothing to re-cut"
     return ("the plan: tickets %s write code outside code/, which the code repository refuses; send the graph back: %s"
-            % (", ".join(str(identifier) for identifier in outside), RECUT))
+            % (", ".join(str(identifier) for identifier in outside), SEND_BACK))
 
 
-def question(project, run=run_tool):
-    """Setup's seventh question as code words it (`wayline switch --code-question`): what lies outside `code/` and the two
-    ways on when the project's own code does, else that the answer is recorded as it is; nothing is written."""
+_ANSWER = "wayline switch --code-shape package|reproducibility [--code-license <spdx>] [--code-remote <owner/name>]"
+_LATER = "Recording an answer creates nothing: the private repository is created when code/ first has something to publish."
+
+
+class OutsideCode(CodeRepositoryError):
+    """The project's own code lies outside `code/`, and the answer does not move it: Setup 7's two ways on, in code's words.
+
+    `outside` is `outside_code`'s list, `measures` and `tickets` the objective and ticket ids the move would rewrite.
+    """
+
+    def __init__(self, outside, measures, tickets):
+        self.outside, self.measures, self.tickets = list(outside), list(measures), list(tickets)
+        rewritten = []
+        if self.measures:
+            rewritten.append("the measure command of %s" % ", ".join(self.measures))
+        if self.tickets:
+            rewritten.append("the touch sets, criteria, and context packs of tickets %s" % ", ".join(str(item) for item in self.tickets))
+        super().__init__("\n".join([
+            "The project's own code lies outside code/, which the code repository is cut from: %s."
+            % ", ".join("%s (%d file%s)" % (entry["path"], entry["files"], "" if entry["files"] == 1 else "s") for entry in self.outside),
+            "Once the project keeps a code repository, a code ticket's touch set goes under code/, so the question has two ways on:",
+            "",
+            "1. Move it under code/ now (%s), with its history%s: %s --code-move --project ."
+            % (", ".join(CODE + "/" + entry["path"] for entry in self.outside),
+               ", rewriting " + " and ".join(rewritten) + " in the same step" if rewritten else "", _ANSWER),
+            "2. No code repository yet: record nothing; the project keeps its layout, and its code tickets write where they are.",
+            "",
+            _LATER,
+        ]))
+
+
+def outside_code_refusal(project, run=run_tool):
+    """`OutsideCode` for the project's code outside `code/` as it stands, or None when nothing of it lies outside."""
     outside = outside_code(project, run)
-    answer = "wayline switch --code-shape package|reproducibility [--code-license <spdx>] [--code-remote <owner/name>]"
-    later = "Recording an answer creates nothing: the private repository is created when code/ first has something to publish."
-    lines = ["Setup 7/10: the code repository", ""]
     if not outside:
-        lines += ["Nothing of the project's own code lies outside code/, so the answer is recorded as it is: %s --project ." % answer,
-                  later]
-        return "\n".join(lines) + "\n"
-    measures, cut = _what_moves(project, outside)
-    rewritten = []
-    if measures:
-        rewritten.append("the measure command of %s" % ", ".join(measures))
-    if cut:
-        rewritten.append("the touch sets, criteria, and context packs of tickets %s" % ", ".join(str(identifier) for identifier in cut))
-    lines += [
-        "The project's own code lies outside code/, which the code repository is cut from: %s."
-        % ", ".join("%s (%d file%s)" % (entry["path"], entry["files"], "" if entry["files"] == 1 else "s") for entry in outside),
-        "Once the project keeps a code repository, a code ticket's touch set goes under code/, so the question has two ways on:",
-        "",
-        "1. Move it under code/ now (%s), with its history%s: %s --code-move --project ."
-        % (", ".join(CODE + "/" + entry["path"] for entry in outside),
-           ", rewriting " + " and ".join(rewritten) + " in the same step" if rewritten else "", answer),
-        "2. No code repository yet: record nothing; the project keeps its layout, and its code tickets write where they are.",
-        "",
-        later,
-    ]
-    return "\n".join(lines) + "\n"
+        return None
+    measures, ticket_ids = _what_moves(project, _names(outside))
+    return OutsideCode(outside, measures, ticket_ids)
 
+
+def setup_seven_question(project, run=run_tool):
+    """Setup's seventh question for code outside `code/`, as code words it (`wayline switch --code-question`): what lies
+    outside and the two ways on when the project's own code does, else that the answer is recorded as it is; nothing is
+    written."""
+    refusal = outside_code_refusal(project, run)
+    lines = ["Setup 7/10: the code repository", ""]
+    if refusal is None:
+        lines += ["Nothing of the project's own code lies outside code/, so the answer is recorded as it is: %s --project ." % _ANSWER,
+                  _LATER]
+    else:
+        lines.append(str(refusal))
+    return "\n".join(lines) + "\n"
 
 # --- the setup question -----------------------------------------------------------------------------------------
 
@@ -776,77 +792,103 @@ def last_push(project, events=None):
 
 
 def settle(project, answer, run=run_tool, tools=None, push_url=_push_url):
-    """Record the setup question's answer and make the remote; returns `harness.json`'s `code_repository`.
+    """Record the setup question's answer; returns `harness.json`'s `code_repository`.
 
     `answer` holds `shape` (`package` or `reproducibility`), and optionally `license` (an SPDX id; the
     inherited one by default), `visibility` (`private` by default; `public` is the owner's word),
-    `remote` (`owner/name` of a repository to take over), `name` (the new repository's), and
-    `confirm_public` (the owner's one confirmation that their own public repository may be taken over).
+    `remote` (`owner/name` of a repository to take over), `name` (the new repository's), `confirm_public`
+    (the owner's one confirmation that their own public repository may be taken over), and `move` (move the
+    project's own code under `code/` first, ticket 132).
 
-    A project that already has a remote keeps it and creates nothing. Without one:
+    A project that already has a remote keeps it. Without one:
 
-    - with none named, a new private repository is created, carrying the absorbed upstream's history
+    - with none named, a new private repository is recorded as `pending`, to carry the absorbed upstream's history
       when intake absorbed a clone (`how: copy`), else `how: new`;
-    - a named repository that is the owner's (`gh repo view` reports `ADMIN`) becomes the remote, its
+    - a named repository that is the owner's (`gh repo view` reports `ADMIN`) becomes the remote at once, its
       default branch the one pushed, once its branch holds nothing the split does not descend from;
-    - a named repository that is not the owner's gets a new private repository carrying its history,
-      never a fork, which only the clone intake absorbed from it can carry: any other is refused.
+    - a named repository that is not the owner's is recorded as a pending new private repository carrying its
+      history, never a fork, which only the clone intake absorbed from it can carry: any other is refused.
 
-    Recording the answer creates nothing and pushes nothing (ticket 132): a new repository is recorded as
-    `pending`, and created by the first publish (`ensure_remote`); the owner's own repository exists already and is
-    recorded at once. Public said for a repository not made yet is done right after its first push (`public_owed`);
-    for one that exists, at once.
-
-    When the project's own code lies outside `code/` (`outside_code`), the answer is refused with Setup 7's
-    question (`OutsideCode`) unless it carries `move: true`, which moves the code under `code/` first (`move_code`).
+    Recording the answer creates nothing and pushes nothing (ticket 132): the first publish creates a pending remote
+    (`publish`). A later answer on a pending record keeps what it settled (its name, and the owner's public word)
+    unless it names another remote, a name, or a visibility. Public said for a repository not made yet is done right
+    after its first push (`public_owed`); for one that exists, at once. An answer that records or changes the shape
+    while the project's own code lies outside `code/` is refused with Setup 7's question (`OutsideCode`) unless it
+    carries `move`, which moves the code under `code/` (`move_code`) once every remote check passed.
     """
-    return _settle(project, answer, run=run, tools=tools, push_url=push_url)[0]
+    return _settle(project, answer, Publisher(run, tools, push_url))[0]
 
 
-def _settle(project, answer, run=run_tool, tools=None, push_url=_push_url):
+def _settle(project, answer, publisher):
     """`settle`, and what the move it made carried: `(record, moved or None)`."""
     project = Path(project)
     answer = check_answer(answer)
     move = bool(answer.get("move"))
-    if outside_code(project, run) and not move:
-        raise OutsideCode(question(project, run).split("\n", 2)[2].strip())
-    visibility = answer.get("visibility") or "private"
     current = record(project)
+    if answer["shape"] != current.get("shape") and not move:
+        refusal = outside_code_refusal(project, publisher.run)
+        if refusal is not None:
+            raise refusal
+    visibility = answer.get("visibility")
     upstream = current.get("upstream") or {}
     license = answer["license"] if "license" in answer else (current.get("license") or ((upstream.get("license") or {}).get("spdx")))
-    remote, pending = current.get("remote"), None
+    remote, pending = current.get("remote"), current.get("pending")
     public_already = current.get("visibility") == "public"
-    if not remote:
+    if not remote and (not pending or answer.get("remote") or answer.get("name")):
         # Checked before anything moves: a remote the answer names that wayline cannot take changes nothing.
-        remote, pending, public_already = _remote(run, tools, project, answer, upstream, push_url)
-    moved = move_code(project, run) if move else None
-    if move and remote and not current.get("remote"):
-        _check_takes(run, project, remote, push_url)  # the owner's own branch must take the split the move made
-    want_public = visibility == "public" and not public_already
-    if pending is not None and want_public:
-        pending["public"] = True
+        owed = (pending or {}).get("public")
+        remote, pending, public_already = _remote(publisher, project, answer, upstream)
+        if pending is not None and owed:
+            pending["public"] = True
+    moved = move_code(project, publisher.run) if move else None
+    if pending is not None and not remote:
+        pending = dict(pending)
+        if visibility == "public" and not public_already:
+            pending["public"] = True
+        elif visibility == "private":
+            pending.pop("public", None)
     value = {"shape": answer["shape"], "license": license, "remote": remote, "visibility": "public" if public_already else "private"}
-    if pending is not None:
+    if pending:
         value["pending"] = pending
-    settled = _write_record(project, value, drop=() if pending is not None else ("pending",))
-    if remote and want_public:
-        settled = make_public(project, by="owner", run=run, tools=tools)
+    settled = _write_record(project, value, drop=() if pending else ("pending",))
+    if remote and visibility == "public" and not public_already:
+        make_public(project, by="owner", run=publisher.run, tools=publisher.tools)
+        settled = _write_record(project, {}, drop=("pending",))
     return settled, moved
 
 
-def switch_answer(project, shape=None, license=None, remote=None, visibility=None, confirm_public=False, by="cli",
-                  run=run_tool, tools=None, push_url=_push_url, move=False):
-    """`wayline switch --code-shape|--code-license|--code-remote|--code-visibility`: the setup question's answer from
-    its own flags (ticket 126), settled as `settle` settles one, then journaled `control code_repository` with the
-    record it replaced, as every switch journals its setting; returns `harness.json`'s `code_repository`.
+def answer_question(project, answer, by="cli", publisher=Publisher()):
+    """Setup's seventh answer, the one path `wayline switch --code-*` and the intake's `code_repository` take: settled as
+    `settle` settles it, then journaled `control code_repository` with the record it replaced and, when the answer moved
+    the project's code under `code/`, what moved as `moved`; returns `(record, moved or None)`."""
+    current = record(project)
+    settled, moved = _settle(project, answer, publisher)
+    args = {KEY: settled, "from": current}
+    if moved and moved["paths"]:
+        args["moved"] = moved
+    control(project, KEY, args, by=by)
+    return settled, moved
 
-    A part not given keeps what is recorded: the shape the first answer named, the license, the remote. The first
-    answer names the shape, and a remote other than the recorded one is refused, since `settle` keeps a remote once made.
-    `confirm_public`, the owner's one confirmation that their own public repository may be taken over, is refused under
-    `WAYLINE_CHAT` as making the repository public is: in the dashboard's chat it is a card the owner confirms.
-    `move` (`--code-move`) moves the project's own code under `code/` first (ticket 132), and the control event carries
-    what moved as `moved`.
-    """
+
+def answer_lines(project, settled, moved):
+    """What a recorded answer prints: the record, what moved under `code/`, and whether the cut graph goes back to the
+    planner (`recut_line`), code's reading rather than the session's."""
+    remote = settled.get("remote") or {}
+    pending = settled.get("pending")
+    where = remote.get("repository") or ("no remote yet: a new private repository %s, created when code/ first has something "
+                                         "to publish" % pending["name"] if pending else "no remote")
+    lines = ["code repository  %s, %s, license %s, on %s" % (settled.get("shape"), settled.get("visibility"),
+                                                             settled.get("license") or "none named", where)]
+    if moved and moved["paths"]:
+        lines.append("moved %s under code/, rewriting the measure command of %s and tickets %s"
+                     % (", ".join(moved["paths"]), ", ".join(moved["objectives"]) or "no objective",
+                        ", ".join(str(item) for item in moved["tickets"]) or "none"))
+    lines.append(recut_line(project))
+    return lines
+
+
+def _flags_answer(project, shape, license, remote, visibility, confirm_public, move):
+    """The answer `wayline switch --code-*` gives: its flags, with what is recorded for the parts not given."""
     if confirm_public and os.environ.get("WAYLINE_CHAT"):
         raise CodeRepositoryError("taking over the owner's public repository is their one confirmation: in the dashboard's "
                                   "chat it is a card the owner confirms, never a chat session's to do")
@@ -866,50 +908,52 @@ def switch_answer(project, shape=None, license=None, remote=None, visibility=Non
         answer["confirm_public"] = True
     if move:
         answer["move"] = True
-    settled, moved = _settle(project, answer, run=run, tools=tools, push_url=push_url)
-    args = {KEY: settled, "from": current}
-    if moved:
-        args["moved"] = moved
-    control(project, KEY, args, by=by)
-    return settled
+    return answer
+
+
+def switch_answer(project, shape=None, license=None, remote=None, visibility=None, confirm_public=False, by="cli",
+                  run=run_tool, tools=None, push_url=_push_url, move=False):
+    """`wayline switch --code-shape|--code-license|--code-remote|--code-visibility|--code-move`: the setup question's answer
+    from its own flags (ticket 126), recorded through `answer_question`; returns `harness.json`'s `code_repository`.
+
+    A part not given keeps what is recorded: the shape the first answer named, the license, the remote. The first
+    answer names the shape, and a remote other than the recorded one is refused, since `settle` keeps a remote once made.
+    `confirm_public`, the owner's one confirmation that their own public repository may be taken over, is refused under
+    `WAYLINE_CHAT` as making the repository public is: in the dashboard's chat it is a card the owner confirms.
+    """
+    answer = _flags_answer(project, shape, license, remote, visibility, confirm_public, move)
+    return answer_question(project, answer, by=by, publisher=Publisher(run, tools, push_url))[0]
 
 
 def switch_command(options):
     """`wayline switch --code-*`, from `project.switch_command`'s parsed options: `--code-question` prints Setup 7's question
-    and writes nothing; an answer prints the record and whether the cut graph goes back to the planner (`recut_line`)."""
+    and writes nothing; an answer prints `answer_lines`."""
     try:
         project = find_project(options.project)
         if getattr(options, "code_question", False):
-            print(question(project), end="")
+            print(setup_seven_question(project), end="")
             return 0
-        outside = outside_code(project) if getattr(options, "code_move", False) else []
-        settled = switch_answer(project, shape=options.code_shape, license=options.code_license, remote=options.code_remote,
-                                visibility=options.code_visibility, confirm_public=options.confirm_public,
-                                move=getattr(options, "code_move", False))
+        answer = _flags_answer(project, options.code_shape, options.code_license, options.code_remote, options.code_visibility,
+                               options.confirm_public, getattr(options, "code_move", False))
+        settled, moved = answer_question(project, answer)
     except (CodeRepositoryError, ProjectError) as failure:
         print("wayline switch: %s" % failure, file=sys.stderr)
         return 2
     except (ValidationError, ToolsError, OSError) as failure:
         print("wayline switch: %s" % failure, file=sys.stderr)
         return 1
-    remote = settled.get("remote") or {}
-    pending = settled.get("pending")
-    where = remote.get("repository") or ("no remote yet: a new private repository %s, created when code/ first has something "
-                                         "to publish" % pending["name"] if pending else "no remote")
-    print("code repository  %s, %s, license %s, on %s" % (settled.get("shape"), settled.get("visibility"),
-                                                         settled.get("license") or "none named", where))
-    if outside:
-        print("moved %s under code/, every measure and cut ticket rewritten to the new paths" % ", ".join(entry["path"] for entry in outside))
-    print(recut_line(project))
+    for line in answer_lines(project, settled, moved):
+        print(line)
     return 0
 
-
-def _remote(run, tools, project, answer, upstream, push_url):
+def _remote(publisher, project, answer, upstream):
     """The remote the answer names, checked and never created: `(remote record or None, pending or None, public already)`.
 
     A repository wayline is to create is `pending`, made by the first publish (ticket 132); the owner's own exists and
-    is the remote at once, once `gh repo view` and its branch say wayline may take it over.
+    is the remote at once, once `gh repo view` and its branch say wayline may take it over. Every check runs here,
+    before the answer moves anything.
     """
+    run, tools = publisher.run, publisher.tools
     named = answer.get("remote")
     if not named:
         return None, {"how": "copy" if upstream else "new", "name": answer.get("name") or project.resolve().name}, False
@@ -930,8 +974,7 @@ def _remote(run, tools, project, answer, upstream, push_url):
         raise CodeRepositoryError(
             "%s is public: taking it over pushes this project's code/ there for anyone to read. Confirm once "
             "(confirm_public) to take it over, or let wayline create a new private repository" % named)
-    if not answer.get("move"):
-        _check_takes(run, project, remote, push_url)
+    _check_takes(run, project, remote, publisher.push_url)
     if public:
         remote["confirmed_public"] = True
     return remote, None, public
@@ -962,7 +1005,8 @@ def _check_takes(run, project, remote, push_url):
 
 
 def make_public(project, by, run=run_tool, tools=None):
-    """Make the code repository public: on the irreversible list, so only on the owner's word (`by="owner"`)."""
+    """Make the code repository public: on the irreversible list, so only on the owner's word (`by="owner"`). A repository
+    not created yet cannot be: the owner's public word at setup waits for it (`public_owed`)."""
     if by != "owner":
         raise CodeRepositoryError("making the code repository public is on the irreversible list and is the owner's "
                                   "word only, never %s's" % by)
@@ -971,7 +1015,8 @@ def make_public(project, by, run=run_tool, tools=None):
                                   "it is a card the owner confirms, never a chat session's to do")
     remote = record(project).get("remote")
     if not remote:
-        raise CodeRepositoryError("the code repository has no remote yet; the setup question makes one")
+        raise CodeRepositoryError("the code repository has no remote yet: it is created when code/ first has something to "
+                                  "publish, and made public then when the owner said so at setup")
     _gh(run, tools, "repo", "edit", remote["repository"], "--visibility", "public", "--accept-visibility-change-consequences")
     return _write_record(project, {"visibility": "public"})
 

@@ -3794,7 +3794,7 @@ class Conductor:
         try:
             # Code's steps before the writer (ticket 119): the tag and its push, the stale results re-run at it (jobs polled
             # once a wave, so this waits across waves), the scripts behind the figures, the environment, the Methods check.
-            if not paper_code.step(self.project, order, run=self.code_run, methods_run=self.methods_run,
+            if not paper_code.step(self.project, order, run=self.code_run, tools=self.code_tools, methods_run=self.methods_run,
                                    methods_tools=self.methods_tools, policy=self.policy, harness_root=self.harness_root, say=self.say):
                 self._say_order(order, "waits for its re-runs at %s to end" % (paper_code.TAG % order["order"]))
                 self._tail()

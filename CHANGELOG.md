@@ -39,21 +39,28 @@ lists it read-only, marked with its tag.
   re-cut opened a human-only ask under `autonomous`. Now `wayline switch --code-question` prints the question as code
   words it, and when the project's own code lies outside `code/` (`code_repository.outside_code`: tracked code at the
   top, never the harness's entries, `docs/`, or `data/`, `materials/`, `papers/`, `references/`) it names what lies
-  there and the two ways on: move it under `code/` now, or no code repository yet. An answer without `--code-move` is
-  refused while the code lies outside; with it (`move: true` in the intake's `code_repository`), `move_code` moves each
-  entry with `git mv` in a commit of its own (changes git did not hold yet go first, in a commit named as such), and in
-  the same step rewrites every measure's `eval_command` (`objectives.move_commands`, journaled `by: owner`: the answer
-  at setup covers it) and the touch sets, machine criteria, and context packs of every work ticket not done; the
-  `control code_repository` event carries what moved as `moved`. Recording an answer creates no remote: a repository
-  wayline makes is recorded as `pending` (new in `harness.json`'s `code_repository`), created by the first push that has
-  something to publish, after a wave or at the paper order's tag (`ensure_remote`), and made public right after that
-  push when the owner said public at setup (`public_owed`); the owner's own repository, which exists, is recorded at
-  once. Each answer ends with whether the cut graph goes back to the planner, by code's reading of the cut tickets'
-  touch sets (`tickets_outside`), which setup.md now follows instead of the session's own reading. A code ticket's
-  touch-set refusal tells the planner the path to cut it at and that the layout is not a question for a decision
-  ticket, and under `autonomous` once setup ended a planner's decision ticket opens for the decider whatever its
-  `human_only` said (`plan.owner_asked`): the decider takes it within the radius, or its code-checked line hands it back
-  as human-only. The dashboard's Paper view says a recorded answer's repository waits for the first publish.
+  there and the two ways on: move it under `code/` now, or no code repository yet. An answer that records or changes the
+  shape without `--code-move` is refused while the code lies outside (`OutsideCode`, carrying what lies outside and what
+  the move would rewrite); a later flag on a recorded answer is not. With it (`move: true` in the intake's
+  `code_repository`), once every check on a named remote passed, `move_code` moves each entry with `git mv` in a commit
+  of its own (changes git did not hold yet go first, in a commit named as such), and in the same step rewrites every
+  measure's `eval_command` (`objectives.move_commands`, journaled `by: owner`: the answer at setup covers it) and the
+  touch sets, machine criteria, and context packs of the tickets still to run (`tickets.move_paths`,
+  `tickets.STILL_TO_RUN`). The switch and the intake record the answer through one path (`answer_question`): the
+  `control code_repository` event carries what moved as `moved`, and both print the same lines. Recording an answer
+  creates no remote: a repository wayline makes is recorded as `pending` (new in `harness.json`'s `code_repository`),
+  which a later flag keeps whole, and is created by the first push that has something to publish, after a wave or at
+  the paper order's tag, through the one publish sequence (`publish`, with a `Publisher` bundling the runner, `gh`'s
+  record, and the push URL): `ensure_remote`, the push, and the public step the owner's word at setup owes
+  (`public_owed`), which is tried at every wave until it is done; the owner's own repository, which exists, is recorded
+  at once. Each answer ends with whether the cut graph goes back to the planner, by code's reading of the cut tickets'
+  touch sets (`tickets.code_tickets_outside`), which setup.md now follows instead of the session's own reading. A code
+  ticket's touch-set refusal tells the planner the path to cut it at and that the layout is not a question for a
+  decision ticket. Under `autonomous` once setup ended, a planner's decision about the code layout, of a cut whose plan
+  that refusal returned, opens for the decider (`plan.code_layout_to_decider`), its origin marked
+  (`decisions.code_layout_origin`): the decider takes it within its radius (`decider.CODE_LAYOUT_LINE` in its prompt, and
+  a session reading it as human-only is not a refusal; the irreversible list still is). Every other planner decision
+  keeps its `human_only`. The dashboard's Paper view says a recorded answer's repository waits for the first publish.
 - Verdicts off the wave's path (ticket 129; Implementation Decisions 2, 5, 11, and 14). A ticket's verdict, the decider
   on a decision ticket, a parked proposal, or an empty frontier, and the run-end gates' sampled claim verdicts and kill
   argument each run in a verdict slot (CONTEXT.md), under `policy.max_parallel_verdicts` (2, new in the policy table):

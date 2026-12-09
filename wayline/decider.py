@@ -189,6 +189,9 @@ class Subject:
     requires: list = field(default_factory=list)   # (id, question, answer) of the settled prerequisites
     reversible: bool = True
     slug: str = ""                 # the session directory's name under research/sessions/decider/
+    # A planner's code-layout decision (ticket 132): the decider's to take, so a session reading it as human-only is not a
+    # refusal; the code check against the irreversible list still is.
+    within_radius: bool = False
 
     @property
     def name(self):
@@ -212,7 +215,8 @@ class Subject:
         return cls(kind="ticket", key=str(fields["id"]), question=decisions.decision_question(fields, body),
                    options=list(record.get("options") or []), recommended=record.get("recommended"),
                    evidence=list(record.get("evidence") or []) + (["asked by: %s" % fields["origin"]] if fields.get("origin") else []),
-                   reversible=record.get("reversible", True) is not False, slug="ticket-%d" % fields["id"])
+                   reversible=record.get("reversible", True) is not False, slug="ticket-%d" % fields["id"],
+                   within_radius=decisions.is_code_layout(fields.get("origin")))
 
     @classmethod
     def from_proposal(cls, proposal):
@@ -344,7 +348,7 @@ def refusal(subject, returned):
     rationale = (returned.get("rationale") or "").strip()
     if not subject.reversible:
         return "the question is irreversible, so it is the owner's"
-    if returned.get("human_only") is True:
+    if returned.get("human_only") is True and not subject.within_radius:
         return "the decider read it as a human-only class%s" % (": " + rationale if rationale else "")
     if returned.get("reversible") is False:
         return "the decider read its answer as one that cannot be taken back%s" % (": " + rationale if rationale else "")
@@ -468,6 +472,14 @@ def inline_records(entries, max_chars=None, lead=None, heading="# The records"):
     return "\n".join(rendered) + "\n", cut
 
 
+# What a planner's code-layout decision (ticket 132) tells the decider, which takes it within its radius.
+CODE_LAYOUT_LINE = (
+    "This decision is yours, within your radius, and not a human-only class: it asks where a code ticket writes, which "
+    "the touch-set rule settles (a code ticket's touch set goes under `code/` once the project keeps a code repository, "
+    "and setup settled where the project's code lies). Answer with the option that keeps the work under `code/`; the "
+    "harness still checks your answer against the irreversible list.")
+
+
 def decider_prompt(role, subject, records, harness, project, cut=False):
     """The decider's prompt: the decision, the line, the records, the paths it may open, the protocol, the schema."""
     lines = ["# The decision you are being asked for", "", "- subject: %s" % subject.name,
@@ -495,6 +507,7 @@ def decider_prompt(role, subject, records, harness, project, cut=False):
         "`human_only: true`), and put what you would have answered in the rationale. The harness checks every answer "
         "against the list as well." % _classes(harness),
         "",
+        *([CODE_LAYOUT_LINE, ""] if subject.within_radius else []),
         "A `software` decision (a project's tool a ticket needs, decision 17) is yours to answer with Install, Not now, or "
         "Go without: installing free software through the harness's routes is neither irreversible nor a global harness "
         "change. Changing a tool already installed, the tools venv, and licensed software (MATLAB) are the owner's alone, "

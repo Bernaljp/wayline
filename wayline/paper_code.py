@@ -349,7 +349,7 @@ def _commit_files(project, book, run, number, paths):
         return _out(_git(run, project, "rev-parse", "HEAD"))
 
 
-def _prepare_and_tag(project, book, order, record, run, push_url, say):
+def _prepare_and_tag(project, book, order, record, run, push_url, say, tools=None):
     from wayline import code_repository, paper, paper_figures, reproduce
     from wayline.project import read_harness
     number = order["order"]
@@ -381,34 +381,21 @@ def _prepare_and_tag(project, book, order, record, run, push_url, say):
     else:
         _git(run, project, *_identity(run, project), "tag", "-a", tag, "-m", "The paper of order %d" % number, main)
     record["commit"] = main
-    remote = code_repository.record(project).get("remote")
     split = None
     has_code = (project / CODE).is_dir() and _git(run, project, "cat-file", "-e", "%s:%s" % (main, CODE), ok=None).returncode == 0
-    if has_code and not remote:
-        # The paper order publishes: a remote the setup's answer left pending is created now (ticket 132).
-        try:
-            remote = code_repository.ensure_remote(project, run=run)
-        except code_repository.CodeRepositoryError as failure:
-            record["push_problem"] = "the code repository's remote could not be created: %s: the tag is local" % _one_line(failure)
     if not has_code:
         record["push_problem"] = "code/ holds nothing at the tag, so there is no code repository to tag"
-    elif not remote:
-        split = code_repository.split(project, run, at=main)
-        record["push_problem"] = record.get("push_problem") or ("the code repository has no remote yet (setup's seventh question "
-                                                                "asks for one): the tag is local")
     else:
-        url = (push_url or code_repository._push_url)(remote)
+        # The paper order publishes: the one publish sequence, which creates a remote the setup's answer left pending (ticket 132).
+        publisher = code_repository.Publisher(run, tools, push_url or code_repository._push_url)
         try:
             pushed = code_repository.last_push(project)
-            if pushed and pushed.get("main") == main:
-                split = pushed["commit"]
+            already = bool(pushed and pushed.get("main") == main)
+            split = pushed["commit"] if already else code_repository.split(project, run, since=pushed, at=main)
+            if code_repository.publish(project, split, main, publisher, tag=tag, pushed=already) is None:
+                record["push_problem"] = "the code repository has no remote yet (setup's seventh question asks for one): the tag is local"
             else:
-                split = code_repository.split(project, run, since=pushed, at=main)
-                code_repository.push(project, split, url, remote["repository"], branch=remote.get("branch") or code_repository.MAIN,
-                                     main=main, run=run)
-            code_repository.push_tag(project, split, url, remote["repository"], tag, run=run)
-            record["pushed"] = True
-            code_repository.public_owed(project, run=run)
+                record["pushed"] = True
         except code_repository.CodeRepositoryError as failure:
             record["push_problem"] = _one_line(failure)
             say("  paper order %d: the code repository was not pushed with %s: %s" % (number, tag, failure))
@@ -808,7 +795,7 @@ def _check_methods(project, book, record, run, methods_run, methods_tools, polic
 # --- the step the conductor takes ---------------------------------------------------------------------------------------
 
 
-def step(project, order, *, run=run_tool, push_url=None, methods_run=run_tool, methods_tools=None, policy=None,
+def step(project, order, *, run=run_tool, push_url=None, tools=None, methods_run=run_tool, methods_tools=None, policy=None,
          harness_root=HARNESS_ROOT, say=None):
     """Take code's steps for the open order `order` as far as they go now; True once they are all done, False while a
     re-run is still running. Each call resumes from the journal and the record, so a restarted conductor goes on."""
@@ -821,7 +808,7 @@ def step(project, order, *, run=run_tool, push_url=None, methods_run=run_tool, m
         return True
     record = read_record(book, number) or _blank(number)
     if seen["tagged"] is None:
-        _prepare_and_tag(project, book, order, record, run, push_url, say)
+        _prepare_and_tag(project, book, order, record, run, push_url, say, tools=tools)
         seen = state(book.read_events()[0], number)
     if record["stale"] is None:
         # With no code/ at the tag there is no code a run could have run on, and nothing to re-run.

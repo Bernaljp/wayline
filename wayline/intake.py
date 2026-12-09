@@ -598,7 +598,7 @@ def take_intake(project, spec, base=None, run=run_tool, tools=None, push_url=Non
     """Write INTAKE.md and the settings in harness.json; returns a report.
 
     `spec` carries the fields of `SPEC_FIELDS`; relative paths in it resolve against `base` (the
-    caller's working directory). The report is `{intake, harness, counts}`. A goal is not intake's:
+    caller's working directory). The report is `{intake, harness, code_repository, counts}`, `code_repository` the answer's lines. A goal is not intake's:
     `wayline objective add` records it (decision 17).
 
     The project's own clone, the spec's `clone`, is absorbed into `code/` with its history
@@ -656,16 +656,21 @@ def take_intake(project, spec, base=None, run=run_tool, tools=None, push_url=Non
         set_model_fallback(project, spec["model_fallback"])
     if spec.get("ladder_changes"):
         set_ladder_changes(project, spec["ladder_changes"])
+    code_lines = []
     if spec.get("code_repository"):
-        # Last, since it may move the code under `code/` (ticket 132); the remote waits for the first publish: one setup question (decision 17).
+        # Last, since it may move the code under `code/` (ticket 132): one setup question (decision 17), recorded and journaled
+        # as `wayline switch --code-*` records it, and its lines (what moved, whether the graph goes back) said the same way.
+        publisher = code_repository.Publisher(run, tools, push_url or code_repository._push_url)
         try:
-            updated = dict(updated, code_repository=code_repository.settle(
-                project, spec["code_repository"], run=run, tools=tools, **({"push_url": push_url} if push_url else {})))
+            settled, moved = code_repository.answer_question(project, spec["code_repository"], publisher=publisher)
         except code_repository.CodeRepositoryError as failure:
             raise IntakeError("the intake is written, but the code repository is not: %s" % failure) from None
+        updated = dict(updated, code_repository=settled)
+        code_lines = code_repository.answer_lines(project, settled, moved)
     return {
         "intake": str(ledger.path(INTAKE_MD)),
         "harness": updated,
+        "code_repository": code_lines,
         "counts": {"references": len(gathered.references), "data": len(gathered.data), "code": len(gathered.code),
                    "constraints": len(gathered.constraints)},
     }
@@ -997,6 +1002,8 @@ def intake_command(args, stdin=None):
     print("  autonomy %s   radius %s   fallback %s   ladder %s   human-only %s" % (harness["autonomy"], harness["radius"],
           harness.get("model_fallback") or UNSET_CONSENT, harness.get("ladder_changes") or UNSET_CONSENT,
           ", ".join(harness["human_only"])))
+    for line in report.get("code_repository") or ():
+        print("  " + line)
     print("  objectives and goals: wayline objective add \"<question>\" [--metric <m> --direction up|down --eval-command "
           "\"<command>\"], wayline objective goal <O> ...")
     return 0

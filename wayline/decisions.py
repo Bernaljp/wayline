@@ -45,6 +45,7 @@ decisions first; and the settings the page's controls start from.
 
 import hashlib
 import json
+import re
 import time
 from pathlib import Path
 
@@ -65,10 +66,13 @@ from wayline.tickets import (
 __all__ = [
     "DECISION_HEADING", "BLOCKINGS", "PAUSABLE", "PROPOSALS", "decision_record", "decision_question", "decision_body",
     "open_decision", "open_requested", "requested_origin", "open_fable_ask", "close_ask", "open_not_served", "decisions_view", "decision_log", "decider_ready",
-    "decide", "turn_over", "for_the_decider", "parked_proposals",
+    "decide", "turn_over", "for_the_decider", "parked_proposals", "CODE_LAYOUT", "code_layout_origin", "is_code_layout",
 ]
 
 DECISION_HEADING = "## Decision"
+# A planner's decision ticket born of a code ticket's touch set refused outside `code/` (ticket 132): where the project's
+# code lies was settled at setup, so under `autonomous` after setup it is the decider's, within its radius.
+CODE_LAYOUT = "the code layout"
 # The body's human-only line, as `decision_body` writes it and `turn_over` rewrites it.
 HUMAN_ONLY_YES = "- human-only: yes, only the owner answers it"
 HUMAN_ONLY_NO = "- human-only: no, so under autonomy `autonomous` the decider may answer it"
@@ -768,3 +772,13 @@ def decision_log(events, records=(), tickets=None, bodies=None):
         entries.append(entry)
     return ([entry for entry in entries if entry["decided_by"] == "decider"]
             + [entry for entry in entries if entry["decided_by"] != "decider"])
+
+
+def code_layout_origin(plan_digest, origin):
+    """The origin of a planner's code-layout decision ticket (ticket 132): `plan <digest>: the code layout: <origin>`."""
+    return "plan %s: %s: %s" % (plan_digest, CODE_LAYOUT, origin)
+
+
+def is_code_layout(origin):
+    """Whether a decision ticket's origin names a planner's code-layout decision, which the decider takes within its radius."""
+    return bool(re.match(r"^plan [0-9a-f]+: %s: " % re.escape(CODE_LAYOUT), str(origin or "")))
