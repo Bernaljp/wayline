@@ -919,7 +919,7 @@ def _sync(project):
                 continue
             paused = sorted(other["id"] for other in tickets.read_tickets(ledger.project) if fields["id"] in other["blocked_by"])
             tail = body.split(decisions.REFUSED_HEADING, 1)
-            text = decisions.decision_body(rewritten, paused, current.get("origin"))
+            text = decisions.decision_body(rewritten, paused, current.get("origin"), current.get("proposed_by"))
             if len(tail) == 2:
                 text = text.rstrip("\n") + "\n\n" + decisions.REFUSED_HEADING + tail[1]
             grill.parse_records(text, source="the ticket body")

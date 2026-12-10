@@ -66,6 +66,38 @@ lists it read-only, marked with its tag.
   decider takes it within its radius (`decider.CODE_LAYOUT_LINE` in its prompt), and a session reading it as human-only
   is not a refusal unless the same check finds something there or in the answer. Every other planner decision keeps its
   `human_only`. The dashboard's Paper view says a recorded answer's repository waits for the first publish.
+- A replan never parks a drawing (ticket 136; Implementation Decisions 5, 10, and 17). The drawing tickets code opens at
+  a rest point stay code's: no cut of the graph re-cuts, splits, or sends one back, so a stall's re-cut, a revise, and
+  `wayline plan --replan` leave every drawing ticket as it stands, and `wayline plan --split` of one is refused before
+  the planner launches. The plan-time checks refuse a cut that parks a drawing ticket and a ticket or decision that
+  names one in `blocked_by` or `pauses`: a ticket about a drawing's result (a finding to re-file) stands beside the
+  drawing ticket. The graph the planner is shown says so on each drawing ticket's line, and its prompt says it. No
+  decision the planner writes, or a cut opens, holds a drawing ticket: the frontier lets drawing tickets through the
+  graph's "Confirm the graph" and any other `blocking: all` decision of the planner's (`tickets.holds`; a decision's
+  `graph.json` entry now carries its `proposed_by`), and such a decision's body and notification say it spares
+  them (`decisions.spares_drawings`), while the owner's and code's own asks hold everything as before.
+  A drawing ticket whose plotter reports `blocked_on`, or writes outside its touch set, now fails by the drawings'
+  rules, its one resume and then no step, the resume told that a drawing is read-only on the research and that data
+  it lacks is an open question (`drawings.BLOCKED`), instead of waiting `blocked` for a re-cut that no longer takes
+  it. One predicate, `drawings.is_drawing`, says what a drawing ticket is to the conductor and the planner. On ticket
+  122's live run the stall's re-cut parked nine of the eighteen drawing tickets the run end opened, R14 to R17 among
+  them, and the paper order waits on every changed result drawn.
+- A fixable verdict at the top rung under `autonomous` (ticket 134; Implementation Decisions 5, 16, and 17). On ticket
+  122's live run four tickets on the rung ladder's top rung reached `needs_human` overnight with verdicts that named
+  what to mend at a file and a line, and each was rerun by hand. Under `autonomous` the tier up's place on the top rung
+  now takes `redo` (a new `next` of `ticket_failed`), once, when a verdict on the ticket's latest attempt failed on a
+  blocker whose locator names a file and a line, `Makefile:12` and `verdict.json lines 5, 141, 143` included, and whose
+  text says what is wrong there (`gates.concrete_findings`): a fresh attempt on the same rung, never stepped down, whose
+  prompt's `# The last failure` section carries the last failure and, when that was another (a machine acceptance after
+  the resume), what the verdict found too, kept in the attempt's `failure.json` as a tier up's is. The order of decision
+  16 stands: the redo comes before the split, as a tier up inside a family does, on a project's own Fable top rung too
+  (it climbs onto no family), and once it is spent the split and then `needs_human` with `reason: top_rung` follow. A
+  pinned ticket on the top rung takes it on the rung its pin names. Under `interactive` and `checkpoints`, and for a
+  blocker at a heading or a whole file, the chain is as before. The account's "Waiting on you" names the open
+  objectives each ticket needing a person holds, itself or through the unfinished tickets that wait on it, and a run
+  that ended on an empty frontier while such a ticket holds an objective the stopping rule waits on is said, in the
+  account's first paragraph and so in the end notice, to have ended waiting on you, naming the tickets and the
+  objectives.
 - Verdicts off the wave's path (ticket 129; Implementation Decisions 2, 5, 11, and 14). A ticket's verdict, the decider
   on a decision ticket, a parked proposal, or an empty frontier, and the run-end gates' sampled claim verdicts and kill
   argument each run in a verdict slot (CONTEXT.md), under `policy.max_parallel_verdicts` (2, new in the policy table):

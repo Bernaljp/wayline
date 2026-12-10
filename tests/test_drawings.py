@@ -21,11 +21,12 @@ from tests.test_conductor import ConductorCase, done, drive
 from tests.test_documents import MIDWAY
 from tests.test_inherited import InheritedCase
 from tests.test_results import file
-from wayline import drawings, results, sections, tickets, worker
+from wayline import drawings, plan, results, sections, tickets, worker
 from wayline.conductor import Conductor
 from wayline import project as projects
 from wayline.ledger import Ledger
 from wayline.objectives import add_objective
+from wayline.worker import Envelope
 
 R1 = "Do the products raise the AUROC?"
 R2 = "What did the literature say?"
@@ -512,10 +513,12 @@ class DrawingRunCase(ConductorCase):
             return done(ticket, summary="drew the result", outputs_written=[touch])
         return respond
 
-    def run_drawings(self, *responses, before=None, waves=None):
+    def run_drawings(self, *responses, before=None, waves=None, planner=()):
         with worker.use_fake() as fake:
             for respond in responses:
                 fake.script(respond=respond, role=drawings.ROLE)
+            for envelope in planner:
+                fake.script(envelope, role=plan.PLANNER)
             self.conductor = Conductor(self.project, out=io.StringIO())
             self.conductor.readings = machine.recorded
             self.conductor.drawing_python = sys.executable
@@ -593,6 +596,93 @@ class DrawingRunTest(DrawingRunCase):
         runs = account[account.index("## Runs"):]
         self.assertIn("R1-1 failed", runs)
         self.assertIn("R1 keeps no accepted drawing yet", runs)
+
+
+class BlockedDrawingTest(DrawingRunCase):
+    """Ticket 136: no cut takes a drawing ticket back, so one is never left `blocked` for a planner's re-cut."""
+
+    def test_a_drawing_ticket_that_reports_blocked_fails_by_the_drawings_rules(self):
+        def blocked(request, message):
+            ticket = int(request.env["WAYLINE_TICKET"])
+            return done(ticket, status="blocked", summary="the data is elsewhere", outputs_written=[],
+                        blocked_on="results/raw/seeds.csv")
+        results = self.run_drawings(blocked, blocked)
+        self.assertEqual(self.events("ticket_blocked"), [], "a drawing ticket is never left blocked for a planner's re-cut")
+        self.assertEqual([event["payload"]["next"] for event in self.events("ticket_failed")], ["resume", "none"])
+        self.assertIn("results/raw/seeds.csv", self.events("ticket_failed")[-1]["payload"]["reason"])
+        self.assertIn("data it lacks is an open question in its synthesis, never a block", self.calls[1].message,
+                      "the one resume is told decision 17's rule, so it does not block again")
+        self.assertEqual(self.ticket(2)["status"], "failed")
+        self.assertEqual(drawings.read_records(self.project, "R1")[-1]["status"], "failed")
+        self.assertTrue(results[-1].ended)
+
+    def test_a_drawing_ticket_that_writes_outside_its_touch_set_fails_and_its_resume_may_draw_it(self):
+        def outside(request, message):
+            ticket = int(request.env["WAYLINE_TICKET"])
+            return done(ticket, summary="drew it", outputs_written=["results/extra.csv"], touched_outside_declared=["results/extra.csv"])
+        results = self.run_drawings(outside, self.plotter())
+        self.assertEqual(self.events("ticket_blocked"), [])
+        [failed] = self.events("ticket_failed")
+        self.assertEqual(failed["payload"]["next"], "resume")
+        self.assertIn("wrote outside its touch set results/extra.csv", failed["payload"]["reason"])
+        self.assertIn("A drawing is read-only on the research", self.calls[1].message)
+        self.assertEqual(drawings.read_records(self.project, "R1")[-1]["status"], "accepted", "the resume drew it")
+        self.assertEqual(self.ticket(2)["status"], "done")
+        self.assertTrue(results[-1].ended)
+
+
+class StallTest(DrawingRunCase):
+    """Ticket 136: a stall while drawing tickets wait re-cuts the graph through the conductor and parks none of them."""
+
+    def test_the_stall_s_re_cut_parks_no_drawing_ticket_and_its_confirmation_holds_none(self):
+        file(self.ledger, "t1-a1-f2", "The loss stays at 0.25.", R3, ticket=1, provenance=("results/summary.json#loss",))
+        opened = drawings.open_drawings(self.project, drawings.RUN_END)  # R1 and R2, as a run end opens them
+        self.assertEqual(len(opened), 2)
+        first, second = opened
+        # The journal replayed at the start: one settling wave without progress already counted (`View.stall`).
+        self.ledger.append_event("wave", {"number": 0, "outcomes": 1, "progressed": False})
+        self.git("add", "-A")
+        self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "the drawing tickets")
+        policy = projects.policy_for(self.project)
+        policy["stall"]["waves"] = 2
+        policy["max_parallel_workers"] = 1  # the second drawing ticket waits open for a slot, as 16 of 18 did on ticket 122's run
+        answered = []
+
+        def plotter(request, message):
+            ticket = int(request.env["WAYLINE_TICKET"])
+            if ticket == first and not answered:
+                answered.append(ticket)  # its first attempt settles without progress, and the stall comes with it
+                return done(ticket, status="blocked", summary="the data is elsewhere", outputs_written=[],
+                            blocked_on="results/raw/seeds.csv")
+            return self.plotter()(request, message)
+
+        def before(conductor):
+            conductor.policy = policy
+            conductor.plan_pre_check = False
+        recut = {"tickets": [{"key": "T1", "title": "Re-file the loss finding against the seeds", "kind": "analysis", "difficulty": 2,
+                              "blocked_by": [], "touches": ["analysis/"], "acceptance": {"machine": ["test -f analysis/loss.md"], "quality": []},
+                              "objectives": [], "context_pack": ["research/findings.jsonl"], "origin": "the stall",
+                              "demo": "`analysis/loss.md` says whether the loss falls by seed."}],
+                 "decisions": [], "notes": []}
+        self.run_drawings(plotter, plotter, plotter, before=before, planner=[Envelope(structured_output=recut, num_turns=5,
+                                                                                         duration_ms=1000)])
+        self.assertEqual([event["payload"] for event in self.events("stall")], [{"waves": 2, "action": "replan"}])
+        [call] = [call for call in self.calls if call.request.role == plan.PLANNER]
+        self.assertIn("- #%d [open, kept] drawing" % second, call.request.prompt, "the waiting drawing ticket is shown as kept")
+        record = plan.read_plan(self.project)
+        self.assertEqual(record["cut"], "replan")
+        self.assertFalse({first, second} & set(record["superseded"]), "no drawing ticket is superseded")
+        self.assertFalse({first, second} & {event["payload"]["ticket"] for event in self.events("ticket_cancelled")})
+        [confirm] = [fields for fields in tickets.read_tickets(self.project) if fields["title"] == plan.TITLE]
+        self.assertEqual((confirm["blocking"], confirm["status"]), ("all", "open"), "the owner has not answered it")
+        opened_at = [event["ts"] for event in self.events("decision_opened") if event["payload"]["ticket"] == confirm["id"]][0]
+        launched = [event["ts"] for event in self.events("ticket_launched") if event["payload"]["ticket"] == second]
+        self.assertTrue(launched and launched[0] > opened_at, "the confirmation holds no drawing ticket: it launched after it")
+        self.assertEqual((self.ticket(first)["status"], self.ticket(second)["status"]), ("done", "done"))
+        self.assertEqual([record["status"] for record in (drawings.read_records(self.project, "R1")[-1],
+                                                          drawings.read_records(self.project, "R2")[-1])], ["accepted", "accepted"])
+        new = [fields for fields in tickets.read_tickets(self.project) if fields["title"] == recut["tickets"][0]["title"]]
+        self.assertEqual([fields["status"] for fields in new], ["open"], "the confirmation still holds the planner's own ticket")
 
 
 class NotServedTest(DrawingRunCase):

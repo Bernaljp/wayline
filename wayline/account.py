@@ -9,12 +9,15 @@ stands writes nothing and journals nothing; one that changes it journals `report
 the owner wants to tell the project goes to the conversation. Then, in order, with an empty section left out:
 
 - **Where the project stands**: one paragraph (running since when, or ended and why; each objective's status; the
-  stopping rule; each budget spent against its limit). The same paragraph opens the end notice.
+  stopping rule; each budget spent against its limit). The same paragraph opens the end notice. A run that ended on an
+  empty frontier while a ticket needing a person holds an objective the stopping rule waits on is said to have ended
+  waiting on you, naming the tickets and the objectives (ticket 134).
 - **Decided for you**: each decider decision and conductor default not yet reviewed, one line each, numbered by
   its place among the journal's `decision` events (`D1` onward), with when, what, the answer, the confidence,
   "on Opus while Fable was spent" where it applies, and a link to where its rationale already lives. A superseded
   decision leaves the list.
-- **Waiting on you**: the decision tickets for the owner, the tickets needing a person, the proposed global
+- **Waiting on you**: the decision tickets for the owner, the tickets needing a person (each with the open objectives it
+  holds, itself or through the tickets still owed that wait on it, ticket 134), the proposed global
   harness changes (one wording: `wayline evolve --apply <id>`), the important unresolved references whose failure is
   final (ticket 105: the owner named it, or a standing passage, a concern, or an objective cites it), the reports
   edited and not yet turned into passages, a code repository still private at the order, the outline's open
@@ -139,6 +142,7 @@ class _Context:
     now: float
     notes: list = field(default_factory=list)
     jobs: dict = field(default_factory=dict)  # the job files by id, which the GPU hours read (`stopping.job_records`)
+    objectives: list = field(default_factory=list)  # `objectives.json`'s records, read once per render (none if unreadable)
 
 
 def _context(project, now=None, events=None):
@@ -162,7 +166,13 @@ def _context(project, now=None, events=None):
     if now is None:
         now = _resting_now(events)
     from wayline import stopping  # the stopping module imports the goal module, which imports the gates
-    return _Context(project, events, harness, by_id, bodies, now, notes, jobs=stopping.job_records(project))
+    from wayline.objectives import ObjectivesUnreadable, read_objectives
+    try:
+        records = read_objectives(project)
+    except (ObjectivesUnreadable, OSError, ValueError) as failure:
+        records = []
+        notes.append(str(failure))
+    return _Context(project, events, harness, by_id, bodies, now, notes, jobs=stopping.job_records(project), objectives=records)
 
 
 def _resting_now(events):
@@ -308,11 +318,15 @@ def _waiting(context):
             payload = event.get("payload") or {}
             asked[payload.get("ticket")] = payload.get("question")
             why[payload.get("ticket")] = NEEDS_HUMAN_NOTES.get(payload.get("reason"))
+    from wayline.objectives import is_open
+    open_ids = [record.get("id") for record in context.objectives if is_open(record)]
     for number in sorted(context.tickets):
         fields = context.tickets[number]
         if fields["status"] == "needs_human":
-            lines.append("- Ticket %d, *%s*, needs a person%s: %s" % (
+            held = _objectives_held(context, number, open_ids)
+            lines.append("- Ticket %d, *%s*, needs a person%s%s: %s" % (
                 number, fields["title"], " (%s)" % why[number] if why.get(number) else "",
+                ", holding %s" % ", ".join(held) if held else "",
                 _one_line(asked.get(number) or "no question was journaled")))
     lines.extend(_global_changes(context))
     lines.extend(_unresolved_references(context))
@@ -321,6 +335,48 @@ def _waiting(context):
     lines.extend(_outline_proposals(context))
     lines.extend(_paper_not_passed(context))
     return lines
+
+
+# The statuses of a ticket whose work is not finished, which every ticket it waits on holds up (ticket 134). Not
+# `run_end.owed`, which is what a run resting at its end still owes.
+_UNFINISHED = ("open", "running", "failed", "blocked", "needs_human")
+
+
+def _objectives_held(context, identifier, open_ids):
+    """Which of `open_ids` (open objectives, by id) ticket `identifier` holds (ticket 134): those it serves, and those
+    served by every unfinished ticket that waits on it through any chain of `blocked_by`; in the order `open_ids` gives."""
+    from wayline.objectives import served
+    found = set()
+    for number, fields in context.tickets.items():
+        if number == identifier or (fields["status"] in _UNFINISHED and identifier in _upstream(context.tickets, number)):
+            found.update(served(fields))
+    return [objective for objective in open_ids if objective in found]
+
+
+def _people_holding_the_rule(context):
+    """`(tickets, objectives)`: the tickets needing a person that hold an objective the stopping rule waits on, and those
+    objectives (ticket 134). Both empty when none does, or when the rule waits on no objective."""
+    from wayline import stopping  # the stopping module imports the goal module, which imports the gates
+    waited = [record.get("id") for record in stopping.waited(stopping.rule_of(context.harness), context.objectives)]
+    holders, held = [], []
+    for number in sorted(context.tickets):
+        if context.tickets[number]["status"] != "needs_human":
+            continue
+        objectives = _objectives_held(context, number, waited)
+        if objectives:
+            holders.append(number)
+            held.extend(objective for objective in objectives if objective not in held)
+    return holders, [objective for objective in waited if objective in held]
+
+
+def _waits_on_you(holders, held):
+    """"ticket 7 needs a person, and it holds O2, which the stopping rule waits on", for one ticket or several."""
+    def joined(items):
+        items = [str(item) for item in items]
+        return items[0] if len(items) == 1 else "%s and %s" % (", ".join(items[:-1]), items[-1])
+    if len(holders) == 1:
+        return "ticket %d needs a person, and it holds %s, which the stopping rule waits on" % (holders[0], joined(held))
+    return "tickets %s need a person, and they hold %s, which the stopping rule waits on" % (joined(holders), joined(held))
 
 
 def _paper_not_passed(context):
@@ -868,7 +924,7 @@ def _library(context):
 
 def _stands(context):
     from wayline import stopping  # the stopping module imports the goal module, which imports the gates
-    from wayline.objectives import ObjectivesUnreadable, read_objectives
+    records = context.objectives
     runs = _runs(context.events)
     if not runs:
         parts = ["No run has started yet."]
@@ -877,12 +933,14 @@ def _stands(context):
     else:
         ended = context.events[runs[-1].end]
         reason = (ended.get("payload") or {}).get("reason")
-        parts = ["The last run (run %d) ended %s: %s." % (runs[-1].number, _when(ended.get("ts")), REASONS.get(reason, "no reason was journaled"))]
-    try:
-        records = read_objectives(context.project)
-    except (ObjectivesUnreadable, OSError, ValueError) as failure:
-        records = []
-        context.notes.append(str(failure))
+        holders, held = _people_holding_the_rule(context) if reason == stopping.FRONTIER_EMPTY else ([], [])
+        if holders:
+            # An empty frontier that a ticket needing a person holds is no end of the work (ticket 134): the run waits on it.
+            parts = ["The last run (run %d) ended %s waiting on you: %s." % (runs[-1].number, _when(ended.get("ts")),
+                                                                            _waits_on_you(holders, held))]
+        else:
+            parts = ["The last run (run %d) ended %s: %s." % (runs[-1].number, _when(ended.get("ts")),
+                                                             REASONS.get(reason, "no reason was journaled"))]
     if records:
         parts.append("Objectives: %s." % ", ".join("%s %s" % (record.get("id"), record.get("status")) for record in records))
     else:

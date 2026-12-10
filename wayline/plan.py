@@ -21,21 +21,24 @@ followed by a `docs` ticket, the declaration kept under `## Public API` in the t
 written graph can be checked again. Every check runs on every plan, so the one return a failing plan
 gets carries every failure; a second failure ends the call and writes nothing.
 
-**The cuts.** A first `plan` cuts the whole graph. `wayline plan --replan` (`replan`) re-cuts every
-work ticket that is `open` or `blocked`, but a harness ticket the evolve loop filed for a change
-record, which that record owns and no cut takes back or parks: the planner is given the graph as it stands and the
-journal's failures, stalls, blocks, findings, and answers, the superseded tickets are parked and
-journaled `ticket_cancelled` by the planner, a planner's decision ticket that paused only superseded
-tickets is parked with them, and the new tickets may wait on the kept ones as `#<id>`. `wayline plan
---split <id>` (`split`) replaces one ticket with at least two no harder than it: the pieces inherit
-its blockers, whatever waited on it waits on all of them, and the ticket is parked the same way. Both
-are what the conductor calls at a stall and at the `split` step of the escalation chain (ticket 38).
-A `revise` is a plan cut again with what the owner asked to change.
+**The cuts.** A first `plan` cuts the whole graph. `wayline plan --replan` (`replan`) re-cuts every work
+ticket that is `open` or `blocked`, but a harness ticket the evolve loop filed for a change record,
+which that record owns and no cut takes back or parks, and a drawing ticket, which code opened at a rest
+point and owns: no cut re-cuts, splits, sends back, or waits on a drawing ticket, and a plan that parks
+one or names one in `blocked_by` or `pauses` fails its checks (ticket 136). The planner is given the
+graph as it stands and the journal's failures, stalls, blocks, findings, and answers, the superseded
+tickets are parked and journaled `ticket_cancelled` by the planner, a planner's decision ticket that
+paused only superseded tickets is parked with them, and the new tickets may wait on the kept ones as
+`#<id>`. `wayline plan --split <id>` (`split`) replaces one ticket with at least two no harder than it:
+the pieces inherit its blockers, whatever waited on it waits on all of them, and the ticket is parked
+the same way. Both are what the conductor calls at a stall and at the `split` step of the escalation
+chain (ticket 38). A `revise` is a plan cut again with what the owner asked to change.
 
 **The confirmation**, by autonomy, as `wayline specify` asks it. Under `checkpoints` a decision ticket
 "Confirm the graph" is opened with `blocking: all` and origin `plan: confirm research/graph.json at
 <sha>`, in the same locked section that writes the tickets, so no wave can find them without their
-gate; under `autonomous` the decider answers it at once; under `interactive` the session asks the
+gate; it holds every ticket but the drawing tickets, which no decision of the planner's holds
+(`tickets.holds`, ticket 136); under `autonomous` the decider answers it at once; under `interactive` the session asks the
 owner and records the word with `wayline plan confirm` or `wayline plan revise "<what to change>"`,
 journaled as a `decision` with no ticket whose answer leads with `graph <sha>:`. An answer that
 confirms journals `phase P4 -> P5`. Any other answer is what to change: `graph_sent_back`, called from
@@ -64,7 +67,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
-from wayline import HARNESS_ROOT, changes, decider, decisions, gates, objectives, registry, sections, software, specify, survey, worker
+from wayline import HARNESS_ROOT, changes, decider, decisions, drawings, gates, objectives, registry, sections, software, specify, survey, worker
 from wayline.cli import parse_args
 from wayline.frontmatter import dump_document
 from wayline.jsonschema import ValidationError, check, load_schema
@@ -113,6 +116,9 @@ OWE_LIT = ("plan", "replan", "revise")
 FIRST_CUTS = ("plan", "revise")
 # The statuses a re-cut takes back: work not started, or stopped on a path the planner has to re-cut around.
 RECUT = ("open", "blocked")
+# What a drawing ticket is to every cut (`wayline.drawings`): code opened it at a rest point and owns it, so the planner
+# never writes one (the plan schema's kinds leave it out), and no cut re-cuts, splits, or waits on one (ticket 136).
+DRAWING_OWNER = "a drawing ticket, which code opened at a rest point and owns"
 # The statuses a ticket can be split from: not started, or stopped short of a person.
 SPLITTABLE = ("open", "failed", "blocked", "needs_human")
 CLOSED = SATISFIED + ("parked",)
@@ -336,9 +342,23 @@ def _work(fields):
     return fields.get("kind") != DECISION_KIND
 
 
+def _owner(fields):
+    """Who owns a work ticket that no cut of the graph takes back, as the words that say so; None for one a cut may take.
+
+    A harness ticket the evolve loop filed is its change record's (decision 12), and a drawing ticket is code's (decision 17;
+    ticket 136). Neither is re-cut, sent back, or split; a drawing ticket is not waited on either.
+    """
+    if drawings.is_drawing(fields):
+        return DRAWING_OWNER
+    change = changes.change_of(fields)
+    if change is not None:
+        return "the harness ticket of change record %s, which owns it" % change
+    return None
+
+
 def _cuttable(fields):
-    """A work ticket a cut may take back: any but a harness ticket the evolve loop filed, which its change record owns (decision 12)."""
-    return _work(fields) and changes.change_of(fields) is None
+    """A work ticket a cut may take back: any but one an owner keeps (`_owner`)."""
+    return _work(fields) and _owner(fields) is None
 
 
 def _label(fields, labels):
@@ -499,7 +519,8 @@ def superseded_by(cut, existing):
     still stands. A first plan takes back what it finds too, so tickets a crash left behind, or a plan
     that stopped before `plan.json` was written, never run beside the graph. A ticket the owner asked for
     (`proposed_by: human`, a drafted ticket) is kept, as a change record's harness ticket is: the planner is shown
-    it as kept and may wait on it, and only a split of that one ticket takes it back.
+    it as kept and may wait on it, and only a split of that one ticket takes it back. A drawing ticket is kept by every
+    cut, a split included, and nothing may wait on it (ticket 136).
     """
     if cut.kind == "split":
         return [cut.of]
@@ -557,6 +578,10 @@ def prepare(record, project, existing, index, cut, start=None):
         ids.setdefault(key, start + position)
     prepared.superseded = superseded_by(cut, existing)
     superseded = set(prepared.superseded)
+    for identifier in prepared.superseded:
+        owner = _owner(existing[identifier][0]) if identifier in existing and _work(existing[identifier][0]) else None
+        if owner is not None:
+            failures.append("the cut parks ticket %d, %s; no cut takes it back" % (identifier, owner))
     split_of = existing[cut.of][0] if cut.kind == "split" and cut.of in existing else None
     missing = cut.kind in FIRST_CUTS and survey.missing_scouted(project)
     if cut.kind == "split":
@@ -587,6 +612,9 @@ def prepare(record, project, existing, index, cut, start=None):
             failures.append("%s %s #%d, the ticket this split replaces" % (label, verb, identifier))
         elif identifier in superseded:
             failures.append("%s %s #%d, which this plan re-cuts; name its replacement's key instead" % (label, verb, identifier))
+        elif drawings.is_drawing(existing[identifier][0]):
+            failures.append("%s %s #%d, %s; a ticket about its result stands beside it, waiting on no drawing ticket"
+                            % (label, verb, identifier, DRAWING_OWNER))
         elif existing[identifier][0]["status"] == "parked":
             failures.append("%s %s #%d, which is parked and would hold it forever" % (label, verb, identifier))
         else:
@@ -748,14 +776,9 @@ def check_plan(record, project, existing, index, cut, start=None, base=True, tim
 
 # --- the prompt -------------------------------------------------------------------------------------------
 
-# A drawing ticket is created by code at a rest point (`wayline.drawings`), never cut by the planner; the plan schema's
-# kinds leave it out, so a plan naming one fails its schema check.
-DRAWING_KIND = "drawing"
-
-
 def _work_kinds():
     """The kinds the planner may cut: every kind but a decision ticket and a drawing, which code alone creates (decision 17)."""
-    return [kind for kind in registry.ticket_kinds() if kind not in (DECISION_KIND, DRAWING_KIND)]
+    return [kind for kind in registry.ticket_kinds() if kind not in (DECISION_KIND, drawings.KIND)]
 
 
 def registry_text(index):
@@ -901,6 +924,10 @@ def graph_text(existing, superseded=(), of=None):
             parts.append("acceptance %s" % "; ".join("`%s`" % command for command in machine))
         if fields["kind"] == "code" and adds_public_api(body):
             parts.append("adds public API, so a docs ticket has to wait on it")
+        owner = _owner(fields) if _work(fields) else None
+        if owner is not None:
+            waits = ", and no ticket waits on it" if drawings.is_drawing(fields) else ""
+            parts.append("%s: no cut re-cuts or splits it%s" % (owner, waits))
         if fields.get("demo"):
             parts.append("demo: %s" % _one_line(fields["demo"]))
         if fields.get("origin"):
@@ -1318,9 +1345,9 @@ def cut_graph(project, cut, *, harness_root=HARNESS_ROOT, policy=None, fall_back
             raise PlanError("%s has no ticket %s to split" % (project, cut.of))
         if not _work(found[0]):
             raise PlanError("ticket %d is a decision ticket, which is answered rather than split" % cut.of)
-        if not _cuttable(found[0]):
-            raise PlanError("ticket %d is the harness ticket of change record %s, which owns it; it is not split"
-                            % (cut.of, changes.change_of(found[0])))
+        owner = _owner(found[0])
+        if owner is not None:
+            raise PlanError("ticket %d is %s; it is not split" % (cut.of, owner))
         if found[0]["status"] not in SPLITTABLE:
             raise PlanError("ticket %d is %s, so it is not split" % (cut.of, found[0]["status"]))
     index = registry.build(project, harness_root=harness_root, events=events, pre_check=pre_check)

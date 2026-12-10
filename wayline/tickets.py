@@ -25,10 +25,10 @@ from wayline.ledger import Ledger
 
 __all__ = [
     "TicketError", "RESEARCH", "TICKETS", "GRAPH", "SCHEDULING_FIELDS", "STATUSES", "SATISFIED",
-    "DECISION", "DOSSIER", "HARNESS", "HARDEST", "RESULT_HEADING", "works_in_the_harness", "DOCS", "DOCS_BUILD", "machine_acceptance",
+    "DECISION", "DRAWING", "PLANNER", "DOSSIER", "HARNESS", "HARDEST", "RESULT_HEADING", "works_in_the_harness", "DOCS", "DOCS_BUILD", "machine_acceptance",
     "slug", "filename", "relative_path", "next_id", "parse_ticket", "read_ticket", "read_tickets", "write_ticket",
     "snapshot", "attempts_from_events", "build_graph", "read_graph", "refresh_graph", "answered_graph", "answers_applied",
-    "answered_entry", "frontier", "open_decisions", "is_open_decision", "paused_by", "by_status", "empty_graph", "tickets_dir",
+    "answered_entry", "frontier", "holds", "open_decisions", "is_open_decision", "paused_by", "by_status", "empty_graph", "tickets_dir",
     "with_result", "with_result_note", "result_notes", "ANSWER_HEADING", "SUPERSEDED_ANSWER_HEADING", "section", "answer_section", "with_answer", "retire_answer",
     "touch_problem", "touches_problems", "keeps_code", "CODE_KIND", "CODE_DIR", "OUTSIDE_CODE", "STILL_TO_RUN", "move_paths",
     "code_tickets_outside",
@@ -50,6 +50,11 @@ SATISFIED = ("done", "accepted")
 # The kind whose open tickets pause their subgraph, and the difficulty whose blockers need a verdict.
 DECISION = "decision"
 HARNESS = "harness"
+# The kind code opens at a rest point, one ticket per changed result (decision 17; ticket 100): `wayline.drawings.KIND`.
+DRAWING = "drawing"
+# `proposed_by` of the planner's decision tickets and of the confirmation a cut of the graph opens; none of them holds a
+# drawing ticket (ticket 136).
+PLANNER = "planner"
 # The kind the conductor runs as a promotion through absorb, with no worker session (decision 17; ticket 98).
 DOSSIER = "dossier"
 # The kind the surveyor runs, on its own tier, searching the literature (decision 17; ticket 99).
@@ -465,6 +470,8 @@ def _entry(ticket, attempt):
     }
     if ticket.get("software"):
         entry["software"] = list(ticket["software"])  # the tools it needs before it is launchable (decision 17; ticket 82)
+    if ticket["kind"] == DECISION and ticket.get("proposed_by"):
+        entry["proposed_by"] = ticket["proposed_by"]  # whose question it is: the planner's holds no drawing ticket (ticket 136)
     return entry
 
 
@@ -602,7 +609,8 @@ def frontier(graph):
       hardest work is depended on only after a verifier has passed it, never on its own say-so).
       The difficulty read is the graph's effective one, so a `pinned_difficulty` of 5 counts too.
     - An open decision ticket pauses what it holds: with `blocking: subgraph` every ticket that
-      waits on it, however far down the blocking edges; with `blocking: all` everything. Both
+      waits on it, however far down the blocking edges; with `blocking: all` everything (`holds`)
+      but, under the planner's, the drawing tickets (ticket 136). Both
       leave the decision tickets themselves in the frontier, because a paused project must still
       be able to answer the question that paused it (the owner answers one, or under autonomy
       `autonomous` the decider of ticket 31 answers one that is not human-only). A decision ticket
@@ -615,12 +623,26 @@ def frontier(graph):
              if entry["status"] == "open"
              and all(_blocker_satisfied(by_id.get(blocker)) for blocker in entry["blocked_by"])]
     pending = [entry for entry in entries if is_open_decision(entry)]
-    if any(entry.get("blocking") == "all" for entry in pending):
-        ready = [entry for entry in ready if entry["kind"] == DECISION]
+    everything = [entry for entry in pending if entry.get("blocking") == "all"]
+    if everything:
+        ready = [entry for entry in ready if not any(holds(decision, entry) for decision in everything)]
     else:
         paused = _paused_by(entries, [entry for entry in pending if entry.get("blocking") == "subgraph"])
         ready = [entry for entry in ready if entry["id"] not in paused or entry["kind"] == DECISION]
     return sorted(ready, key=lambda entry: entry["id"])
+
+
+def holds(decision, entry):
+    """Whether an open decision ticket with `blocking: all` holds this ticket out of the frontier.
+
+    It holds every ticket but the decision tickets, which stay so the question can be answered; and a decision the
+    planner wrote, or the confirmation a cut of the graph opened (`proposed_by: planner`), does not hold a drawing
+    ticket either: the drawing tickets code opened at a rest point are code's, and the paper order waits on them (ticket 136).
+    Every other decision, the owner's or code's own asks, holds the drawing tickets too.
+    """
+    if entry["kind"] == DECISION:
+        return False
+    return not (entry["kind"] == DRAWING and decision.get("proposed_by") == PLANNER)
 
 
 def _blocker_satisfied(blocker):

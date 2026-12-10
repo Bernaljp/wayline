@@ -512,6 +512,51 @@ class NoticeCase(AccountCase):
         return sent, channels
 
 
+class HeldObjectivesTest(NoticeCase):
+    """Ticket 134: a ticket needing a person that holds an open objective, itself or through the tickets waiting on it.
+
+    On ticket 122's live run ticket 115 blocked the O1 and O4 analyses, and the run ended as if no work were left."""
+
+    def hold(self, served=("O2",), downstream_status="open"):
+        """O2 opened, and ticket 12, an analysis serving `served`, waiting on ticket 7, which needs a person."""
+        from wayline import objectives, tickets
+        objectives.add_objective(self.project, "Does the second reference's method hold on the synthetic set?")
+        path = next(tickets.tickets_dir(self.project).glob("05-*.md"))
+        fields, body = tickets.read_ticket(path)
+        tickets.write_ticket(self.book, dict(fields, id=12, title="Compare against the second reference", status=downstream_status,
+                                             blocked_by=[7], objectives=list(served)), body)
+
+    def test_the_waiting_line_names_the_objectives_the_ticket_holds(self):
+        self.hold()
+        self.render()
+        [line] = [line for line in self.section("Waiting on you").splitlines() if line.startswith("- Ticket 7,")]
+        self.assertIn("holding O2", line)
+
+    def test_an_objective_held_only_by_closed_work_or_already_closed_is_not_named(self):
+        self.hold(downstream_status="parked")
+        self.render()
+        [line] = [line for line in self.section("Waiting on you").splitlines() if line.startswith("- Ticket 7,")]
+        self.assertNotIn("holding", line)
+        self.hold(served=("O1",), downstream_status="open")  # O1 is answered
+        self.render()
+        [line] = [line for line in self.section("Waiting on you").splitlines() if line.startswith("- Ticket 7,")]
+        self.assertNotIn("holding", line)
+
+    def test_the_end_notice_says_the_run_waits_on_the_ticket_rather_than_on_an_empty_frontier(self):
+        self.hold()
+        notice = account.end_notice(self.project)
+        self.assertTrue(notice.startswith("ended-run: The last run (run 1) ended 2026-09-12 02:39Z waiting on you: ticket 7 needs "
+                                          "a person, and it holds O2, which the stopping rule waits on."), notice)
+        self.assertNotIn("no work was left on the frontier", notice)
+
+    def test_a_stopping_rule_that_does_not_name_the_objective_ends_as_before(self):
+        import json
+        self.hold()
+        path = self.project / "harness.json"
+        path.write_text(json.dumps(dict(json.loads(path.read_text()), stop_when="frontier")), encoding="utf-8")
+        self.assertIn("ended 2026-09-12 02:39Z: no work was left on the frontier.", account.end_notice(self.project))
+
+
 class EndNoticeTest(NoticeCase):
     def test_the_end_notice_opens_with_the_accounts_first_paragraph_and_ends_with_the_counts_and_the_path(self):
         notice = account.end_notice(self.project)

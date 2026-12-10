@@ -40,7 +40,17 @@ __all__ = [
     "STATUS_AFTER", "GATES", "READOPTED", "WORKER_DIED", "SESSION", "RESULT", "JOBS", "ENDS_ATTEMPT",
     "JOB_STATUS_AFTER", "Session", "Attempt", "TicketView", "View", "replay",
     "not_served_origin", "origin_rung",
+    "RESUME", "TIER_UP", "REDO", "SPLIT", "NEEDS_HUMAN", "WAVE_STEPS", "ESCALATIONS", "FailedVerdict",
 ]
+
+# The steps of the escalation chain (decision 5; ticket 38), as `ticket_failed` names them in `next`. A step is not a
+# rung: a rung is a rung of the rung ladder, `policy.tiers` (decision 16). `redo` stands in the tier up's place on the
+# rung ladder's top rung under `autonomous` (ticket 134): a fresh attempt on the same rung, handed what a verdict found.
+RESUME, TIER_UP, REDO, SPLIT, NEEDS_HUMAN = "resume", "tier_up", "redo", "split", "needs_human"
+# The steps a wave takes for a failed ticket: while one is owed, the ticket's work is still under way.
+WAVE_STEPS = (RESUME, TIER_UP, REDO, SPLIT)
+# The steps past the resume, which the retrospective counts as escalations.
+ESCALATIONS = (TIER_UP, REDO, SPLIT, NEEDS_HUMAN)
 
 # The status each ticket event leaves its ticket at (the transitions of Implementation Decisions 2).
 STATUS_AFTER = {
@@ -167,6 +177,18 @@ class Attempt:
         return RESULT
 
 
+@dataclass(frozen=True)
+class FailedVerdict:
+    """A ticket's verdict that failed, as the journal's `verdict` holds it (ticket 134): the attempt it judged, the
+    verdict's type and model, and what it found (the `findings` of the verdict schema, each a text, a locator, and a
+    severity)."""
+
+    attempt: int
+    verdict_type: Optional[str]
+    model: Optional[str]
+    findings: tuple = ()
+
+
 @dataclass
 class TicketView:
     """One ticket as the journal tells it: its status and its attempts, by number."""
@@ -175,7 +197,8 @@ class TicketView:
     status: Optional[str] = None
     attempts: dict = field(default_factory=dict)
     # The `next` of every `ticket_failed` since the ticket was last rerun: the steps of the escalation chain it was sent to
-    # (ticket 38). A step is `resume`, `tier_up`, `split`, or `needs_human`, never a rung of the rung ladder (decision 16).
+    # (ticket 38). A step is `resume`, `tier_up`, `redo`, `split`, or `needs_human` (`none` for a drawing past its resume),
+    # never a rung of the rung ladder (decision 16).
     steps: list = field(default_factory=list)
     # The `reason` of the last `ticket_failed`: the failure output the chain's resume is given.
     failure: Optional[str] = None
@@ -186,6 +209,9 @@ class TicketView:
     # Whether the last rerun was `--fresh` (ticket 128): the ticket launches at its own difficulty level, whatever the run
     # raised its kind to, since the failures that raised it may be ones no work was done in (a refused login before 128).
     fresh: bool = False
+    # The last of the ticket's verdicts that failed since it was last rerun, which a `redo` on the top rung is handed
+    # (ticket 134). None while none failed.
+    failed_verdict: Optional["FailedVerdict"] = None
 
     @property
     def step(self):
@@ -399,7 +425,7 @@ class View:
             self.journaled_decisions.add(event["session_id"])
         if identifier is not None and (name in STATUS_AFTER or name in (TICKET_SESSION, TICKET_RESULT)):
             self._ticket_event(self.tickets.setdefault(identifier, TicketView(identifier)), name, payload, event.get("ts"))
-        if name == TICKET_FAILED and identifier is not None and payload.get("next") != "resume":
+        if name == TICKET_FAILED and identifier is not None and payload.get("next") != RESUME:
             # An attempt has failed once its one resume is behind it: a failure the resume may still mend does not count.
             attempt = self.tickets[identifier]._named(payload)
             if attempt is not None and attempt.difficulty is not None and not attempt.fallback_from:
@@ -476,6 +502,11 @@ class View:
         elif name == VERDICT and identifier is not None:
             self.verdicts.setdefault(identifier, []).append(
                 {"verdict_type": payload.get("verdict_type"), "pass": payload.get("pass")})
+            known = self.tickets.get(identifier)
+            if known is not None and payload.get("pass") is False and payload.get("subject_kind") == "ticket":
+                # A ticket's verdict reads the attempt that was done (decision 11; ticket 129): its latest.
+                known.failed_verdict = FailedVerdict(known.attempt, payload.get("verdict_type"), payload.get("model"),
+                                                     tuple(payload.get("findings") or ()))
         elif name == SLOT_SESSION:
             self._slot_session(payload, event.get("ts"))
         elif name == FINDING and payload.get("id"):
@@ -522,10 +553,10 @@ class View:
             failed = ticket._named(payload)
             # A tier up counts rungs, not difficulty levels (decision 16): the next attempt starts one rung
             # above the rung the failed attempt ran on, whatever the ticket's level says.
-            if payload.get("next") == "tier_up" and failed is not None and failed.rung is not None:
+            if payload.get("next") == TIER_UP and failed is not None and failed.rung is not None:
                 ticket.rung_floor = max(ticket.rung_floor or 0, failed.rung + 1)
         elif name == TICKET_RERUN:
-            ticket.steps, ticket.failure, ticket.rung_floor = [], None, None
+            ticket.steps, ticket.failure, ticket.rung_floor, ticket.failed_verdict = [], None, None, None
             ticket.fresh = bool(payload.get("fresh"))
 
     def _control(self, payload, identifier):
