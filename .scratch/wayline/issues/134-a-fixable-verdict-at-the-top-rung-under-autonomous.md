@@ -10,12 +10,12 @@ On the toy's live run (ticket 122, `docs/verification/m8.md`), two code tickets 
 
 **Blocked by:** None - can start immediately. It edits the conductor's escalation step; 129 edits the wave, so the two should not run together.
 
-**Status:** ready-for-agent
+**Status:** done
 
 **GitHub:** [#341](https://github.com/Bernaljp/wayline/issues/341) (mirror; the local file is the source)
 
 **Milestone:** after M8 (v1.1.x). **Spec:** Implementation Decisions 5 (the escalation chain), 16 (the escalation chain by rung), 17 (the account; the stopping rule); ticket 68; ticket 122's live record.
 
-- [ ] A recorded journal of a top-rung ticket failing a verdict with a concrete blocker launches one fresh attempt carrying the findings before `needs_human`; covered by replay with the fake launcher.
-- [ ] The account names the objectives a `needs_human` ticket holds.
-- [ ] `python -m unittest` passes.
+- [x] A recorded journal of a top-rung ticket failing a verdict with a concrete blocker launches one fresh attempt carrying the findings before `needs_human`; covered by replay with the fake launcher.
+- [x] The account names the objectives a `needs_human` ticket holds.
+- [x] `python -m unittest` passes.

@@ -11,8 +11,9 @@ relaunches a run that its rule or a spent budget ended. Say "pause", "resume", o
 
 - **Decided for you**: each decision the decider or a conductor default made, not yet reviewed (`D1` onward), with
   the answer, the confidence, and a link to its rationale;
-- **Waiting on you**: decision tickets for you, tickets needing a person, proposed harness changes, important
-  references that did not resolve, a code repository still private at a paper order;
+- **Waiting on you**: decision tickets for you, tickets needing a person (each with the open objectives it holds, itself
+  or through the work waiting on it), proposed harness changes, important references that did not resolve, a code
+  repository still private at a paper order;
 - **Changed without asking you**: your passages a later passage replaced, and standing merges;
 - **Runs**: the latest run in full (its end and reason, each ticket's outcome and model, the run-end gates, drawings,
   hours, tokens per ticket), earlier runs one row each;
@@ -21,7 +22,9 @@ relaunches a run that its rule or a spent budget ended. Say "pause", "resume", o
 Say "let them stand" to the decisions made for you, or "undo D3, I want ..." to reverse one: a reversal is your own
 answer, human-only from then on, and never stops the run. The account is read-only.
 
-Each run ends with one end notice: the account's first paragraph and "N decided for you, M waiting on you".
+Each run ends with one end notice: the account's first paragraph and "N decided for you, M waiting on you". A run whose
+frontier emptied while a ticket needing a person holds an objective the stopping rule waits on says it ended waiting on
+you, and names the ticket and the objectives.
 
 ## What each autonomy does after setup
 
@@ -30,7 +33,9 @@ Each run ends with one end notice: the account's first paragraph and "N decided 
   your next conversation or the end notice.
 - `autonomous`: the decider answers every decision outside the human-only classes and the irreversible list; you get
   only the end notice and a notice when the login expires or the service refuses it. Your next conversation opens
-  with "Decided for you" and the recommendation to let them stand.
+  with "Decided for you" and the recommendation to let them stand. A ticket on the rung ladder's top rung whose verdict
+  named what to mend at a file and a line gets one fresh attempt on that rung, handed what the verdict found, before
+  it waits on you.
 
 The decider never changes the stopping rule or raises a budget, never sets the environment or the plotting library,
 and never makes the code repository public.
