@@ -12,6 +12,7 @@
     "split": {"type": ["string", "null"], "description": "the code repository's split commit at the tag"},
     "pushed": {"type": "boolean", "description": "whether the split and the tag reached the code repository's remote"},
     "push_problem": {"type": ["string", "null"], "description": "why nothing was tagged or pushed"},
+    "public_problem": {"type": ["string", "null"], "description": "why making the code repository public, the owner's word at setup, failed after the split and the tag were pushed; the step stays owed to the next wave (ticket 132)"},
     "committed": {"type": ["string", "null"], "description": "the commit on main carrying what the order rendered into code/, null when nothing changed"},
     "figures": {"type": "array", "items": {"type": "object", "required": ["drawing", "file", "figures", "findings", "missing"],
       "additionalProperties": false, "properties": {

@@ -407,7 +407,8 @@ def _order_batch_items(project, problems, events=None):
 
 def _code_repository(project, events, problems):
     """The code repository: its remote's link, its visibility, and the last push code made, from `harness.json` and the
-    journal's last `code_pushed`; `settled` is False until the setup question made a remote."""
+    journal's last `code_pushed`; `settled` is False until the code repository has a remote, and `pending` says the setup's
+    answer is recorded and its repository is created when `code/` first has something to publish (ticket 132)."""
     from wayline import code_repository
     try:
         record = code_repository.record(project)
@@ -416,7 +417,8 @@ def _code_repository(project, events, problems):
         record = {}
     remote = record.get("remote") or {}
     pushed = code_repository.last_push(project, events)
-    return {"settled": bool(remote), "repository": remote.get("repository"), "url": remote.get("url"),
+    return {"settled": bool(remote), "pending": not remote and bool(record.get("pending")),
+            "repository": remote.get("repository"), "url": remote.get("url"),
             "visibility": record.get("visibility"), "shape": record.get("shape"), "license": record.get("license"),
             "last_push": pushed}
 

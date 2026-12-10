@@ -2249,7 +2249,8 @@ def switch_command(args):
                     "with --stop-at or --cheap-at, set its pacing thresholds at any time; "
                     "with --stop-when, set its stopping rule; with --budget, set one of its budgets "
                     "(after setup, a changed rule or a raised budget is the owner's word alone); "
-                    "with --code-shape, --code-license, --code-remote, or --code-visibility, settle its code repository; "
+                    "with --code-shape, --code-license, --code-remote, --code-visibility, or --code-move, settle its code "
+                    "repository, and with --code-question print that question as code words it; "
                     "with --paper-decider or --paper-venue, set who orders its paper under autonomous and for which venue")
     parser.add_argument("path", nargs="?", help="the project to switch to")
     parser.add_argument("--autonomy", choices=list(AUTONOMY), help="the autonomy to set on the project, instead of switching")
@@ -2277,8 +2278,8 @@ def switch_command(args):
                              "gpu_hours=<hours>, or =none for no limit")
     # Setup's seventh and eighth answers, each part a flag of its own, so neither sends the intake's spec again (ticket 126).
     parser.add_argument("--code-shape", choices=["package", "reproducibility"],
-                        help="the code repository's shape, instead of switching: the setup's answer, which creates its private "
-                             "GitHub repository when it has no remote yet")
+                        help="the code repository's shape, instead of switching: the setup's answer; its private GitHub "
+                             "repository is created when code/ first has something to publish")
     parser.add_argument("--code-license", metavar="SPDX", help="the code repository's license, the inherited one by default")
     parser.add_argument("--code-remote", metavar="OWNER/NAME",
                         help="the owner's own GitHub repository for wayline to take over, instead of a new private one")
@@ -2286,6 +2287,12 @@ def switch_command(args):
                         help="public makes the code repository public: on the irreversible list, the owner's word only")
     parser.add_argument("--confirm-public", action="store_true",
                         help="with --code-remote, the owner's one confirmation that their own public repository may be taken over")
+    parser.add_argument("--code-move", action="store_true",
+                        help="with the code repository's answer, move the project's own code under code/ first, with every "
+                             "measure's command and the cut tickets' paths rewritten in the same step (ticket 132)")
+    parser.add_argument("--code-question", action="store_true",
+                        help="print setup's seventh question as code words it: what of the project's code lies outside code/ "
+                             "and the ways on; nothing is written")
     parser.add_argument("--paper-decider", choices=["yes", "no"],
                         help="under autonomous, whether the decider judges the paper order when the run's rule ends, instead of switching")
     parser.add_argument("--paper-venue", metavar="SLUG",
@@ -2296,7 +2303,8 @@ def switch_command(args):
     options, code = parse_args(parser, args)
     if options is None:
         return code
-    code_flags = (options.code_shape, options.code_license, options.code_remote, options.code_visibility, options.confirm_public or None)
+    code_flags = (options.code_shape, options.code_license, options.code_remote, options.code_visibility, options.confirm_public or None,
+                  options.code_move or None, options.code_question or None)
     paper_flags = (options.paper_decider, options.paper_venue)
     if any(value is not None for value in code_flags + paper_flags):
         others = (options.path, options.autonomy, options.fallback, options.ladder, options.environment, options.plotting,

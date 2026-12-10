@@ -920,6 +920,7 @@ class Conductor:
         self.readings = None
         # The tool runner the push of the code repository's split goes through (decision 17, seam 6); a test records it.
         self.code_run = run_tool
+        self.code_tools = None         # the `tools.json` `gh` is resolved through when the first push creates the remote (ticket 132)
         self.methods_run = run_tool    # the parsers of the rule from code to Methods (ticket 107); tests replay recordings
         self.methods_tools = None      # `tools.json` as the machine records it, unless a test hands one in
         # The embedding model the repeated-claims check at acceptance runs through (ticket 95); tests replay recordings.
@@ -1174,18 +1175,22 @@ class Conductor:
 
         What was pushed last is the latest `code_pushed` the view folded, so a restart pushes nothing a run before it
         already pushed, and the split walks only what `main` gained since. A push the network or a credential failed
-        is said and tried again by the next wave. A push the remote refused (its branch holds commits the split does
+        is said and tried again by the next wave, and so is a remote the setup's answer left pending that `gh` could not
+        create: the first push that has something to publish creates it (ticket 132). A push the remote refused (its branch holds commits the split does
         not descend from) is never forced: the owner is told once, and that split is not pushed again, since pushing
         it again cannot mend it; a later change to `code/` makes a new split, which is tried.
         """
         try:
             pushed = code_repository.push_if_changed(self.project, self.view.code_pushed, run=self.code_run,
-                                                     skip=self._code_rejected)
+                                                     skip=self._code_rejected, tools=self.code_tools)
         except code_repository.CodePushRejected as rejected:
             self._code_rejected = rejected.commit
             self.say("  the code repository refused the push: %s" % rejected)
             self.notify(CODE_PUSH_REJECTED, "%s: %s. Bring that branch into code/'s history, or answer the setup "
                         "question again with another remote." % (self.project.name, rejected), self.project)
+            return None
+        except code_repository.PublicStepFailed as failure:
+            self.say("  the code repository: %s" % failure)  # what was pushed stands; the public step stays owed (ticket 132)
             return None
         except code_repository.CodeRepositoryError as failure:
             self.say("  the code repository was not pushed: %s; the next wave tries again" % failure)
@@ -3820,7 +3825,7 @@ class Conductor:
         try:
             # Code's steps before the writer (ticket 119): the tag and its push, the stale results re-run at it (jobs polled
             # once a wave, so this waits across waves), the scripts behind the figures, the environment, the Methods check.
-            if not paper_code.step(self.project, order, run=self.code_run, methods_run=self.methods_run,
+            if not paper_code.step(self.project, order, run=self.code_run, tools=self.code_tools, methods_run=self.methods_run,
                                    methods_tools=self.methods_tools, policy=self.policy, harness_root=self.harness_root, say=self.say):
                 self._say_order(order, "waits for its re-runs at %s to end" % (paper_code.TAG % order["order"]))
                 self._tail()

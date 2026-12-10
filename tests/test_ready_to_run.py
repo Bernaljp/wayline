@@ -95,7 +95,7 @@ class SetupEndsReadyTest(ReadyCase):
         (handed / "pairs.csv").write_text("a,b\n1,2\n", encoding="utf-8")
         (handed / "intake.json").write_text(json.dumps({
             "intent": "Does the toy rank held-out pairs?", "data": [str(handed / "pairs.csv")], "autonomy": "autonomous",
-            "code_repository": {"shape": "package", "license": "MIT"},
+            "code_repository": {"shape": "package", "license": "MIT", "move": True},
             "paper_order": {"decider": True, "venue": None}}), encoding="utf-8")
 
         self.routed("intake", "--intent", "Does the toy rank held-out pairs?", "--autonomy", "checkpoints",

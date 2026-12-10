@@ -221,6 +221,12 @@ nothing is needed, say so in one line.
 
 ## Setup 7/10: the code repository
 
+Run `wayline switch --code-question --project .` first and ask what it prints: it writes nothing. When the project's
+own code lies outside `code/` (a package under `src/`, tests under `tests/`), it names what lies there and the two ways
+on, which are part of this one question: move it under `code/` now (the answer with `--code-move`, which rewrites every
+measure's command and the cut tickets' paths in the same step), or no code repository yet (record nothing, and say so
+in one line). An answer without `--code-move` is refused while the code lies outside, so never record one.
+
 Ask in one question the code repository's shape, remote, visibility, and license, with a recommendation each: its
 `shape` (`package`: the developed method and every model the work applies it to, callable from the package, a
 method with its own maintained package a pinned dependency; or `reproducibility`: scripts, helpers, and the
@@ -228,17 +234,20 @@ environment alone), its `license` (the inherited one by default), and its remote
 by default, or `remote: owner/name` when the owner says wayline may take over their own (`confirm_public: true`
 once, if it is public). It stays private until the owner says public, which is their word only and on the
 irreversible list: confirm it first. Record the answer with a flag for each part the owner gave; the first answer
-names the shape, and it creates the private repository:
+names the shape. Recording it creates nothing: the private repository is created when `code/` first has something to
+publish (the first wave that finds code there, or the paper order), so tell the owner that rather than that it exists:
 
 ```bash
 wayline switch --code-shape package --code-license MIT --project .
 ```
 
+With the code outside `code/` and the owner's word to move it, add `--code-move` to that same command.
 The owner's own repository is `--code-remote <owner/name>` (with `--confirm-public` on their word when it is public),
 and making it public, once confirmed, is `wayline switch --code-visibility public --project .`.
 
-When the answer makes the project keep `code/` and a cut ticket writes code outside it, send the graph back:
-`wayline plan revise "code tickets write under code/" --project .`, then `wayline plan --cut-only --project .`.
+The answer's last line says whether the cut graph goes back to the planner, by code's reading of the cut tickets'
+touch sets: never decide it yourself. When it names tickets, run what it says (`wayline plan revise "code tickets write
+under code/" --project .`, then `wayline plan --cut-only --project .`); when it says nothing to re-cut, the graph stands.
 
 ## Setup 8/10: the paper order
 

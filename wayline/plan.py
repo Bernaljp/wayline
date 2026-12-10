@@ -75,16 +75,16 @@ from wayline.ledger import (
     DECISION, DIFFICULTY_RAISED, FINDING, PROGRESS, STALL, TICKET_BLOCKED, TICKET_CANCELLED, TICKET_CREATED, TICKET_DONE, TICKET_FAILED,
     TICKET_NEEDS_HUMAN, Ledger, LedgerError, now_ts,
 )
-from wayline.project import ProjectError, find_project, journal_written_answers, policy_for, read_harness
+from wayline.project import ProjectError, find_project, human_only_classes_now, journal_written_answers, policy_for, read_harness
 from wayline.project import answer as answer_ticket
 from wayline.tickets import (
-    DECISION as DECISION_KIND, SATISFIED, TicketError, answer_section, build_graph, filename, next_id, read_ticket, read_tickets,
+    CODE_KIND, DECISION as DECISION_KIND, OUTSIDE_CODE, SATISFIED, TicketError, answer_section, build_graph, filename, next_id, read_ticket, read_tickets,
     refresh_graph, section, tickets_dir, touch_problem, write_ticket,
 )
 
 __all__ = [
     "PLANNER", "PLAN_SCHEMA", "PLAN_JSON", "KINDS", "RECUT", "PlanError", "Cut", "Prepared", "is_existing", "existing_id",
-    "ticket_body", "adds_public_api", "retry_steps", "touch_problem", "base_checkout", "criteria_at_base", "check_tickets",
+    "ticket_body", "adds_public_api", "code_layout_to_decider", "retry_steps", "touch_problem", "base_checkout", "criteria_at_base", "check_tickets",
     "check_graph", "superseded_by", "prepare", "check_plan", "read_all", "registry_text", "rubric_text", "journal_text", "graph_text",
     "plan_prompt", "cut_graph", "write_plan", "park_open", "read_plan", "graph_sha", "plan_state", "graph_sent_back", "confirm",
     "advance", "plan", "replan", "split", "render_report", "plan_command", "SPLIT_NOTE", "split_from",
@@ -1082,7 +1082,34 @@ def _ask(project, sha, tickets, opened, notify):
         context_pack=[SUBJECT, "research/plan.json"], notify=notify)["ticket"]
 
 
-def write_plan(project, ledger, record, index, cut, *, expected=None, autonomy=None, session=None, notify=None, then=None):
+def code_layout_to_decider(project, events):
+    """Whether a planner's code-layout decision goes to the decider rather than the owner: under `autonomous`, once
+    setup ended (ticket 132).
+
+    On the toy's live run a stall's re-cut, its code tickets refused by the touch-set rule, opened a human-only decision
+    ticket asking how the project's code gets under `code/`, which waited on the owner although setup had settled it.
+    Such a decision (`_code_layout`) opens for the decider, its origin marked (`decisions.code_layout_origin`) so the
+    decider takes it within its radius. Every other planner decision keeps the `human_only` the planner gave it: the
+    goal and the data, licensed software, `concern`, and the classes the project holds human-only stay the owner's.
+    """
+    from wayline import stopping  # the stopping module reads the objectives, which import the gates
+    return read_harness(project).get("autonomy") == AUTONOMOUS and stopping.after_setup(events)
+
+
+def _code_layout(item, pauses, graph, classes):
+    """Whether a planner's decision decides where code tickets write and nothing else: its question asks about `code/`, it
+    pauses a code ticket, and no class check (`decider.held_class`: the irreversible list, the goal, the data, licensed
+    software, a concern, and the project's human-only `classes`) finds anything in its question, recommendation,
+    options, evidence, or origin, whatever else they mention. Only asked of a cut whose plan the touch-set rule refused
+    outside `code/`."""
+    kinds = {fields["id"]: fields.get("kind") for fields in graph}
+    words = [item.get("question"), item.get("recommended"), item.get("origin"), *(item.get("options") or []), *(item.get("evidence") or [])]
+    return ("code/" in str(item.get("question") or "") and any(kinds.get(identifier) == CODE_KIND for identifier in pauses)
+            and decider.held_class(words, classes) is None)
+
+
+def write_plan(project, ledger, record, index, cut, *, expected=None, autonomy=None, session=None, notify=None, then=None,
+               layout_refused=False):
     """Write what a checked plan becomes, under the ledger's lock; returns what was written.
 
     The plan is resolved again here, against the project as it stands now: a first plan is refused when
@@ -1093,7 +1120,10 @@ def write_plan(project, ledger, record, index, cut, *, expected=None, autonomy=N
     librarian), a split's dependents re-pointed, the decision tickets opened, the record kept as
     `research/plan.json` (not for a split, which inherits the graph's confirmation), `graph.json`
     regenerated, and, under `checkpoints` or `autonomous`, the confirmation opened in this same locked
-    section, so no wave can find the new tickets without their gate. A cut for an amendment, like a split, asks
+    section, so no wave can find the new tickets without their gate. A code-layout decision
+    (`_code_layout`) of a plan the touch-set rule refused outside `code/` (`layout_refused`) opens for
+    the decider when `code_layout_to_decider` (ticket 132); every other decision keeps the
+    `human_only` the planner gave it. A cut for an amendment, like a split, asks
     nothing of the graph: `then(ledger, outcome)`, called in the same locked section, records it and opens the
     amendment's own confirmation (ticket 92).
     """
@@ -1125,11 +1155,16 @@ def write_plan(project, ledger, record, index, cut, *, expected=None, autonomy=N
         for identifier, fields in sorted(prepared.repointed.items()):
             write_ticket(ledger, fields, existing[identifier][1])
         opened = []
+        to_decider = layout_refused and code_layout_to_decider(project, ledger.read_events()[0])
+        held = human_only_classes_now(read_harness(project)) if to_decider else ()
         for position, (item, pauses, origin) in enumerate(prepared.decisions, 1):
+            asked = origin or "decision %d" % position
+            layout = to_decider and _code_layout(item, pauses, prepared.graph, held)
             report = decisions.open_decision(
                 project, item["question"], options=item.get("options") or (), recommended=item.get("recommended"),
-                evidence=item.get("evidence") or (), blocking=item["blocking"], human_only=bool(item.get("human_only")),
-                pauses=pauses, proposed_by=PLANNER, origin="plan %s: %s" % (_digest(record), origin or "decision %d" % position),
+                evidence=item.get("evidence") or (), blocking=item["blocking"], human_only=bool(item.get("human_only")) and not layout,
+                pauses=pauses, proposed_by=PLANNER,
+                origin=decisions.code_layout_origin(_digest(record), asked) if layout else "plan %s: %s" % (_digest(record), asked),
                 context_pack=["research/SPEC.md"], notify=notify)
             opened.append(report["ticket"])
         outcome = {"cut": cut.kind, "of": cut.of, "tickets": written, "decisions": opened, "superseded": list(prepared.superseded),
@@ -1326,12 +1361,16 @@ def cut_graph(project, cut, *, harness_root=HARNESS_ROOT, policy=None, fall_back
     say("cutting the graph (%s): the planner on %s at %s%s" % (cut.kind, session.model, session.effort,
                                                              " in place of fable" if session.fallback_from else ""))
 
+    refused = []  # the touch-set refusals outside `code/` the planner was returned, which a code-layout ask answers (ticket 132)
+
     def checker(returned):
-        return check_plan(returned, project, existing, index, cut, timeout_s=policy.get("acceptance_timeout_s"))
+        failures, prepared = check_plan(returned, project, existing, index, cut, timeout_s=policy.get("acceptance_timeout_s"))
+        refused.extend(failure for failure in failures if OUTSIDE_CODE in failure)
+        return failures, prepared
 
     returned, _ = session.plan(prompt, checker)
     outcome = write_plan(project, ledger, returned, index, cut, expected=superseded, autonomy=harness.get("autonomy"),
-                         session=session.session_id, notify=notify, then=then)
+                         session=session.session_id, notify=notify, then=then, layout_refused=bool(refused))
     outcome.update(model=session.model, fallback_from=session.fallback_from, session_id=session.session_id)
     say("  wrote %d ticket(s)%s%s%s" % (len(outcome["tickets"]),
                                         " and %d decision ticket(s)" % len(outcome["decisions"]) if outcome["decisions"] else "",

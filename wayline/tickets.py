@@ -30,7 +30,8 @@ __all__ = [
     "snapshot", "attempts_from_events", "build_graph", "read_graph", "refresh_graph", "answered_graph", "answers_applied",
     "answered_entry", "frontier", "holds", "open_decisions", "is_open_decision", "paused_by", "by_status", "empty_graph", "tickets_dir",
     "with_result", "with_result_note", "result_notes", "ANSWER_HEADING", "SUPERSEDED_ANSWER_HEADING", "section", "answer_section", "with_answer", "retire_answer",
-    "touch_problem", "touches_problems", "keeps_code", "CODE_KIND", "CODE_DIR",
+    "touch_problem", "touches_problems", "keeps_code", "CODE_KIND", "CODE_DIR", "OUTSIDE_CODE", "STILL_TO_RUN", "move_paths",
+    "code_tickets_outside",
 ]
 
 RESEARCH = "research"
@@ -65,6 +66,11 @@ DOCS_BUILD = "wayline docs build"
 # The kind whose touch set goes under `code/`, the folder the code repository is cut from (decision 17).
 CODE_KIND = "code"
 CODE_DIR = "code"
+# The words a code ticket's touch-set refusal outside `code/` opens with, which the planner's cut reads back (ticket 132).
+OUTSIDE_CODE = "is not under code/"
+# The tickets a move of the project's code under `code/` rewrites, and the ones a refused touch set sends back to the
+# planner: those that may still run (ticket 132). A done ticket is history; a parked one waits on a later cut.
+STILL_TO_RUN = ("open", "blocked", "failed")
 # A criterion that already runs the build, however it is spelled (`--offline`, after a `cd`), is not doubled.
 _RUNS_DOCS_BUILD = re.compile(r"(?:^|[\s;&|(/])wayline\s+docs\s+build\b")
 
@@ -186,15 +192,19 @@ def touch_problem(touch, project, kind=None):
     if parts[0] == RESEARCH:
         return "is under research/, which the ledger alone writes"
     if kind == CODE_KIND and parts[0] != CODE_DIR and keeps_code(project):
-        return "is not under code/, where everything the code repository publishes lives"
+        # Said so that the planner cuts within the rule (ticket 132): on the toy's live run a refused re-cut became a
+        # human-only ask of how the project's code gets under code/, a question setup settles, never a run.
+        return ("%s, where everything the code repository publishes lives: cut it as `%s/%s`; where the project's code "
+                "lies was settled at setup, so it is not a question for a decision ticket" % (OUTSIDE_CODE, CODE_DIR, "/".join(parts)))
     return None
 
 
 def keeps_code(project):
     """Whether the project keeps a code repository: `code/` exists, or `harness.json` records the setup question's answer.
 
-    Intake's absorption makes `code/`, and setup's code repository question writes `code_repository`, so every project
-    set up on v1.1.0 keeps one by the time the planner cuts a ticket; a layout older than `code/` keeps its own paths.
+    Intake's absorption makes `code/`, and setup's code repository question writes `code_repository`; a project whose
+    owner answered "no code repository yet" keeps its own paths. An answer for a project whose code lay outside `code/`
+    moved it there first (ticket 132), so a project keeping a code repository has its code under `code/`.
     """
     root = Path(project)
     if (root / CODE_DIR).is_dir():
@@ -204,6 +214,42 @@ def keeps_code(project):
     except (OSError, ValueError):
         return False
     return isinstance(harness, dict) and bool(harness.get("code_repository"))
+
+
+def move_paths(project, moved_path, moved_command, write=True):
+    """Rewrite the tickets still to run (`STILL_TO_RUN`, decision tickets aside) to the paths a move of the project's code
+    under `code/` gave them (ticket 132): each touch set entry and context pack entry through `moved_path(path)`, each
+    machine criterion through `moved_command(command)`. Returns the ids it changed, sorted; `write=False` changes
+    nothing and says which it would. The counterpart of `objectives.move_commands` in the same step."""
+    ledger = Ledger(project)
+    changed = []
+    with ledger.lock():
+        for fields in read_tickets(project):
+            if fields.get("kind") == DECISION or fields.get("status") not in STILL_TO_RUN:
+                continue
+            moved = dict(fields)  # only the fields the ticket holds: an absent one is never added
+            for key in ("touches", "context_pack"):
+                if fields.get(key):
+                    moved[key] = [moved_path(entry) for entry in fields[key]]
+            if (fields.get("acceptance") or {}).get("machine"):
+                moved["acceptance"] = dict(fields["acceptance"], machine=[moved_command(command) for command in fields["acceptance"]["machine"]])
+            if moved == fields:
+                continue
+            changed.append(fields["id"])
+            if write:
+                write_ticket(ledger, moved, read_ticket(tickets_dir(project) / filename(fields))[1])
+        if write and changed:
+            refresh_graph(project, ledger=ledger, force=True)
+    return sorted(changed)
+
+
+def code_tickets_outside(project):
+    """The code tickets still to run whose touch set the rule refuses now (writing outside `code/` in a project keeping a
+    code repository): the cut graph goes back to the planner when this is not empty. Code's reading, never the
+    session's (ticket 132)."""
+    return sorted(fields["id"] for fields in read_tickets(project)
+                  if fields.get("kind") == CODE_KIND and fields.get("status") in STILL_TO_RUN
+                  and touches_problems(fields.get("touches"), project, CODE_KIND))
 
 
 def touches_problems(touches, project, kind=None):

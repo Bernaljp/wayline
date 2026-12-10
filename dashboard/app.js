@@ -3098,7 +3098,10 @@ function remoteLink(repository) {
 function renderRepository(repository, project) {
   const body = document.getElementById('paper-repository-body');
   if (!repository.settled) {
-    replace(body, [emptyState('no code repository yet: one setup question settles its shape, its remote, its visibility, and its license')]);
+    // A recorded answer whose private repository waits for code/ to have something to publish (ticket 132).
+    replace(body, [emptyState(repository.pending
+      ? `a ${repository.shape} repository, recorded: its private GitHub repository is created when code/ first has something to publish`
+      : 'no code repository yet: one setup question settles its shape, its remote, its visibility, and its license')]);
     return;
   }
   const pushed = repository.last_push;

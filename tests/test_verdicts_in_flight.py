@@ -160,7 +160,8 @@ class OffTheWavesPathTest(InFlightCase):
         third = made.wave()
         self.assertEqual(sorted(third.accepted), [2, 3])
         self.assertEqual(self.accepted(), [2, 3])
-        self.assertEqual([(item["subject"], item["step"]) for item in self.slot_events("launched")],
+        # Tickets 2 and 3 finish in one wave, and their verdicts queue in the order their results are read, either first.
+        self.assertEqual(sorted((item["subject"], item["step"]) for item in self.slot_events("launched")),
                          [("2", "quality"), ("3", "quality")])
         self.assertEqual(sorted(item["subject"] for item in self.slot_events("ended")), ["2", "3"])
 

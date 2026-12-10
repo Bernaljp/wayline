@@ -68,7 +68,8 @@ class PlannerCodeTicketTest(unittest.TestCase):
 
     def test_a_code_ticket_outside_code_is_refused(self):
         self.assertEqual(tickets.touch_problem("src/toy/model.py", self.project, kind="code"),
-                         "is not under code/, where everything the code repository publishes lives")
+                         "is not under code/, where everything the code repository publishes lives: cut it as `code/src/toy/model.py`; "
+                         "where the project's code lies was settled at setup, so it is not a question for a decision ticket")
         self.assertIsNone(tickets.touch_problem("code/src/toy/model.py", self.project, kind="code"))
         self.assertIsNone(tickets.touch_problem("code", self.project, kind="code"))
         self.assertIsNone(tickets.touch_problem("./code/tests/", self.project, kind="code"))
@@ -93,5 +94,6 @@ class PlannerCodeTicketTest(unittest.TestCase):
                   "context_pack": ["research/INTAKE.md"], "proposed_by": "planner", "demo": "the tests pass"}
         failures = plan.check_tickets([(fields, "")], [fields], self.project, base=False)
         self.assertIn("ticket 3: the touch set entry `phaselock.py` is not under code/, where everything the code "
-                      "repository publishes lives", failures)
-        self.assertFalse([failure for failure in failures if "code/phaselock.py" in failure])
+                      "repository publishes lives: cut it as `code/phaselock.py`; where the project's code lies was settled at "
+                      "setup, so it is not a question for a decision ticket", failures)
+        self.assertFalse([failure for failure in failures if "entry `code/phaselock.py`" in failure])
