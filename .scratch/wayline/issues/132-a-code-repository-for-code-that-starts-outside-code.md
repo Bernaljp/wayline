@@ -26,4 +26,4 @@ What to build:
 - [x] Over a temporary project with `src/` and a measure naming it, Setup 7's package answer moves the code under `code/` by a verb, rewrites the measure's command, and leaves every cut code ticket accepted by the touch-set check.
 - [x] Recording a code repository creates no remote; the first publish does.
 - [x] A re-cut under `autonomous` with a code repository opens no human-only decision ticket; covered by replay.
-- [ ] `python -m unittest` passes.
+- [x] `python -m unittest` passes.
