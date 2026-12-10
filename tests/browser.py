@@ -14,6 +14,7 @@ Chrome on `PATH` (GitHub's Ubuntu runners carry `google-chrome`).
 import fcntl
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -22,6 +23,8 @@ import time
 from pathlib import Path
 
 DEADLINE_S = 30
+# What Chromium answers an evaluation whose page navigated away while it ran: the page, and the promise with it, is gone.
+NAVIGATED = re.compile(r"Inspected target navigated or closed|Execution context was destroyed|Cannot find context with specified id")
 
 # The keys the tests press: `key` to its physical `code` and Windows virtual key code, which is what
 # makes Chromium treat a dispatched Escape as a close request rather than as a bare event.
@@ -111,7 +114,7 @@ class Browser:
                         self.events.append(message)
                     self._lock.notify_all()
 
-    def send(self, method, params=None, session=None):
+    def send(self, method, params=None, session=None, wait_s=DEADLINE_S):
         with self._lock:
             self._next += 1
             number = self._next
@@ -119,14 +122,14 @@ class Browser:
         if session:
             message["sessionId"] = session
         os.write(self._to_browser, json.dumps(message).encode("utf-8") + b"\0")
-        deadline = time.monotonic() + DEADLINE_S
+        deadline = time.monotonic() + wait_s
         with self._lock:
             while number not in self._replies:
                 if None in self._replies:
                     raise BrowserError("the browser closed its pipe during %s" % method)
                 left = deadline - time.monotonic()
                 if left <= 0:
-                    raise BrowserError("no answer to %s in %ss" % (method, DEADLINE_S))
+                    raise BrowserError("no answer to %s in %ss" % (method, wait_s))
                 self._lock.wait(left)
             reply = self._replies.pop(number)
         if "error" in reply:
@@ -166,8 +169,8 @@ class Page:
         for domain in ("Page.enable", "Runtime.enable", "Network.enable"):
             self.send(domain)
 
-    def send(self, method, params=None):
-        return self.browser.send(method, params, self.session)
+    def send(self, method, params=None, wait_s=DEADLINE_S):
+        return self.browser.send(method, params, self.session, wait_s)
 
     def _mine(self):
         return [event for event in list(self.browser.events) if event.get("sessionId") == self.session]
@@ -176,9 +179,9 @@ class Page:
         self.send("Page.navigate", {"url": url})
         self.wait_for("document.readyState === 'complete' && location.href !== 'about:blank'")
 
-    def evaluate(self, expression):
+    def evaluate(self, expression, wait_s=DEADLINE_S):
         """The value of `expression` (awaited if it is a promise), or BrowserError if it threw."""
-        result = self.send("Runtime.evaluate", {"expression": expression, "awaitPromise": True, "returnByValue": True})
+        result = self.send("Runtime.evaluate", {"expression": expression, "awaitPromise": True, "returnByValue": True}, wait_s)
         if "exceptionDetails" in result:
             details = result["exceptionDetails"]
             text = details.get("exception", {}).get("description") or details.get("text")
@@ -189,18 +192,30 @@ class Page:
         """Wait inside the page until `condition` holds, checking it each time the page's event loop turns.
 
         The test waits on the page under test, never on a sleep of its own: one evaluation, whose promise
-        the page settles as soon as the condition is true, or once `timeout` seconds have passed.
+        the page settles as soon as the condition is true, or once `timeout` seconds have passed. The call that
+        carries it waits longer than the page does, so a slow page reads as the condition still false. A page that
+        navigates while the promise is pending (a reload, a link) takes the promise with it: the wait starts again
+        on the new page, within the same `timeout`.
         """
-        held = self.evaluate("""new Promise((settle) => {
-          const until = performance.now() + %d;
-          const check = () => {
-            let value = false;
-            try { value = Boolean(%s); } catch (failure) { /* not drawn yet */ }
-            if (value || performance.now() > until) settle(value);
-            else setTimeout(check, 10);
-          };
-          check();
-        })""" % (timeout * 1000, condition))
+        until = time.monotonic() + timeout
+        while True:
+            left = max(until - time.monotonic(), 0.1)
+            try:
+                held = self.evaluate("""new Promise((settle) => {
+                  const until = performance.now() + %d;
+                  const check = () => {
+                    let value = false;
+                    try { value = Boolean(%s); } catch (failure) { /* not drawn yet */ }
+                    if (value || performance.now() > until) settle(value);
+                    else setTimeout(check, 10);
+                  };
+                  check();
+                })""" % (left * 1000, condition), wait_s=left + DEADLINE_S)
+                break
+            except BrowserError as failure:
+                if not NAVIGATED.search(str(failure)) or time.monotonic() >= until:
+                    raise
+                time.sleep(0.05)
         if not held:
             raise BrowserError("still false after %ss: %s" % (timeout, condition))
 
