@@ -1,9 +1,10 @@
 """Drawings and plots: each changed result explored in every useful plot at rest points (Implementation Decision 17; ticket 100).
 
 **When a result is drawn.** Code creates one ticket of the kind `drawing` per result (`open_drawings`); the planner
-never writes one (the plan schema's kinds leave it out). Results are drawn at rest points only (`RESTS`): at a run
-end, before a checkpoint pause under `checkpoints` (a run coming to rest on a decision ticket the owner answers), and
-on the owner's word ("draw R4 again", `draw_again`), and at a paper order before the paper is composed (`ORDER`, ticket 115). At a run end or a checkpoint only the results changed since
+never writes one (the plan schema's kinds leave it out), and no cut of the graph re-cuts, splits, or waits on one
+(`is_drawing`): a drawing ticket whose plotter reports a block fails by the drawings' rules (ticket 136). Results are
+drawn at rest points only (`RESTS`): at a run end, before a checkpoint pause under `checkpoints` (a run coming to rest
+on a decision ticket the owner answers), and on the owner's word ("draw R4 again", `draw_again`), and at a paper order before the paper is composed (`ORDER`, ticket 115). At a run end or a checkpoint only the results changed since
 their last drawing are drawn (`due`), and only those holding at least one finding from the project's own evidence
 (`own_evidence`): a finding that cites a run's artifact. The stopping rule's results go first. What "changed" means is
 read from the records: a result whose current findings, leaving out the findings a drawing itself filed, are the ones
@@ -51,7 +52,7 @@ from wayline import sections, tickets
 from wayline.ledger import DRAWING, TICKET_CREATED, ledger_for, now_ts
 
 __all__ = [
-    "KIND", "ROLE", "RUN_END", "CHECKPOINT", "OWNER", "ORDER", "RESTS", "PLOTS_JSON", "DRAWINGS_DIR", "DRAFT", "DRAWING_CHECK", "TOOLS_PYTHON",
+    "KIND", "is_drawing", "ROLE", "RUN_END", "CHECKPOINT", "OWNER", "ORDER", "RESTS", "PLOTS_JSON", "DRAWINGS_DIR", "DRAFT", "BLOCKED", "DRAWING_CHECK", "TOOLS_PYTHON",
     "DrawingError", "PlotterTier", "Limits", "Checked", "own_evidence", "signature", "read_records", "due", "undrawn", "tier", "limits",
     "plot_marks", "read_plots", "last_accepted", "drawing_of", "result_heading", "brief", "earlier_figures", "check", "accept",
     "fail", "record_path", "directory", "library_of", "library_of_record", "draw_again", "open_drawings", "follow_merge", "accepted_records", "under_way", "plot_order", "drawing_name",
@@ -60,13 +61,18 @@ __all__ = [
 RECORD_SCHEMA = "drawing"
 PLOTS_SCHEMA = "plots"
 
-KIND = "drawing"
+KIND = tickets.DRAWING
 ROLE = "plotter"
 RUN_END, CHECKPOINT, OWNER, ORDER = "run_end", "checkpoint", "owner", "order"
 RESTS = (RUN_END, CHECKPOINT, OWNER, ORDER)  # ORDER: the paper order's rest point draws every changed result first (ticket 115)
 PLOTS_JSON = "plots.json"
 DRAWINGS_DIR = "drawings"  # research/drawings/R<n>-<v>.json, and the drawing ticket's own directory in its worktree
 DRAFT = "drawing.json"
+# The failure of a drawing ticket whose plotter wrote outside its touch set or reported a block (ticket 136): what its one
+# resume is told, decision 17's rule, so it does not block again; `%s` is what it did, then the path.
+BLOCKED = ("the plotter %s %s. A drawing is read-only on the research: it writes only into its own drawing directory, and "
+           "data it lacks is an open question in its synthesis, never a block. Draw what the data allows, list what is "
+           "missing under open_questions, and return done")
 
 OPEN, ACCEPTED, FAILED = "open", "accepted", "failed"
 _RECORD = re.compile(r"^(R[1-9][0-9]*)-([1-9][0-9]*)\.json$")
@@ -95,6 +101,12 @@ def own_evidence(finding, manifested):
 def _manifested(project):
     from wayline.provenance import manifest_paths, read_manifest
     return set(manifest_paths(read_manifest(project)))
+
+
+def is_drawing(fields):
+    """Whether a ticket is a drawing ticket, which code alone opens at a rest point and owns: the planner never writes, re-cuts,
+    splits, or waits on one (decision 17; tickets 100 and 136)."""
+    return (fields or {}).get("kind") == KIND
 
 
 def _drawing_tickets(project):

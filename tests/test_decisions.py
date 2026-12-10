@@ -409,10 +409,19 @@ class OpenDecisionTest(BranchCase):
         self.assertEqual((self.ticket(1)["blocked_by"], self.ticket(4)["blocked_by"]), ([], [1]))
 
     def test_blocking_all_pauses_every_other_ticket(self):
-        self.open(blocking="all", human_only=True)
+        self.open(blocking="all", human_only=True, proposed_by="human")
         graph, _ = tickets.refresh_graph(self.project, write=False)
         self.assertEqual([entry["id"] for entry in tickets.frontier(graph)], [2, 6])
         self.assertIn("(human only) asks: Which split is held out? It pauses every other ticket.", self.notified[0][2])
+        self.assertIn("- blocking: `all`, so no other ticket launches until it is answered\n", self.body(6))
+
+    def test_the_planner_s_blocking_all_decision_says_it_spares_the_drawing_tickets(self):
+        """Ticket 136: no decision the planner writes or a cut opens holds a drawing ticket, and its text says so."""
+        self.open(blocking="all", human_only=True, proposed_by="planner")
+        self.assertIn("(human only) asks: Which split is held out? It pauses every other ticket but the drawing tickets code "
+                      "opened at a rest point.", self.notified[0][2])
+        self.assertIn("- blocking: `all`, so no other ticket launches until it is answered, except the drawing tickets code "
+                      "opened at a rest point\n", self.body(6))
 
     def test_what_it_refuses_writes_nothing(self):
         refusals = ((dict(question="  "), "needs a question"), (dict(blocking="some"), "subgraph, all, or null"),
