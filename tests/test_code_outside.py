@@ -176,6 +176,26 @@ class ThePackageAnswerMovesTheCodeTest(OutsideCase):
         self.assertEqual(moved["paths"], ["pyproject.toml", "src", "tests"])
         self.assertEqual((moved["objectives"], moved["tickets"]), (["O1"], [2, 3]))
 
+    def test_a_ticket_with_no_context_pack_gains_none_and_is_counted_only_for_a_moved_path(self):
+        """Review of ticket 132: `tickets.move_paths` adds no field a ticket lacks, and counts only a changed path."""
+        bare = {"id": 6, "title": "A ticket with no context pack", "kind": "analysis", "difficulty": 2, "status": "open",
+                "blocked_by": [], "touches": ["reports/e2.md"], "role": "analyst", "acceptance": {"machine": ["test -f reports/e2.md"]},
+                "proposed_by": "planner"}
+        moving = dict(bare, id=7, title="A code ticket with no context pack", kind="code", role="coder", touches=["src/toy/new.py"],
+                      acceptance={"machine": ["test -f src/toy/new.py"]})
+        write_ticket(Ledger(self.project), bare)
+        write_ticket(Ledger(self.project), moving)
+        with self.assertRaises(code_repository.OutsideCode) as caught:
+            self.switch(shape="package")
+        self.assertEqual(caught.exception.tickets, [2, 3, 7])
+        self.switch(shape="package", move=True)
+        control, = self.controls()
+        self.assertEqual(control["args"]["moved"]["tickets"], [2, 3, 7])
+        held = {fields["id"]: fields for fields in read_tickets(self.project)}
+        self.assertNotIn("context_pack", held[6])
+        self.assertNotIn("context_pack", held[7])
+        self.assertEqual(held[7]["touches"], ["code/src/toy/new.py"])
+
     def test_a_move_with_nothing_outside_journals_no_move(self):
         self.drop_the_package()
         self.switch(shape="package", move=True)
@@ -315,6 +335,20 @@ class TheRemoteWaitsForTheFirstPublishTest(OutsideCase):
         self.assertEqual(record["visibility"], "public")
         self.assertNotIn("pending", record)
 
+    def test_a_later_private_cancels_a_public_step_still_owed_after_the_remote_exists(self):
+        """Review of ticket 132: the owner's latest word wins, so private drops an owed public once the remote exists too."""
+        self.switch(shape="package", visibility="public", move=True)
+        self.run.gh[("repo", "edit")] = ToolOutput(1, b"", b"HTTP 502")
+        with self.assertRaises(CodeRepositoryError):
+            self.publish()
+        self.assertTrue(read_harness(self.project)["code_repository"]["remote"])
+        record = self.switch(visibility="private")
+        self.assertNotIn("pending", record)
+        self.run.gh[("repo", "edit")] = ToolOutput(0, b"", b"")
+        record = self.publish()
+        self.assertEqual(len(self.run.ran("repo", "edit")), 1, "the failed attempt alone; nothing more was made public")
+        self.assertEqual(record["visibility"], "private")
+
     def test_a_later_flag_keeps_the_owners_public_word_on_a_pending_remote(self):
         """Review of ticket 132: a license alone neither drops `pending.public` nor renames the repository to come."""
         self.switch(shape="package", visibility="public", move=True)
@@ -423,6 +457,32 @@ class AReCutUnderAutonomousAsksNobodyTest(PlanCase):
         asked = self.asked(report)
         self.assertTrue(asked["human_only"])
         self.assertFalse(decisions.is_code_layout(asked["origin"]))
+
+    def test_a_data_ask_that_mentions_code_stays_the_owners(self):
+        """Review of ticket 132: the code-layout ask is known by what it decides, never by `code/` in its evidence."""
+        data = {"question": "Should E1 switch to the second synthetic dataset?", "options": ["yes", "no"],
+                "evidence": ["code/toy/features.py reads the first dataset"]}
+        report = self.replan(self.recut("toy"), self.recut("code/toy", ask=data))
+        asked = self.asked(report)
+        self.assertTrue(asked["human_only"])
+        self.assertFalse(decisions.is_code_layout(asked["origin"]))
+
+    def test_a_layout_ask_that_also_decides_the_data_stays_the_owners(self):
+        ask = dict(self.LAYOUT, options=["move toy/ under code/ and switch to a new dataset", "keep the old layout"])
+        report = self.replan(self.recut("toy"), self.recut("code/toy", ask=ask))
+        self.assertTrue(self.asked(report)["human_only"])
+
+    def test_the_deciders_skip_holds_only_for_a_subject_no_class_check_finds(self):
+        """Even a ticket carrying the code-layout origin is refused on the session's human-only reading when the
+        question, the evidence, or the answer falls in a held class."""
+        returned = {"answer": "yes", "human_only": True, "reversible": True, "rationale": "the data is the owner's"}
+        held = decider.Subject(kind="ticket", key="9", question="Should E1 switch to the second synthetic dataset?",
+                               evidence=["code/toy/features.py reads the first dataset"], within_radius=True)
+        self.assertIsNotNone(decider.refusal(held, returned))
+        clean = decider.Subject(kind="ticket", key="9", question=self.LAYOUT["question"], options=self.LAYOUT["options"],
+                                evidence=["the touch-set check"], within_radius=True)
+        self.assertIsNone(decider.refusal(clean, dict(returned, answer="move toy/ under code/")))
+        self.assertIsNotNone(decider.refusal(clean, dict(returned, answer="move toy/ under code/ and drop the held-out split")))
 
     def test_the_code_layout_ask_stays_the_owners_under_checkpoints(self):
         projects.set_autonomy(self.project, "checkpoints")

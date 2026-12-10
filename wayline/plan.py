@@ -72,7 +72,7 @@ from wayline.ledger import (
     DECISION, DIFFICULTY_RAISED, FINDING, PROGRESS, STALL, TICKET_BLOCKED, TICKET_CANCELLED, TICKET_CREATED, TICKET_DONE, TICKET_FAILED,
     TICKET_NEEDS_HUMAN, Ledger, LedgerError, now_ts,
 )
-from wayline.project import ProjectError, find_project, journal_written_answers, policy_for, read_harness
+from wayline.project import ProjectError, find_project, human_only_classes_now, journal_written_answers, policy_for, read_harness
 from wayline.project import answer as answer_ticket
 from wayline.tickets import (
     CODE_KIND, DECISION as DECISION_KIND, OUTSIDE_CODE, SATISFIED, TicketError, answer_section, build_graph, filename, next_id, read_ticket, read_tickets,
@@ -1069,13 +1069,16 @@ def code_layout_to_decider(project, events):
     return read_harness(project).get("autonomy") == AUTONOMOUS and stopping.after_setup(events)
 
 
-def _code_layout(item, pauses, graph):
-    """Whether a planner's decision is about where code tickets write: it pauses a code ticket, and its question, options,
-    evidence, or origin name `code/`. Only asked of a cut whose plan the touch-set rule refused outside `code/`."""
+def _code_layout(item, pauses, graph, classes):
+    """Whether a planner's decision decides where code tickets write and nothing else: its question asks about `code/`, it
+    pauses a code ticket, and no class check (`decider.held_class`: the irreversible list, the goal, the data, licensed
+    software, a concern, and the project's human-only `classes`) finds anything in its question, recommendation,
+    options, evidence, or origin, whatever else they mention. Only asked of a cut whose plan the touch-set rule refused
+    outside `code/`."""
     kinds = {fields["id"]: fields.get("kind") for fields in graph}
-    text = " ".join([str(item.get("question") or ""), str(item.get("origin") or "")]
-                    + [str(entry) for entry in (item.get("options") or []) + (item.get("evidence") or [])])
-    return any(kinds.get(identifier) == CODE_KIND for identifier in pauses) and "code/" in text
+    words = [item.get("question"), item.get("recommended"), item.get("origin"), *(item.get("options") or []), *(item.get("evidence") or [])]
+    return ("code/" in str(item.get("question") or "") and any(kinds.get(identifier) == CODE_KIND for identifier in pauses)
+            and decider.held_class(words, classes) is None)
 
 
 def write_plan(project, ledger, record, index, cut, *, expected=None, autonomy=None, session=None, notify=None, then=None,
@@ -1090,9 +1093,10 @@ def write_plan(project, ledger, record, index, cut, *, expected=None, autonomy=N
     librarian), a split's dependents re-pointed, the decision tickets opened, the record kept as
     `research/plan.json` (not for a split, which inherits the graph's confirmation), `graph.json`
     regenerated, and, under `checkpoints` or `autonomous`, the confirmation opened in this same locked
-    section, so no wave can find the new tickets without their gate. A code-layout decision (`_code_layout`) of a
-    plan the touch-set rule refused outside `code/` (`layout_refused`) opens for the decider when
-    `code_layout_to_decider` (ticket 132); every other decision keeps the `human_only` the planner gave it. A cut for an amendment, like a split, asks
+    section, so no wave can find the new tickets without their gate. A code-layout decision
+    (`_code_layout`) of a plan the touch-set rule refused outside `code/` (`layout_refused`) opens for
+    the decider when `code_layout_to_decider` (ticket 132); every other decision keeps the
+    `human_only` the planner gave it. A cut for an amendment, like a split, asks
     nothing of the graph: `then(ledger, outcome)`, called in the same locked section, records it and opens the
     amendment's own confirmation (ticket 92).
     """
@@ -1125,9 +1129,10 @@ def write_plan(project, ledger, record, index, cut, *, expected=None, autonomy=N
             write_ticket(ledger, fields, existing[identifier][1])
         opened = []
         to_decider = layout_refused and code_layout_to_decider(project, ledger.read_events()[0])
+        held = human_only_classes_now(read_harness(project)) if to_decider else ()
         for position, (item, pauses, origin) in enumerate(prepared.decisions, 1):
             asked = origin or "decision %d" % position
-            layout = to_decider and _code_layout(item, pauses, prepared.graph)
+            layout = to_decider and _code_layout(item, pauses, prepared.graph, held)
             report = decisions.open_decision(
                 project, item["question"], options=item.get("options") or (), recommended=item.get("recommended"),
                 evidence=item.get("evidence") or (), blocking=item["blocking"], human_only=bool(item.get("human_only")) and not layout,

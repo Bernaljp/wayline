@@ -396,6 +396,11 @@ def _prepare_and_tag(project, book, order, record, run, push_url, say, tools=Non
                 record["push_problem"] = "the code repository has no remote yet (setup's seventh question asks for one): the tag is local"
             else:
                 record["pushed"] = True
+        except code_repository.PublicStepFailed as failure:
+            # The split and the tag were pushed before it: the push stands, and the public step stays owed to the next wave.
+            record["pushed"] = True
+            record["public_problem"] = _one_line(failure)
+            say("  paper order %d: pushed with %s, but %s" % (number, tag, failure))
         except code_repository.CodeRepositoryError as failure:
             record["push_problem"] = _one_line(failure)
             say("  paper order %d: the code repository was not pushed with %s: %s" % (number, tag, failure))

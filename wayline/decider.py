@@ -56,7 +56,7 @@ from wayline.tickets import DECISION as DECISION_KIND, TicketError, read_tickets
 
 __all__ = [
     "DECIDER", "DECISION_SCHEMA", "IRREVERSIBLE", "DeciderError", "Subject", "Outcome", "decider_tier", "decides_on_fable",
-    "irreversible_class", "chosen_option", "refusal", "records_text", "decider_prompt", "take_decision", "decide_question",
+    "irreversible_class", "held_class", "chosen_option", "refusal", "records_text", "decider_prompt", "take_decision", "decide_question",
     "decide_ticket", "decide_proposal", "proposal_origin", "VENUE_ANSWER", "venue_of", "decide_venue", "reconsidered", "decide_rest", "render_decided",
     "FRONTIER_SUBJECT", "frontier_answers", "decide_frontier",
 ]
@@ -171,6 +171,40 @@ IRREVERSIBLE = (
 )
 _PATTERNS = tuple((name, re.compile(pattern, re.IGNORECASE)) for name, pattern in IRREVERSIBLE)
 
+# The words a decision of a class the owner holds carries (ticket 132): the goal and the data, which are always the
+# owner's (decision 17), a concern, licensed software, and the rung ladder; a class the project names with no entry here
+# is read by its own name.
+_HELD_WORDS = {
+    OBJECTIVE_CLASS: r"objectives?|goals?|measures?|metrics?|targets?",
+    "data": r"data|datasets?|splits?|held[- ]out|hold[- ]out",
+    "concern": r"concerns?",
+    "licensed software": r"licen[cs]ed|licen[cs]es?|matlab",
+    "ladder": r"ladders?|rungs?",
+}
+_ALWAYS_HELD = (OBJECTIVE_CLASS, "data", "concern", "licensed software")
+
+
+def held_class(texts, classes=()):
+    """The class a decision whose words are `texts` falls in, or None when no class check finds one.
+
+    A class of the irreversible list (`irreversible_class`), or a class the owner holds named by its words: the goal and
+    the data, a concern, and licensed software always, and each of `classes` (the project's human-only classes). The
+    code-layout ask of ticket 132 is the decider's only when this finds nothing in its question, options, evidence, and
+    answer, whatever else its text mentions.
+    """
+    held = list(_ALWAYS_HELD) + [name for name in classes or () if name not in _ALWAYS_HELD]
+    for text in texts:
+        text = " ".join(str(text or "").split())
+        if not text:
+            continue
+        found = irreversible_class(text)
+        if found is not None:
+            return found
+        for name in held:
+            if re.search(r"\b(?:%s)\b" % _HELD_WORDS.get(name, re.escape(name)), text, re.IGNORECASE):
+                return name
+    return None
+
 
 class DeciderError(ValueError):
     """A decision nobody could take: a role that cannot be read, a session that returned no usable record."""
@@ -190,8 +224,10 @@ class Subject:
     reversible: bool = True
     slug: str = ""                 # the session directory's name under research/sessions/decider/
     # A planner's code-layout decision (ticket 132): the decider's to take, so a session reading it as human-only is not a
-    # refusal; the code check against the irreversible list still is.
+    # refusal, as long as no class check (`held_class`, over `held`, the project's human-only classes) finds anything in
+    # its question, options, evidence, or answer; the code check against the irreversible list still runs after it.
     within_radius: bool = False
+    held: tuple = ()
 
     @property
     def name(self):
@@ -348,7 +384,9 @@ def refusal(subject, returned):
     rationale = (returned.get("rationale") or "").strip()
     if not subject.reversible:
         return "the question is irreversible, so it is the owner's"
-    if returned.get("human_only") is True and not subject.within_radius:
+    if returned.get("human_only") is True and not (subject.within_radius and held_class(
+            [subject.question, subject.recommended, *subject.options, *subject.evidence,
+             chosen_option(answer, subject.options) if answer else None], subject.held) is None):
         return "the decider read it as a human-only class%s" % (": " + rationale if rationale else "")
     if returned.get("reversible") is False:
         return "the decider read its answer as one that cannot be taken back%s" % (": " + rationale if rationale else "")
@@ -772,6 +810,8 @@ def decide_ticket(project, fields, body, record=None, *, harness_root=HARNESS_RO
     from wayline.stopping import DECIDER_CHOICES, frontier_choice, frontier_objective  # the stopping module imports the goal module
     project = Path(project).resolve()
     subject = Subject.from_ticket(fields, body, record)
+    if subject.within_radius:
+        subject.held = tuple(human_only_classes_now(read_harness(project)))
     identifier = fields["id"]
     outcome, returned, envelope, model, fallback_from = _attempt(subject, taken, project=project, harness_root=harness_root,
                                                                  policy=policy, fall_back=fall_back)

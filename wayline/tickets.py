@@ -222,11 +222,12 @@ def move_paths(project, moved_path, moved_command, write=True):
         for fields in read_tickets(project):
             if fields.get("kind") == DECISION or fields.get("status") not in STILL_TO_RUN:
                 continue
-            acceptance = dict(fields.get("acceptance") or {})
-            if acceptance.get("machine"):
-                acceptance["machine"] = [moved_command(command) for command in acceptance["machine"]]
-            moved = dict(fields, touches=[moved_path(touch) for touch in fields.get("touches") or []],
-                         context_pack=[moved_path(entry) for entry in fields.get("context_pack") or []], acceptance=acceptance)
+            moved = dict(fields)  # only the fields the ticket holds: an absent one is never added
+            for key in ("touches", "context_pack"):
+                if fields.get(key):
+                    moved[key] = [moved_path(entry) for entry in fields[key]]
+            if (fields.get("acceptance") or {}).get("machine"):
+                moved["acceptance"] = dict(fields["acceptance"], machine=[moved_command(command) for command in fields["acceptance"]["machine"]])
             if moved == fields:
                 continue
             changed.append(fields["id"])

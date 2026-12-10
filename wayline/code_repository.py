@@ -63,7 +63,7 @@ __all__ = [
     "split", "check_answer", "ANSWER_FIELDS", "settle", "push", "push_if_changed", "make_public", "main_commit",
     "head_commit", "absorbed_clone", "CodePushRejected", "last_push", "push_tag", "switch_answer", "switch_command",
     "ensure_remote", "public_owed", "outside_code", "OutsideCode", "move_code", "setup_seven_question", "moved_command", "moved_path",
-    "Publisher", "publish", "answer_question", "answer_lines", "recut_line", "outside_code_refusal", "SEND_BACK",
+    "Publisher", "publish", "PublicStepFailed", "answer_question", "answer_lines", "recut_line", "outside_code_refusal", "SEND_BACK",
 ]
 
 CODE = "code"
@@ -532,8 +532,17 @@ def public_owed(project, publisher=Publisher()):
     current = record(project)
     if not current.get("remote") or not (current.get("pending") or {}).get("public"):
         return None
-    make_public(project, by="owner", run=publisher.run, tools=publisher.tools)
+    try:
+        make_public(project, by="owner", run=publisher.run, tools=publisher.tools)
+    except CodeRepositoryError as failure:
+        raise PublicStepFailed("making %s public, as the owner said at setup, failed: %s; it stays owed and is tried again at "
+                               "the next wave" % (current["remote"]["repository"], failure)) from None
     return _write_record(project, {}, drop=("pending",))
+
+
+class PublicStepFailed(CodeRepositoryError):
+    """The public step the owner's word at setup owes failed (`public_owed`); whatever was pushed before it stands, and the
+    step stays owed for the next wave. A paper order records its tag as pushed all the same (ticket 132)."""
 
 # --- code that starts outside code/ (ticket 132) -----------------------------------------------------------------
 
@@ -841,12 +850,15 @@ def _settle(project, answer, publisher):
         if pending is not None and owed:
             pending["public"] = True
     moved = move_code(project, publisher.run) if move else None
-    if pending is not None and not remote:
+    if pending is not None:
+        # The owner's latest word wins: private drops a public step still owed, whether or not the remote exists yet.
         pending = dict(pending)
-        if visibility == "public" and not public_already:
-            pending["public"] = True
-        elif visibility == "private":
+        if visibility == "private":
             pending.pop("public", None)
+        elif visibility == "public" and not public_already and not remote:
+            pending["public"] = True
+        if remote and not pending.get("public"):
+            pending = None  # with a remote, `pending` only ever carried the public step owed
     value = {"shape": answer["shape"], "license": license, "remote": remote, "visibility": "public" if public_already else "private"}
     if pending:
         value["pending"] = pending

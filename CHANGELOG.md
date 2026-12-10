@@ -46,21 +46,26 @@ lists it read-only, marked with its tag.
   of its own (changes git did not hold yet go first, in a commit named as such), and in the same step rewrites every
   measure's `eval_command` (`objectives.move_commands`, journaled `by: owner`: the answer at setup covers it) and the
   touch sets, machine criteria, and context packs of the tickets still to run (`tickets.move_paths`,
-  `tickets.STILL_TO_RUN`). The switch and the intake record the answer through one path (`answer_question`): the
+  `tickets.STILL_TO_RUN`), adding no field a ticket lacks and counting a ticket only when one of its paths changed. The switch and the intake record the answer through one path (`answer_question`): the
   `control code_repository` event carries what moved as `moved`, and both print the same lines. Recording an answer
   creates no remote: a repository wayline makes is recorded as `pending` (new in `harness.json`'s `code_repository`),
   which a later flag keeps whole, and is created by the first push that has something to publish, after a wave or at
   the paper order's tag, through the one publish sequence (`publish`, with a `Publisher` bundling the runner, `gh`'s
   record, and the push URL): `ensure_remote`, the push, and the public step the owner's word at setup owes
-  (`public_owed`), which is tried at every wave until it is done; the owner's own repository, which exists, is recorded
-  at once. Each answer ends with whether the cut graph goes back to the planner, by code's reading of the cut tickets'
+  (`public_owed`), which is tried at every wave until it is done, and which a later private answer cancels whether or not
+  the remote exists yet. A public step that fails after the push raises `PublicStepFailed`: the push stands (a paper
+  order records its tag pushed and the failure as `public_problem` in `orders/<N>/code.json`, new in its schema) and the
+  step stays owed. The owner's own repository, which exists, is recorded at once. Each answer ends with whether the cut graph goes back to the planner, by code's reading of the cut tickets'
   touch sets (`tickets.code_tickets_outside`), which setup.md now follows instead of the session's own reading. A code
   ticket's touch-set refusal tells the planner the path to cut it at and that the layout is not a question for a
   decision ticket. Under `autonomous` once setup ended, a planner's decision about the code layout, of a cut whose plan
   that refusal returned, opens for the decider (`plan.code_layout_to_decider`), its origin marked
-  (`decisions.code_layout_origin`): the decider takes it within its radius (`decider.CODE_LAYOUT_LINE` in its prompt, and
-  a session reading it as human-only is not a refusal; the irreversible list still is). Every other planner decision
-  keeps its `human_only`. The dashboard's Paper view says a recorded answer's repository waits for the first publish.
+  (`decisions.code_layout_origin`). It is known by what it decides: its question asks about `code/`, it pauses a code
+  ticket, and no class check (`decider.held_class`: the irreversible list, the goal, the data, licensed software, a
+  concern, and the project's human-only classes) finds anything in its question, options, evidence, or origin. The
+  decider takes it within its radius (`decider.CODE_LAYOUT_LINE` in its prompt), and a session reading it as human-only
+  is not a refusal unless the same check finds something there or in the answer. Every other planner decision keeps its
+  `human_only`. The dashboard's Paper view says a recorded answer's repository waits for the first publish.
 - Verdicts off the wave's path (ticket 129; Implementation Decisions 2, 5, 11, and 14). A ticket's verdict, the decider
   on a decision ticket, a parked proposal, or an empty frontier, and the run-end gates' sampled claim verdicts and kill
   argument each run in a verdict slot (CONTEXT.md), under `policy.max_parallel_verdicts` (2, new in the policy table):

@@ -1171,6 +1171,9 @@ class Conductor:
             self.notify(CODE_PUSH_REJECTED, "%s: %s. Bring that branch into code/'s history, or answer the setup "
                         "question again with another remote." % (self.project.name, rejected), self.project)
             return None
+        except code_repository.PublicStepFailed as failure:
+            self.say("  the code repository: %s" % failure)  # what was pushed stands; the public step stays owed (ticket 132)
+            return None
         except code_repository.CodeRepositoryError as failure:
             self.say("  the code repository was not pushed: %s; the next wave tries again" % failure)
             return None
