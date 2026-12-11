@@ -48,10 +48,11 @@ What M0 and M1 build here, and what they leave to the tickets that extend them:
   the rung an attempt launched at, and those failures are counted by the difficulty.
 - The stall (ticket 38). A settling wave journals `wave`, and when the counter the replayed journal
   keeps reaches `policy.stall.waves` the conductor journals `stall` and has the planner re-cut the open
-  tickets but the drawing tickets, which code owns (`plan.cut_graph` with a replan, what `wayline plan
-  --replan` runs; ticket 136), or, under radius `strict`, ends the run with `stall_strict` and renders
-  `REPORT.md`. `wayline run --simulate-failure <id>` fails every acceptance of one ticket, so the owner
-  can watch the whole ladder in minutes.
+  tickets but the drawing tickets, which code owns, and the run-end gates' scope-downs, which the run's end
+  waits on (`plan.cut_graph` with a replan, what `wayline plan --replan` runs; tickets 136 and 137), or,
+  under radius `strict`, ends the run with `stall_strict` and renders `REPORT.md`. `wayline run
+  --simulate-failure <id>` fails every acceptance of one ticket, so the owner can watch the whole ladder in
+  minutes.
   A verdict that passed is progress, and a settling wave in which a ticket is still in its verdicts or a job
   is running is journaled `waiting` and counts neither way (ticket 129).
 - The integration protocol (ticket 08), one ticket at a time under the ledger lock. A rebase
@@ -167,7 +168,11 @@ What M0 and M1 build here, and what they leave to the tickets that extend them:
   with no gate owed; after `budget_spent` and a strict stall the gates run once and their scope-downs wait for the next
   run; a stop or a switch takes none. A strict stall rests on its drawings and gates like any end (`_strict_stall`). The
   gates wait on a pause, pacing, and at an end of the rule on a verdict held on Fable; one nobody could take is said and
-  passed over.
+  passed over. A scope-down is the gates', as a drawing ticket is code's (ticket 137): no question of the planner's holds
+  it off the frontier, no re-cut parks it, and one that reports a block fails up the ladder rather than wait for a
+  re-cut, so the end holds only once it is done or needs a person; an ask of the owner's or code's that holds every
+  ticket holds it, a resting wave included, and the run ends with it waiting. The account's first paragraph, and so the
+  end notice, says what the gates came to at the end that held (`account._gates_at_the_end`).
 
 The conductor never trusts the worker's own acceptance file. It runs the ticket's commands itself,
 three times, and the ticket is `done` only once they passed on `main`. Nor does it trust the
@@ -3914,10 +3919,14 @@ class Conductor:
                 if drawings.is_drawing(fields) or (scoped and run_end.is_scope_down(fields))}
 
     def _rest_graph(self):
-        """The graph with only the tickets a wave resting on an end launches, and what runs."""
+        """The graph with only the tickets a wave resting on an end launches, and what runs. An open one stays only while
+        the whole graph has it on its frontier: an ask of the owner's or code's blocking every ticket holds a drawing and a
+        scope-down here as everywhere, which the graph cut down to them would forget (ticket 137)."""
         graph = self._graph()
         wanted = self._rest_ids()
-        graph["tickets"] = [entry for entry in graph["tickets"] if entry["id"] in wanted or entry["status"] == "running"]
+        ready = {entry["id"] for entry in tickets.frontier(graph)}
+        graph["tickets"] = [entry for entry in graph["tickets"] if entry["status"] == "running"
+                            or (entry["id"] in wanted and (entry["status"] != "open" or entry["id"] in ready))]
         return graph
 
     def _drawings_owed(self):
@@ -4470,6 +4479,12 @@ class Conductor:
                 # fails by the drawings' rules (decision 17), its one resume and then no step, and the resume is told why.
                 did = "wrote outside its touch set" if outside else "reported itself blocked on"
                 self._fail(attempt, drawings.BLOCKED % (did, path), self._next_step(attempt))
+                return "failed"
+            if tickets.is_scope_down(attempt.ticket):
+                # Nor a run-end gate's scope-down (ticket 137): it fails up the ladder, its resume told what it returns.
+                from wayline import run_end
+                did = "wrote" if outside else "reported itself blocked on"
+                self._fail(attempt, run_end.BLOCKED % (did, path), self._next_step(attempt))
                 return "failed"
             self._write_ticket(attempt, "blocked", attempt.result)
             self.ledger.append_event(TICKET_BLOCKED, {"ticket": attempt.id, "path": path}, ticket=attempt.id)
@@ -7210,7 +7225,8 @@ class Conductor:
 
         The counter is the replayed journal's (`View.stall`), which the `wave` event this wave journaled has moved.
         Under radius `strict` the run ends with `stall_strict` and `REPORT.md` is rendered; otherwise the planner
-        re-cuts the open tickets but the drawing tickets (`_replan`), at this wave's end or as soon as the run may
+        re-cuts the open tickets but the drawing tickets and the scope-downs (`_replan`), at this wave's end or as soon
+        as the run may
         launch model work.
         """
         if not result.outcomes or result.ended:
@@ -7225,7 +7241,8 @@ class Conductor:
         result.stalled = True
         if not strict:
             self.say("  the run stalled: %d settling wave(s) without a closed ticket, a finding, or goal progress; the planner re-cuts "
-                     "the open tickets, leaving out the drawing tickets, which code owns" % waves)
+                     "the open tickets, leaving out the drawing tickets, which code owns, and the scope-downs the run-end gates "
+                     "filed" % waves)
             if not self._holds_launches():
                 self._replan(result)
             return
@@ -7265,8 +7282,8 @@ class Conductor:
         return stalled
 
     def _replan(self, result):
-        """The stall's replan: the planner re-cuts every open or blocked ticket but the drawing tickets, from what the
-        journal says failed."""
+        """The stall's replan: the planner re-cuts every open or blocked ticket but the drawing tickets and the run-end
+        gates' scope-downs, from what the journal says failed."""
         stalled = self._owed_replan()
         if stalled is None or self._holds_launches() or self.action != schedule.NORMAL:
             return

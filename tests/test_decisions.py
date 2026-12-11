@@ -415,13 +415,14 @@ class OpenDecisionTest(BranchCase):
         self.assertIn("(human only) asks: Which split is held out? It pauses every other ticket.", self.notified[0][2])
         self.assertIn("- blocking: `all`, so no other ticket launches until it is answered\n", self.body(6))
 
-    def test_the_planner_s_blocking_all_decision_says_it_spares_the_drawing_tickets(self):
-        """Ticket 136: no decision the planner writes or a cut opens holds a drawing ticket, and its text says so."""
+    def test_the_planner_s_blocking_all_decision_says_it_spares_the_drawing_tickets_and_the_scope_downs(self):
+        """Tickets 136 and 137: no decision the planner writes or a cut opens holds a drawing ticket or a run-end gate's
+        scope-down, and its text says so."""
         self.open(blocking="all", human_only=True, proposed_by="planner")
         self.assertIn("(human only) asks: Which split is held out? It pauses every other ticket but the drawing tickets code "
-                      "opened at a rest point.", self.notified[0][2])
+                      "opened at a rest point and the run-end gates' scope-downs.", self.notified[0][2])
         self.assertIn("- blocking: `all`, so no other ticket launches until it is answered, except the drawing tickets code "
-                      "opened at a rest point\n", self.body(6))
+                      "opened at a rest point and the run-end gates' scope-downs\n", self.body(6))
 
     def test_what_it_refuses_writes_nothing(self):
         refusals = ((dict(question="  "), "needs a question"), (dict(blocking="some"), "subgraph, all, or null"),

@@ -15,8 +15,8 @@ ticket, one a person wrote) carries no record, and the view reads the text under
 **Opening one.** `open_decision` writes the ticket, adds it to the `blocked_by` of every ticket it
 pauses, journals `ticket_created` and `decision_opened`, and notifies the owner, in that order;
 the frontier rule of ticket 07 then holds it and everything that waits on it while it is open (with
-`blocking: all`, every other ticket, but the drawing tickets under one the planner opened, which its body
-and its notification say: `tickets.holds`, ticket 136). An
+`blocking: all`, every other ticket, but the drawing tickets and the run-end gates' scope-downs under one the planner
+opened, which its body and its notification say: `tickets.holds`, tickets 136 and 137). An
 `origin` names the ask: a second call with the same origin finishes what a crash left undone and
 opens nothing new, so a result carried again after a restart asks nothing twice. `open_requested`
 is what the conductor calls with a worker's `decision_requests`.
@@ -60,13 +60,13 @@ from wayline.project import (
 )
 from wayline.schedule import awaits_owner
 from wayline.tickets import (
-    DECISION as DECISION_KIND, DRAWING as DRAWING_KIND, SATISFIED, TicketError, answer_section, answered_graph, answers_applied,
-    build_graph, empty_graph, filename, holds, next_id, open_decisions, paused_by, read_graph, read_ticket, read_tickets,
-    relative_path, section, tickets_dir, with_answer, write_ticket,
+    DECISION as DECISION_KIND, DRAWING as DRAWING_KIND, WRITING as WRITING_KIND, SATISFIED, TicketError, answer_section,
+    answered_graph, answers_applied, build_graph, empty_graph, filename, holds, next_id, open_decisions, paused_by, read_graph,
+    read_ticket, read_tickets, relative_path, section, tickets_dir, with_answer, write_ticket,
 )
 
 __all__ = [
-    "DECISION_HEADING", "BLOCKINGS", "PAUSABLE", "PROPOSALS", "SPARED", "spares_drawings", "decision_record", "decision_question",
+    "DECISION_HEADING", "BLOCKINGS", "PAUSABLE", "PROPOSALS", "SPARED", "spares", "decision_record", "decision_question",
     "decision_body",
     "open_decision", "open_requested", "requested_origin", "open_fable_ask", "close_ask", "open_not_served", "decisions_view", "decision_log", "decider_ready",
     "decide", "turn_over", "for_the_decider", "parked_proposals", "CODE_LAYOUT", "code_layout_origin", "is_code_layout",
@@ -166,18 +166,20 @@ def _named(identifiers):
     return ("ticket %s" if len(identifiers) == 1 else "tickets %s") % _ids(identifiers)
 
 
-# What a `blocking: all` decision that holds no drawing ticket (`spares_drawings`) adds to its body and notification.
-SPARED = "the drawing tickets code opened at a rest point"
+# What a `blocking: all` decision that `spares` the drawing tickets and the scope-downs adds to its body and notification.
+SPARED = "the drawing tickets code opened at a rest point and the run-end gates' scope-downs"
 
 
-def spares_drawings(proposed_by):
-    """Whether a `blocking: all` decision proposed by `proposed_by` lets the drawing tickets through: the planner's do (ticket 136)."""
-    return not holds({"proposed_by": proposed_by}, {"kind": DRAWING_KIND})
+def spares(proposed_by):
+    """Whether a `blocking: all` decision proposed by `proposed_by` lets the drawing tickets (ticket 136) and the run-end
+    gates' scope-downs (ticket 137) through, which `SPARED` names: the planner's do, every other one holds them."""
+    decision = {"proposed_by": proposed_by}
+    return not holds(decision, {"kind": DRAWING_KIND}) and not holds(decision, {"kind": WRITING_KIND, "scope_down": True})
 
 
 def decision_body(record, paused=(), origin=None, proposed_by=None):
     """A decision ticket's body: the question for a person, its machine copy, and how to answer it; `proposed_by` is who
-    opened it, which says whether `blocking: all` holds the drawing tickets too (`spares_drawings`)."""
+    opened it, which says whether `blocking: all` holds the drawing tickets and the scope-downs too (`spares`)."""
     identifier = record["ticket"]
     lines = [DECISION_HEADING, "", _not_a_heading(record["question"]), ""]
     if record.get("options"):
@@ -188,7 +190,7 @@ def decision_body(record, paused=(), origin=None, proposed_by=None):
         lines += ["- evidence:"] + ["  - " + item for item in record["evidence"]]
     if record.get("blocking") == "all":
         lines.append("- blocking: `all`, so no other ticket launches until it is answered%s"
-                     % (", except %s" % SPARED if spares_drawings(proposed_by) else ""))
+                     % (", except %s" % SPARED if spares(proposed_by) else ""))
     elif record.get("blocking") is None:
         lines.append("- blocking: null, so no ticket waits on it")
     elif paused:
@@ -320,7 +322,7 @@ def open_decision(project, question, options=(), recommended=None, evidence=(), 
 
 def _notification(project, fields, question, paused):
     if fields.get("blocking") == "all":
-        spared = " but %s" % SPARED if spares_drawings(fields.get("proposed_by")) else ""
+        spared = " but %s" % SPARED if spares(fields.get("proposed_by")) else ""
         pauses = "It pauses every other ticket%s." % spared
     elif paused:
         pauses = "It pauses %s." % _named(paused)

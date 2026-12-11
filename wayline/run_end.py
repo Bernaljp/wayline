@@ -33,12 +33,14 @@ from wayline import HARNESS_ROOT, gates, provenance, sections, tickets
 from wayline.ledger import RUN_ENDED, RUN_STARTED, TICKET_CREATED, VERDICT, Ledger, ledger_for
 from wayline.project import policy_for
 from wayline.stopping import BUDGET_SPENT, FRONTIER_EMPTY, GOAL_REACHED, OBJECTIVES_CLOSED
+# Whether a ticket is a scope-down a run-end gate filed: one predicate, which the frontier reads too (ticket 137).
+from wayline.tickets import is_scope_down
 
 __all__ = [
     "RULE_ENDS", "ONCE_ENDS", "NO_GATE_ENDS", "STALL_STRICT", "SAMPLED_CACHE", "REPORT_SUBJECT", "KILL_ORIGIN",
     "runs_gates", "continues", "report_text", "report_digest", "kill_subject", "last_kill", "last_kill_verdict", "read_sampled",
     "candidate_sentences", "sampled_verdicts", "sample_new", "kill_owed", "kill_argument", "is_scope_down", "scope_downs", "targets",
-    "check_scope_down", "pending", "owed", "failed_marks", "MAX_ROUNDS", "rounds", "is_gate_event",
+    "check_scope_down", "pending", "owed", "failed_marks", "MAX_ROUNDS", "rounds", "is_gate_event", "BLOCKED",
 ]
 
 STALL_STRICT = "stall_strict"
@@ -54,6 +56,12 @@ _SCOPE_PREFIX = provenance.REPORT_PATH + "#"
 _FINDINGS_INPUT = "research/" + provenance.FINDINGS + "#"
 
 KILL_TITLE = "Scope down the general report's claims the kill argument left standing"
+# The failure of a scope-down whose writer reported a block or wrote a file (ticket 137): no cut takes a scope-down back,
+# so it is never left `blocked` for a re-cut, and its resume is told what a scope-down returns; `%s` is what it did, then
+# the path.
+BLOCKED = ("the writer %s %s. A scope-down narrows the findings it names to what their artifacts already support: it "
+           "returns findings with their provenance and writes no file, and data it lacks narrows the claim further, never a "
+           "block. Return the narrowed findings, each naming in `replaces` the finding it narrows")
 SCOPE_CHECK = "wayline: a scope-down's findings name in replaces the finding they narrow"
 # The kill arguments one run takes at most: each scope-down that lands changes the report and owes another, so a memo that
 # always finds a point would keep a run at its end forever. After the last, the scope-down waits for the next run.
@@ -89,8 +97,7 @@ def is_gate_event(event):
     payload = event.get("payload") or {}
     if event.get("event") == VERDICT:
         return str(payload.get("subject") or "").startswith(_SCOPE_PREFIX)
-    return (event.get("event") == TICKET_CREATED and payload.get("proposed_by") == gates.VERIFIER
-            and str(payload.get("origin") or "").startswith(_SCOPE_PREFIX))
+    return event.get("event") == TICKET_CREATED and is_scope_down(payload)  # its payload carries the kind, author, and origin
 
 
 # --- the report ---------------------------------------------------------------------------------------------
@@ -292,14 +299,6 @@ def failed_marks(events, by_id, body):
     if not lines:
         return []
     return ["The run-end gates failed these claims; each stays marked until its scope-down narrows it:", ""] + lines
-
-
-def is_scope_down(fields):
-    """Whether a ticket is a scope-down a run-end gate filed on the general report: a `writing` ticket the verifier
-    proposed, whose origin is one of the report's claims or its kill argument."""
-    fields = fields or {}
-    return (fields.get("kind") == "writing" and fields.get("proposed_by") == gates.VERIFIER
-            and str(fields.get("origin") or "").startswith(_SCOPE_PREFIX))
 
 
 def scope_downs(project):
