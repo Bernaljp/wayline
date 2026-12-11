@@ -19,4 +19,4 @@ On the toy's live run (ticket 122, `docs/verification/m8.md`), O1 to O4 were clo
 - [x] Replaying a journal where the objectives close and the kill argument fails: the scope-down launches, the gates run again, and `run_ended` follows only once they pass; covered with the fake launcher.
 - [x] The same with a drawing owed: the run waits for it.
 - [x] After `budget_spent`, the gates run once and the scope-downs wait, as now.
-- [ ] `python -m unittest` passes.
+- [x] `python -m unittest` passes.
