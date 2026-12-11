@@ -82,6 +82,19 @@ lists it read-only, marked with its tag.
   it. One predicate, `drawings.is_drawing`, says what a drawing ticket is to the conductor and the planner. On ticket
   122's live run the stall's re-cut parked nine of the eighteen drawing tickets the run end opened, R14 to R17 among
   them, and the paper order waits on every changed result drawn.
+- The rule's own end waits for its gates (ticket 137; Implementation Decision 17). On ticket 122's live run the
+  objectives closed while a stall's re-cut waited on its confirmation (`blocking: all`), the kill argument on `REPORT.md`
+  failed, and `run_ended` followed two seconds later: the confirmation held the five scope-downs off the frontier, so the
+  end counted none owed, and `paper_judged` refused the order on the open scope-down. A scope-down of the run-end gates
+  is now the gates' as a drawing ticket is code's: no decision the planner writes or a cut opens holds one
+  (`tickets.holds`; a scope-down's `graph.json` entry carries `scope_down`, and `tickets.is_scope_down` is the one
+  predicate, which `run_end.is_scope_down` reads), and such a decision's body and notification say it spares them. No
+  cut re-cuts, splits, or parks one (`plan.SCOPE_DOWN_OWNER`): the stall's re-cut that parked them on the same run leaves
+  them as they stand, and the plan-time checks refuse a cut that parks one. At the stopping rule's own ends the scope-down
+  runs, the gates run again on the narrowed report, a result it changed is drawn again first, and `run_ended` and
+  `paper_judged` come only at the end that holds with no gate owed. The account's first paragraph, and so the end
+  notice, names what the gates came to at that end: the claim verdicts and kill arguments the run took, how the last
+  kill argument went, and each scope-down done or waiting for the next run.
 - A fixable verdict at the top rung under `autonomous` (ticket 134; Implementation Decisions 5, 16, and 17). On ticket
   122's live run four tickets on the rung ladder's top rung reached `needs_human` overnight with verdicts that named
   what to mend at a file and a line, and each was rerun by hand. Under `autonomous` the tier up's place on the top rung

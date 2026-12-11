@@ -48,8 +48,8 @@ What M0 and M1 build here, and what they leave to the tickets that extend them:
   the rung an attempt launched at, and those failures are counted by the difficulty.
 - The stall (ticket 38). A settling wave journals `wave`, and when the counter the replayed journal
   keeps reaches `policy.stall.waves` the conductor journals `stall` and has the planner re-cut the open
-  tickets but the drawing tickets, which code owns (`plan.cut_graph` with a replan, what `wayline plan
-  --replan` runs; ticket 136), or, under radius `strict`, ends the run with `stall_strict` and renders
+  tickets but the drawing tickets, which code owns, and the run-end gates' scope-downs, which the run's end
+  waits on (`plan.cut_graph` with a replan, what `wayline plan --replan` runs; tickets 136 and 137), or, under radius `strict`, ends the run with `stall_strict` and renders
   `REPORT.md`. `wayline run --simulate-failure <id>` fails every acceptance of one ticket, so the owner
   can watch the whole ladder in minutes.
   A verdict that passed is progress, and a settling wave in which a ticket is still in its verdicts or a job
@@ -167,7 +167,10 @@ What M0 and M1 build here, and what they leave to the tickets that extend them:
   with no gate owed; after `budget_spent` and a strict stall the gates run once and their scope-downs wait for the next
   run; a stop or a switch takes none. A strict stall rests on its drawings and gates like any end (`_strict_stall`). The
   gates wait on a pause, pacing, and at an end of the rule on a verdict held on Fable; one nobody could take is said and
-  passed over.
+  passed over. A scope-down is the gates', as a drawing ticket is code's (ticket 137): no question of the planner's holds
+  it off the frontier and no re-cut parks it, so the end holds only once it is done; an ask of the owner's or code's that
+  holds every ticket holds it, and the run ends with it waiting. The account's first paragraph, and so the end notice,
+  says what the gates came to at the end that held (`account._gates_said`).
 
 The conductor never trusts the worker's own acceptance file. It runs the ticket's commands itself,
 three times, and the ticket is `done` only once they passed on `main`. Nor does it trust the
@@ -7210,7 +7213,7 @@ class Conductor:
 
         The counter is the replayed journal's (`View.stall`), which the `wave` event this wave journaled has moved.
         Under radius `strict` the run ends with `stall_strict` and `REPORT.md` is rendered; otherwise the planner
-        re-cuts the open tickets but the drawing tickets (`_replan`), at this wave's end or as soon as the run may
+        re-cuts the open tickets but the drawing tickets and the scope-downs (`_replan`), at this wave's end or as soon as the run may
         launch model work.
         """
         if not result.outcomes or result.ended:
@@ -7225,7 +7228,7 @@ class Conductor:
         result.stalled = True
         if not strict:
             self.say("  the run stalled: %d settling wave(s) without a closed ticket, a finding, or goal progress; the planner re-cuts "
-                     "the open tickets, leaving out the drawing tickets, which code owns" % waves)
+                     "the open tickets, leaving out the drawing tickets, which code owns, and the run-end gates' scope-downs" % waves)
             if not self._holds_launches():
                 self._replan(result)
             return
@@ -7265,8 +7268,8 @@ class Conductor:
         return stalled
 
     def _replan(self, result):
-        """The stall's replan: the planner re-cuts every open or blocked ticket but the drawing tickets, from what the
-        journal says failed."""
+        """The stall's replan: the planner re-cuts every open or blocked ticket but the drawing tickets and the run-end
+        gates' scope-downs, from what the journal says failed."""
         stalled = self._owed_replan()
         if stalled is None or self._holds_launches() or self.action != schedule.NORMAL:
             return

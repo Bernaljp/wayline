@@ -15,8 +15,8 @@ ticket, one a person wrote) carries no record, and the view reads the text under
 **Opening one.** `open_decision` writes the ticket, adds it to the `blocked_by` of every ticket it
 pauses, journals `ticket_created` and `decision_opened`, and notifies the owner, in that order;
 the frontier rule of ticket 07 then holds it and everything that waits on it while it is open (with
-`blocking: all`, every other ticket, but the drawing tickets under one the planner opened, which its body
-and its notification say: `tickets.holds`, ticket 136). An
+`blocking: all`, every other ticket, but the drawing tickets and the run-end gates' scope-downs under one the planner
+opened, which its body and its notification say: `tickets.holds`, tickets 136 and 137). An
 `origin` names the ask: a second call with the same origin finishes what a crash left undone and
 opens nothing new, so a result carried again after a restart asks nothing twice. `open_requested`
 is what the conductor calls with a worker's `decision_requests`.
@@ -166,8 +166,9 @@ def _named(identifiers):
     return ("ticket %s" if len(identifiers) == 1 else "tickets %s") % _ids(identifiers)
 
 
-# What a `blocking: all` decision that holds no drawing ticket (`spares_drawings`) adds to its body and notification.
-SPARED = "the drawing tickets code opened at a rest point"
+# What a `blocking: all` decision that holds no drawing ticket (`spares_drawings`) adds to its body and notification: it
+# holds no run-end gate's scope-down either (ticket 137).
+SPARED = "the drawing tickets code opened at a rest point and the run-end gates' scope-downs"
 
 
 def spares_drawings(proposed_by):

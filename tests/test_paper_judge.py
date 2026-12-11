@@ -23,7 +23,7 @@ from tests.test_paper import PaperCase, Writer
 from tests.test_report import Classifier
 from wayline.conductor import Conductor
 from tests.test_paper_figures import FiguresCase
-from tests.test_run_end import HOUR, GatesRunCase
+from tests.test_run_end import HOUR, GatesRunCase, KillStandsOnce, narrowed
 from wayline import batches, cli, gates, objectives, outline, paper_judge, run_end, sections, tickets, verification, worker
 from wayline import project as projects
 from wayline.project import init_project, read_harness
@@ -365,6 +365,22 @@ class EndKindsTest(EndCase):
         self.assertLess(max(self.index("verdict")), self.index("paper_judged")[0], "after the run-end gates")
         self.assertLess(self.index("paper_judged")[0], self.index("run_ended")[0])
         self.assertEqual([event for event, _, _ in self.recorder.sent], ["run_ended"], "one end notice")
+
+    def test_the_order_is_judged_once_at_the_end_that_held_after_the_scope_down_and_the_gates_passed(self):
+        """Ticket 137: on the toy's live run the order was judged two seconds after the kill argument failed, its
+        scope-down open. It is judged at the end that holds with no gate owed, and only there."""
+        self.close_the_objective(other=False)
+        self.conduct(verifier=KillStandsOnce(), writer=[narrowed(2)])
+        self.assertEqual(self.ended(), ["objectives_closed"])
+        [judged] = self.judged()
+        self.assertNotIn("kill", [item["check"] for item in judged["checks"]], "the last kill argument passed")
+        [at] = self.index("paper_judged")
+        kills = self.index("verdict", lambda payload: payload["verdict_type"] == "kill_argument")
+        [done_at] = self.index("ticket_done", lambda payload: payload["ticket"] == 2)
+        self.assertEqual(len(kills), 2)
+        self.assertLess(done_at, at)
+        self.assertLess(kills[-1], at)
+        self.assertLess(at, self.index("run_ended")[0])
 
     def test_at_frontier_empty_the_order_is_judged_too(self):
         self.conduct()

@@ -746,6 +746,39 @@ def _gates(run, context):
     return lines
 
 
+def _gates_said(run, context):
+    """The run-end gates at the end that held (ticket 137), one sentence for the account's first paragraph and the end
+    notice: the claim verdicts and kill arguments the run took on the general report, how the last kill argument went,
+    and the scope-downs they filed, done or waiting for the next run. Empty when the run took no gate."""
+    from wayline import gates, run_end  # the gates read the report, which renders this account
+    taken = [event for event in context.events[run.start:run.end] if run_end.is_gate_event(event)]
+    verdicts = [event.get("payload") or {} for event in taken if event.get("event") == VERDICT]
+    claims = [payload for payload in verdicts if payload.get("verdict_type") == gates.CLAIM_SUPPORT]
+    kills = [payload for payload in verdicts if payload.get("verdict_type") == gates.KILL_ARGUMENT]
+    filed = [(event.get("payload") or {}).get("ticket") for event in taken if event.get("event") == TICKET_CREATED]
+    if not claims and not kills and not filed:
+        return []
+    parts = []
+    if claims:
+        failed = sum(1 for payload in claims if not payload.get("pass"))
+        parts.append("%d claim verdict%s, %s" % (len(claims), "" if len(claims) == 1 else "s",
+                                                  "%d failed" % failed if failed else "all passed"))
+    if kills:
+        last = "passed" if kills[-1].get("pass") else "failed"
+        parts.append("the kill argument on REPORT.md %s" % last if len(kills) == 1
+                     else "%d kill arguments on REPORT.md, the last %s" % (len(kills), last))
+    states = {"done": [], "parked": [], "waiting": []}
+    for ticket in filed:
+        status = (context.tickets.get(ticket) or {}).get("status")
+        states["done" if status in tickets.SATISFIED else "parked" if status == "parked" else "waiting"].append(ticket)
+    for state, words in (("done", "done"), ("parked", "parked"), ("waiting", ("waits for the next run", "wait for the next run"))):
+        found = states[state]
+        if found:
+            verb = words if isinstance(words, str) else words[len(found) > 1]
+            parts.append("scope-down ticket%s %s %s" % ("" if len(found) == 1 else "s", ", ".join(str(item) for item in found), verb))
+    return ["The run-end gates at its end: %s." % "; ".join(parts)]
+
+
 def _fell_back(span, context):
     lines = []
     for event in span:
@@ -941,6 +974,7 @@ def _stands(context):
         else:
             parts = ["The last run (run %d) ended %s: %s." % (runs[-1].number, _when(ended.get("ts")),
                                                              REASONS.get(reason, "no reason was journaled"))]
+        parts.extend(_gates_said(runs[-1], context))
     if records:
         parts.append("Objectives: %s." % ", ".join("%s %s" % (record.get("id"), record.get("status")) for record in records))
     else:

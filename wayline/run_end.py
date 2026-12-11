@@ -296,10 +296,9 @@ def failed_marks(events, by_id, body):
 
 def is_scope_down(fields):
     """Whether a ticket is a scope-down a run-end gate filed on the general report: a `writing` ticket the verifier
-    proposed, whose origin is one of the report's claims or its kill argument."""
-    fields = fields or {}
-    return (fields.get("kind") == "writing" and fields.get("proposed_by") == gates.VERIFIER
-            and str(fields.get("origin") or "").startswith(_SCOPE_PREFIX))
+    proposed, whose origin is one of the report's claims or its kill argument. The rule is `tickets.is_scope_down`, which
+    the frontier reads too: no planner's question holds a scope-down (ticket 137)."""
+    return tickets.is_scope_down(fields)
 
 
 def scope_downs(project):

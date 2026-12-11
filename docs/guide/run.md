@@ -7,7 +7,8 @@ relaunches a run that its rule or a spent budget ended. Say "pause", "resume", o
 ## The account
 
 `research/ACCOUNT.md` is what wayline did, rendered by code at the end of every wave; the research itself is in
-`research/REPORT.md`. It holds where the project stands, then:
+`research/REPORT.md`. It holds where the project stands (the paragraph the end notice opens with, which says what the
+run-end gates came to at the run's end), then:
 
 - **Decided for you**: each decision the decider or a conductor default made, not yet reviewed (`D1` onward), with
   the answer, the confidence, and a link to its rationale;
