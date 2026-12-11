@@ -26,8 +26,8 @@ ticket that is `open` or `blocked`, but a harness ticket the evolve loop filed f
 which that record owns and no cut takes back or parks, and a drawing ticket, which code opened at a rest
 point and owns: no cut re-cuts, splits, sends back, or waits on a drawing ticket, and a plan that parks
 one or names one in `blocked_by` or `pauses` fails its checks (ticket 136), and a scope-down of the
-run-end gates, which the run's end waits on and no cut re-cuts, splits, or parks (ticket 137). The planner is given the
-graph as it stands and the journal's failures, stalls, blocks, findings, and answers, the superseded
+run-end gates, which the run's end waits on and no cut re-cuts, splits, or parks (ticket 137). The planner
+is given the graph as it stands and the journal's failures, stalls, blocks, findings, and answers, the superseded
 tickets are parked and journaled `ticket_cancelled` by the planner, a planner's decision ticket that
 paused only superseded tickets is parked with them, and the new tickets may wait on the kept ones as
 `#<id>`. `wayline plan --split <id>` (`split`) replaces one ticket with at least two no harder than it:
@@ -39,10 +39,10 @@ chain (ticket 38). A `revise` is a plan cut again with what the owner asked to c
 "Confirm the graph" is opened with `blocking: all` and origin `plan: confirm research/graph.json at
 <sha>`, in the same locked section that writes the tickets, so no wave can find them without their
 gate; it holds every ticket but the drawing tickets and the run-end gates' scope-downs, which no decision of the
-planner's holds (`tickets.holds`, tickets 136 and 137); under `autonomous` the decider answers it at once; under `interactive` the session asks the
-owner and records the word with `wayline plan confirm` or `wayline plan revise "<what to change>"`,
-journaled as a `decision` with no ticket whose answer leads with `graph <sha>:`. An answer that
-confirms journals `phase P4 -> P5`. Any other answer is what to change: `graph_sent_back`, called from
+planner's holds (`tickets.holds`, tickets 136 and 137); under `autonomous` the decider answers it at once;
+under `interactive` the session asks the owner and records the word with `wayline plan confirm` or
+`wayline plan revise "<what to change>"`, journaled as a `decision` with no ticket whose answer leads with
+`graph <sha>:`. An answer that confirms journals `phase P4 -> P5`. Any other answer is what to change: `graph_sent_back`, called from
 every path an answer takes (`project.answer`, an answer written into the file, the decider), parks the
 graph's open tickets at once, because the conductor closes an answered ticket at its next wave
 whatever the answer says; the graph then stands sent back until the next `wayline plan` cuts it again
@@ -79,8 +79,8 @@ from wayline.ledger import (
 from wayline.project import ProjectError, find_project, human_only_classes_now, journal_written_answers, policy_for, read_harness
 from wayline.project import answer as answer_ticket
 from wayline.tickets import (
-    CODE_KIND, DECISION as DECISION_KIND, OUTSIDE_CODE, SATISFIED, TicketError, answer_section, build_graph, filename, is_scope_down, next_id,
-    read_ticket, read_tickets, refresh_graph, section, tickets_dir, touch_problem, write_ticket,
+    CODE_KIND, DECISION as DECISION_KIND, OUTSIDE_CODE, SATISFIED, TicketError, answer_section, build_graph, filename,
+    is_scope_down, next_id, read_ticket, read_tickets, refresh_graph, section, tickets_dir, touch_problem, write_ticket,
 )
 
 __all__ = [

@@ -25,6 +25,7 @@ from wayline.ledger import Ledger
 
 __all__ = [
     "TicketError", "RESEARCH", "TICKETS", "GRAPH", "SCHEDULING_FIELDS", "STATUSES", "SATISFIED",
+    "WRITING", "VERIFIER", "SCOPE_DOWN_ORIGIN", "is_scope_down",
     "DECISION", "DRAWING", "PLANNER", "DOSSIER", "HARNESS", "HARDEST", "RESULT_HEADING", "works_in_the_harness", "DOCS", "DOCS_BUILD", "machine_acceptance",
     "slug", "filename", "relative_path", "next_id", "parse_ticket", "read_ticket", "read_tickets", "write_ticket",
     "snapshot", "attempts_from_events", "build_graph", "read_graph", "refresh_graph", "answered_graph", "answers_applied",
@@ -55,10 +56,12 @@ DRAWING = "drawing"
 # `proposed_by` of the planner's decision tickets and of the confirmation a cut of the graph opens; none of them holds a
 # drawing ticket (ticket 136) or a scope-down (ticket 137).
 PLANNER = "planner"
-# A run-end gate's scope-down (decision 17; ticket 103): a `writing` ticket the verifier proposed, whose origin is one of
-# the general report's claims or its kill argument (`research/REPORT.md#...`). The run's end waits on it (ticket 137).
+# What makes a ticket a run-end gate's scope-down (decision 17; ticket 103; `is_scope_down`), which the run's end waits on
+# and no question of the planner's holds (ticket 137). Its kind: `wayline.sections.WRITING`.
 WRITING = "writing"
+# Its author: the verifier role, `wayline.gates.VERIFIER`, which files it on a failed gate.
 VERIFIER = "verifier"
+# Its origin's prefix: one of the general report's claims or its kill argument, `wayline.provenance.REPORT_PATH` and `#`.
 SCOPE_DOWN_ORIGIN = "research/REPORT.md#"
 # The kind the conductor runs as a promotion through absorb, with no worker session (decision 17; ticket 98).
 DOSSIER = "dossier"

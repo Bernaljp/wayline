@@ -20,11 +20,11 @@ from tests.test_drawings import DrawingRunCase
 from tests.test_report import Classifier, RunCase, verdict
 from tests.test_results import file
 from wayline import project as projects
-from wayline import drawings, gates, provenance, run_end, tick, tickets, worker
+from wayline import drawings, gates, provenance, run_end, sections, tick, tickets, worker
 from wayline.conductor import Conductor
+from wayline.decisions import open_decision
 from wayline.ledger import Ledger
 from wayline.worker import Envelope
-from wayline.decisions import open_decision
 from wayline.objectives import add_objective, change_objective
 
 R1 = "Do the products raise the AUROC?"
@@ -397,6 +397,39 @@ class RuleEndTest(GatesRunCase):
         stands = (self.project / "research" / "ACCOUNT.md").read_text(encoding="utf-8").split("## ")[1]
         self.assertIn(said, stands, "so does the account's first paragraph")
 
+    def test_a_scope_down_that_reports_blocked_fails_and_its_resume_is_told_what_a_scope_down_does(self):
+        """No cut takes a scope-down back (ticket 137), so one is never left `blocked` for a planner's re-cut: it fails up
+        the ladder, its resume told what a scope-down returns, and the run ends once the gates pass."""
+        self.close_the_objective()
+        blocked = done(3, status="blocked", summary="the seeds are elsewhere", outputs_written=[], blocked_on="results/raw/seeds.csv")
+        self.conduct(verifier=KillStandsOnce(), writer=[blocked, narrowed(3)])
+        self.assertEqual(self.events("ticket_blocked"), [], "a scope-down is never left blocked for a planner's re-cut")
+        [failed] = self.events("ticket_failed")
+        self.assertEqual((failed["payload"]["ticket"], failed["payload"]["next"]), (3, "resume"))
+        self.assertIn("results/raw/seeds.csv", failed["payload"]["reason"])
+        resumed = [call for call in self.calls if call.request.role == "writer"][1]
+        self.assertIn("data it lacks narrows the claim further, never a block", resumed.message)
+        self.assertIn(self.ticket(3)["status"], ("done", "accepted"))
+        self.assertEqual([payload["pass"] for payload in self.verdicts("kill_argument")], [False, True])
+        self.assertEqual(self.ended(), ["objectives_closed"])
+
+    def test_an_owners_ask_holding_every_ticket_holds_the_scope_down_while_the_run_rests_on_its_gates(self):
+        """The owner's or code's `blocking: all` ask holds a scope-down as it holds a drawing ticket (ticket 136): a wave
+        resting on the end's gates launches none it holds, and the run ends with the scope-down waiting."""
+        self.close_the_objective(other=False)
+        waiting = gates.file_writing_ticket(
+            self.project, self.ledger, title=run_end.KILL_TITLE, touches=[], inputs=["research/REPORT.md"], quality=["Narrowed?"],
+            origin=run_end.KILL_ORIGIN, sections=["results"], demo="The report renders the narrowed findings.",
+            body="## What the kill argument left standing\n\n- The gain is one seed's.\n")
+        open_decision(self.project, "Hold everything?", options=["hold", "go on"], blocking="all", human_only=True,
+                      proposed_by="human", notify=lambda *args: None)
+        self.commit("a scope-down waiting from an earlier run, and the owner's ask")
+        self.conduct()
+        self.assertTrue(self.verdicts("claim_support"), "the gates ran beside the wave, in slots, while the run rested")
+        self.assertEqual(self.events("ticket_launched"), [], "the ask holds the scope-down, as it holds every ticket")
+        self.assertEqual(self.ticket(waiting)["status"], "open")
+        self.assertEqual(self.ended(), ["objectives_closed"])
+
     def test_the_tick_relaunches_a_run_that_continues_for_its_scope_down_and_not_one_that_ended(self):
         self.close_the_objective()
         self.started()
@@ -489,6 +522,13 @@ class EndKindTest(unittest.TestCase):
             self.assertEqual((run_end.runs_gates(reason), run_end.continues(reason)), (True, False), reason)
         for reason in ("stopped", "switched"):
             self.assertEqual((run_end.runs_gates(reason), run_end.continues(reason)), (False, False), reason)
+
+
+class ScopeDownWordsTest(unittest.TestCase):
+    def test_the_frontier_knows_a_scope_down_by_the_words_the_gates_file_it_with(self):
+        """`tickets.is_scope_down` is the one predicate, which the frontier reads (ticket 137): its words are the gates'."""
+        self.assertEqual((tickets.WRITING, tickets.VERIFIER, tickets.SCOPE_DOWN_ORIGIN),
+                         (sections.WRITING, gates.VERIFIER, provenance.REPORT_PATH + "#"))
 
 
 class OwedTest(SampleCase):

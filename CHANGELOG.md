@@ -88,13 +88,17 @@ lists it read-only, marked with its tag.
   end counted none owed, and `paper_judged` refused the order on the open scope-down. A scope-down of the run-end gates
   is now the gates' as a drawing ticket is code's: no decision the planner writes or a cut opens holds one
   (`tickets.holds`; a scope-down's `graph.json` entry carries `scope_down`, and `tickets.is_scope_down` is the one
-  predicate, which `run_end.is_scope_down` reads), and such a decision's body and notification say it spares them. No
-  cut re-cuts, splits, or parks one (`plan.SCOPE_DOWN_OWNER`): the stall's re-cut that parked them on the same run leaves
-  them as they stand, and the plan-time checks refuse a cut that parks one. At the stopping rule's own ends the scope-down
-  runs, the gates run again on the narrowed report, a result it changed is drawn again first, and `run_ended` and
-  `paper_judged` come only at the end that holds with no gate owed. The account's first paragraph, and so the end
-  notice, names what the gates came to at that end: the claim verdicts and kill arguments the run took, how the last
-  kill argument went, and each scope-down done or waiting for the next run.
+  predicate, which `run_end` re-exports and `run_end.is_gate_event` reads), and such a decision's body and notification
+  say it spares them (`decisions.spares`, which was `spares_drawings`). No cut re-cuts, splits, or parks one
+  (`plan.SCOPE_DOWN_OWNER`): the stall's re-cut that parked them on the same run leaves them as they stand, and the
+  plan-time checks refuse a cut that parks one. A scope-down whose writer reports a block, or writes a file, is never
+  left `blocked` for a re-cut: it fails up the ladder, its resume told what a scope-down returns (`run_end.BLOCKED`). The
+  owner's and code's own `blocking: all` asks hold a scope-down as they hold a drawing ticket, and now a wave resting on
+  an end honours them too: it picks only the drawings and scope-downs the whole graph has on its frontier. At the
+  stopping rule's own ends the scope-down runs, the gates run again on the narrowed report, a result it changed is drawn
+  again first, and `run_ended` and `paper_judged` come only at the end that holds with no gate owed. The account's first
+  paragraph, and so the end notice, names what the gates came to at that end: the claim verdicts and kill arguments the
+  run took, how the last kill argument went, and each scope-down done, needing a person, or waiting for the next run.
 - A fixable verdict at the top rung under `autonomous` (ticket 134; Implementation Decisions 5, 16, and 17). On ticket
   122's live run four tickets on the rung ladder's top rung reached `needs_human` overnight with verdicts that named
   what to mend at a file and a line, and each was rerun by hand. Under `autonomous` the tier up's place on the top rung
