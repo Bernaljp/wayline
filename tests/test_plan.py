@@ -1037,6 +1037,41 @@ class ReplanTest(PlanCase):
                       report["stopped"] or "")
         self.assertEqual(self.calls(plan.PLANNER), [], "refused before a session is launched")
 
+    def scope_down_ticket(self):
+        """A scope-down as the run-end gates file one (ticket 103): the kill argument's on the general report; its id."""
+        from wayline import gates, run_end, sections
+        return gates.file_writing_ticket(
+            self.project, self.ledger, title=run_end.KILL_TITLE, touches=[], inputs=["research/REPORT.md"],
+            quality=["Does every point the kill argument left standing now meet a finding narrowed to what its artifacts support?"],
+            origin=run_end.KILL_ORIGIN, sections=[sections.RESULTS], demo="The general report renders the narrowed findings.",
+            body="## What the kill argument left standing\n\n- The gain is one seed's.\n")
+
+    def test_a_stall_replan_never_parks_a_scope_down_of_the_run_end_gates(self):
+        """Ticket 137: on the toy's live run a stall's re-cut parked the scope-downs the run's end waited on; they are the
+        run-end gates', which no cut takes back."""
+        taken = plan.superseded_by(plan.Cut("replan"), plan.read_all(self.project))
+        scope_down = self.scope_down_ticket()
+        self.script(planned(self.recut()))
+        report = plan.cut_graph(self.project, plan.Cut("replan"), notify=self.notify, pre_check=False)
+        self.assertEqual(report["superseded"], taken, "the scope-down is not the planner's to re-cut")
+        self.assertEqual(self.statuses()[scope_down], "open")
+        self.assertNotIn(scope_down, [event["ticket"] for event in self.events("ticket_cancelled")])
+        prompt = self.calls(plan.PLANNER)[0].request.prompt
+        self.assertIn("- #%d [open, kept] writing" % scope_down, prompt)
+        self.assertIn("a scope-down of the run-end gates, which the run's end waits on: no cut re-cuts or splits it", prompt)
+
+    def test_the_plan_check_refuses_a_cut_that_parks_a_scope_down_and_the_planner_never_splits_one(self):
+        scope_down = self.scope_down_ticket()
+        existing, index = plan.read_all(self.project), registry.build(self.project, harness_root=HARNESS_ROOT, pre_check=False)
+        failures, _ = plan.check_plan(self.recut(), self.project, existing, index, plan.Cut("split", of=scope_down), base=False)
+        self.assertIn("the cut parks ticket %d, a scope-down of the run-end gates, which the run's end waits on; no cut takes "
+                      "it back" % scope_down, failures)
+        self.set_status(scope_down, "failed")
+        report = plan.split(self.project, scope_down, notify=self.notify, pre_check=False)
+        self.assertIn("ticket %d is a scope-down of the run-end gates, which the run's end waits on; it is not split" % scope_down,
+                      report["stopped"] or "")
+        self.assertEqual(self.calls(plan.PLANNER), [], "refused before a session is launched")
+
     def test_the_planner_is_never_asked_to_split_a_change_record_s_harness_ticket(self):
         harness = self.harness_ticket()
         self.set_status(harness, "failed")

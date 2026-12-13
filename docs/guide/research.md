@@ -25,7 +25,10 @@ Findings that arrive after the drawing show under "Since the plots were drawn". 
 
 At every run end, before the end notice, the run-end gates test the general report: drawings of every changed result,
 sampled claim verdicts on claims never sampled, and the kill argument when the report changed. Their scope-downs are
-`writing` tickets that narrow claims.
+`writing` tickets that narrow claims. When the stopping rule ends the run, the scope-downs run before it ends, and so do
+the gates again and any drawing a narrowed result needs; the run ends once nothing is owed. After a spent budget or a
+strict stall the gates run once and their scope-downs wait for the next run. A question of the planner's never holds a
+scope-down back.
 
 ## Drawings and plots
 

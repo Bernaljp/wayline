@@ -10,13 +10,13 @@ On the toy's live run (ticket 122, `docs/verification/m8.md`), O1 to O4 were clo
 
 **Blocked by:** None - can start immediately. It edits the conductor's end step; 129, 134, and 136 edit nearby steps, so it runs alone or after them.
 
-**Status:** ready-for-agent
+**Status:** done
 
 **GitHub:** [#344](https://github.com/Bernaljp/wayline/issues/344) (mirror; the local file is the source)
 
 **Milestone:** after M8 (v1.1.x). **Spec:** Implementation Decision 17 (the stopping rule and budgets: the run-end gates; the paper order judged by the decider), M8 criteria 3 and 19; ticket 122's live record.
 
-- [ ] Replaying a journal where the objectives close and the kill argument fails: the scope-down launches, the gates run again, and `run_ended` follows only once they pass; covered with the fake launcher.
-- [ ] The same with a drawing owed: the run waits for it.
-- [ ] After `budget_spent`, the gates run once and the scope-downs wait, as now.
-- [ ] `python -m unittest` passes.
+- [x] Replaying a journal where the objectives close and the kill argument fails: the scope-down launches, the gates run again, and `run_ended` follows only once they pass; covered with the fake launcher.
+- [x] The same with a drawing owed: the run waits for it.
+- [x] After `budget_spent`, the gates run once and the scope-downs wait, as now.
+- [x] `python -m unittest` passes.

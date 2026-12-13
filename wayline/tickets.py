@@ -25,6 +25,7 @@ from wayline.ledger import Ledger
 
 __all__ = [
     "TicketError", "RESEARCH", "TICKETS", "GRAPH", "SCHEDULING_FIELDS", "STATUSES", "SATISFIED",
+    "WRITING", "VERIFIER", "SCOPE_DOWN_ORIGIN", "is_scope_down",
     "DECISION", "DRAWING", "PLANNER", "DOSSIER", "HARNESS", "HARDEST", "RESULT_HEADING", "works_in_the_harness", "DOCS", "DOCS_BUILD", "machine_acceptance",
     "slug", "filename", "relative_path", "next_id", "parse_ticket", "read_ticket", "read_tickets", "write_ticket",
     "snapshot", "attempts_from_events", "build_graph", "read_graph", "refresh_graph", "answered_graph", "answers_applied",
@@ -53,8 +54,15 @@ HARNESS = "harness"
 # The kind code opens at a rest point, one ticket per changed result (decision 17; ticket 100): `wayline.drawings.KIND`.
 DRAWING = "drawing"
 # `proposed_by` of the planner's decision tickets and of the confirmation a cut of the graph opens; none of them holds a
-# drawing ticket (ticket 136).
+# drawing ticket (ticket 136) or a scope-down (ticket 137).
 PLANNER = "planner"
+# What makes a ticket a run-end gate's scope-down (decision 17; ticket 103; `is_scope_down`), which the run's end waits on
+# and no question of the planner's holds (ticket 137). Its kind: `wayline.sections.WRITING`.
+WRITING = "writing"
+# Its author: the verifier role, `wayline.gates.VERIFIER`, which files it on a failed gate.
+VERIFIER = "verifier"
+# Its origin's prefix: one of the general report's claims or its kill argument, `wayline.provenance.REPORT_PATH` and `#`.
+SCOPE_DOWN_ORIGIN = "research/REPORT.md#"
 # The kind the conductor runs as a promotion through absorb, with no worker session (decision 17; ticket 98).
 DOSSIER = "dossier"
 # The kind the surveyor runs, on its own tier, searching the literature (decision 17; ticket 99).
@@ -151,6 +159,15 @@ def works_in_the_harness(ticket):
     merging it; the conductor's restart and the tick both ask this, so neither counts it as work owed.
     """
     return (ticket or {}).get("kind") == HARNESS and bool(_GLOBAL_CHANGE_RE.match(str((ticket or {}).get("origin") or "")))
+
+
+def is_scope_down(ticket):
+    """Whether a ticket is a scope-down a run-end gate filed on the general report (decision 17; ticket 103): a `writing`
+    ticket the verifier proposed, whose origin is one of the report's claims or its kill argument. `wayline.run_end`
+    reads it as its own; a graph entry carries `scope_down` for it (ticket 137)."""
+    ticket = ticket or {}
+    return (ticket.get("kind") == WRITING and ticket.get("proposed_by") == VERIFIER
+            and str(ticket.get("origin") or "").startswith(SCOPE_DOWN_ORIGIN))
 
 
 def machine_acceptance(ticket):
@@ -472,6 +489,8 @@ def _entry(ticket, attempt):
         entry["software"] = list(ticket["software"])  # the tools it needs before it is launchable (decision 17; ticket 82)
     if ticket["kind"] == DECISION and ticket.get("proposed_by"):
         entry["proposed_by"] = ticket["proposed_by"]  # whose question it is: the planner's holds no drawing ticket (ticket 136)
+    if is_scope_down(ticket):
+        entry["scope_down"] = True  # the run-end gates', which the run's end waits on: no planner's question holds it (ticket 137)
     return entry
 
 
@@ -638,11 +657,13 @@ def holds(decision, entry):
     It holds every ticket but the decision tickets, which stay so the question can be answered; and a decision the
     planner wrote, or the confirmation a cut of the graph opened (`proposed_by: planner`), does not hold a drawing
     ticket either: the drawing tickets code opened at a rest point are code's, and the paper order waits on them (ticket 136).
-    Every other decision, the owner's or code's own asks, holds the drawing tickets too.
+    Nor does it hold a run-end gate's scope-down, which the run's end waits on (ticket 137). Every other decision, the
+    owner's or code's own asks, holds both too.
     """
     if entry["kind"] == DECISION:
         return False
-    return not (entry["kind"] == DRAWING and decision.get("proposed_by") == PLANNER)
+    spared = entry["kind"] == DRAWING or bool(entry.get("scope_down"))
+    return not (spared and decision.get("proposed_by") == PLANNER)
 
 
 def _blocker_satisfied(blocker):

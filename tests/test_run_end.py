@@ -20,8 +20,9 @@ from tests.test_drawings import DrawingRunCase
 from tests.test_report import Classifier, RunCase, verdict
 from tests.test_results import file
 from wayline import project as projects
-from wayline import drawings, gates, provenance, run_end, tick, tickets, worker
+from wayline import drawings, gates, provenance, run_end, sections, tick, tickets, worker
 from wayline.conductor import Conductor
+from wayline.decisions import open_decision
 from wayline.ledger import Ledger
 from wayline.worker import Envelope
 from wayline.objectives import add_objective, change_objective
@@ -165,6 +166,22 @@ class Recorder:
 
     def __call__(self, event, text, project=None, ticket=None):
         self.sent.append((event, text, ticket))
+
+
+class KillStandsOnce:
+    """The verifier: the first kill argument on the general report fails, both its threads leaving a point standing, and
+    every later one passes, as every other verdict does."""
+
+    def __init__(self):
+        self.adjudicated = 0
+
+    def __call__(self, request, message):
+        if gates.ADJUDICATION_QUESTION in request.prompt:
+            self.adjudicated += 1
+            return verdict(passed=self.adjudicated > 1, text="The gain is one seed's.", locator="results/summary.json#auroc")
+        if gates.MEMO_QUESTION in request.prompt:
+            return verdict(passed=self.adjudicated > 0, text="The gain is one seed's.", locator="results/summary.json#auroc")
+        return verdict()
 
 
 def narrowed(ticket, replaces="t1-a1-f1"):
@@ -345,6 +362,74 @@ class RuleEndTest(GatesRunCase):
         [end] = self.index("run_ended")
         self.assertLess(max(self.index("verdict")), end)
 
+    def confirm_open(self):
+        """The planner's confirmation of a re-cut graph, open and holding every ticket (`blocking: all`), as a stall's
+        replan leaves it (ticket 137: the toy's live run, decision 157)."""
+        identifier = open_decision(self.project, "Confirm the re-cut graph?", options=["confirm", "revise"], blocking="all",
+                                   proposed_by="planner", origin="plan: confirm research/graph.json",
+                                   notify=lambda *args: None)["ticket"]
+        self.commit("the planner's confirmation")
+        return identifier
+
+    def test_a_failed_kill_argument_continues_the_run_past_the_planners_question_until_the_gates_pass(self):
+        """Ticket 137: the objectives closed with the planner's confirmation open; the kill argument failed and the run
+        ended two seconds later, its scope-down held off the frontier. The scope-down is the gates': no planner's
+        question holds it, and the run ends once the gates run again and pass."""
+        self.close_the_objective()
+        decision = self.confirm_open()
+        scope_down = decision + 1
+        self.conduct(verifier=KillStandsOnce(), writer=[narrowed(scope_down)])
+        launched = [event["payload"]["ticket"] for event in self.events("ticket_launched")]
+        self.assertEqual(launched, [scope_down], "the scope-down alone: never ticket 2, which the question holds")
+        self.assertEqual([payload["pass"] for payload in self.verdicts("kill_argument")], [False, True],
+                         "the gates ran again on the narrowed report, and passed")
+        self.assertEqual(self.ended(), ["objectives_closed"])
+        [end] = self.index("run_ended")
+        [done_at] = self.index("ticket_done", lambda payload: payload["ticket"] == scope_down)
+        self.assertLess(done_at, end)
+        self.assertLess(max(self.index("verdict")), end)
+        self.assertEqual(self.ticket(decision)["status"], "open", "the question waits for its answer; the end does not")
+        said = ("The run-end gates at its end: 2 claim verdicts, all passed; 2 kill arguments on REPORT.md, the last passed; "
+                "scope-down ticket %d done." % scope_down)
+        [(event, notice, _)] = self.recorder.sent
+        self.assertEqual(event, "run_ended")
+        self.assertIn(said, notice, "the end notice names the gates' outcome at the end that held")
+        stands = (self.project / "research" / "ACCOUNT.md").read_text(encoding="utf-8").split("## ")[1]
+        self.assertIn(said, stands, "so does the account's first paragraph")
+
+    def test_a_scope_down_that_reports_blocked_fails_and_its_resume_is_told_what_a_scope_down_does(self):
+        """No cut takes a scope-down back (ticket 137), so one is never left `blocked` for a planner's re-cut: it fails up
+        the ladder, its resume told what a scope-down returns, and the run ends once the gates pass."""
+        self.close_the_objective()
+        blocked = done(3, status="blocked", summary="the seeds are elsewhere", outputs_written=[], blocked_on="results/raw/seeds.csv")
+        self.conduct(verifier=KillStandsOnce(), writer=[blocked, narrowed(3)])
+        self.assertEqual(self.events("ticket_blocked"), [], "a scope-down is never left blocked for a planner's re-cut")
+        [failed] = self.events("ticket_failed")
+        self.assertEqual((failed["payload"]["ticket"], failed["payload"]["next"]), (3, "resume"))
+        self.assertIn("results/raw/seeds.csv", failed["payload"]["reason"])
+        resumed = [call for call in self.calls if call.request.role == "writer"][1]
+        self.assertIn("data it lacks narrows the claim further, never a block", resumed.message)
+        self.assertIn(self.ticket(3)["status"], ("done", "accepted"))
+        self.assertEqual([payload["pass"] for payload in self.verdicts("kill_argument")], [False, True])
+        self.assertEqual(self.ended(), ["objectives_closed"])
+
+    def test_an_owners_ask_holding_every_ticket_holds_the_scope_down_while_the_run_rests_on_its_gates(self):
+        """The owner's or code's `blocking: all` ask holds a scope-down as it holds a drawing ticket (ticket 136): a wave
+        resting on the end's gates launches none it holds, and the run ends with the scope-down waiting."""
+        self.close_the_objective(other=False)
+        waiting = gates.file_writing_ticket(
+            self.project, self.ledger, title=run_end.KILL_TITLE, touches=[], inputs=["research/REPORT.md"], quality=["Narrowed?"],
+            origin=run_end.KILL_ORIGIN, sections=["results"], demo="The report renders the narrowed findings.",
+            body="## What the kill argument left standing\n\n- The gain is one seed's.\n")
+        open_decision(self.project, "Hold everything?", options=["hold", "go on"], blocking="all", human_only=True,
+                      proposed_by="human", notify=lambda *args: None)
+        self.commit("a scope-down waiting from an earlier run, and the owner's ask")
+        self.conduct()
+        self.assertTrue(self.verdicts("claim_support"), "the gates ran beside the wave, in slots, while the run rested")
+        self.assertEqual(self.events("ticket_launched"), [], "the ask holds the scope-down, as it holds every ticket")
+        self.assertEqual(self.ticket(waiting)["status"], "open")
+        self.assertEqual(self.ended(), ["objectives_closed"])
+
     def test_the_tick_relaunches_a_run_that_continues_for_its_scope_down_and_not_one_that_ended(self):
         self.close_the_objective()
         self.started()
@@ -397,6 +482,9 @@ class OnceEndTest(GatesRunCase):
         banner = self.report().split("## 1.")[0]
         self.assertIn("ticket %d" % fields["id"], banner)
         self.assertIn("The products raise the AUROC to 0.71.", banner)
+        [(_, notice, _)] = self.recorder.sent
+        self.assertIn("The run-end gates at its end: 1 claim verdict, 1 failed; the kill argument on REPORT.md passed; "
+                      "scope-down ticket %d waits for the next run." % fields["id"], notice)
 
     def test_after_a_strict_stall_the_gates_run_once_and_the_run_ends_stall_strict(self):
         self.ledger.append_event("stall", {"waves": 3, "action": "stop"})
@@ -434,6 +522,13 @@ class EndKindTest(unittest.TestCase):
             self.assertEqual((run_end.runs_gates(reason), run_end.continues(reason)), (True, False), reason)
         for reason in ("stopped", "switched"):
             self.assertEqual((run_end.runs_gates(reason), run_end.continues(reason)), (False, False), reason)
+
+
+class ScopeDownWordsTest(unittest.TestCase):
+    def test_the_frontier_knows_a_scope_down_by_the_words_the_gates_file_it_with(self):
+        """`tickets.is_scope_down` is the one predicate, which the frontier reads (ticket 137): its words are the gates'."""
+        self.assertEqual((tickets.WRITING, tickets.VERIFIER, tickets.SCOPE_DOWN_ORIGIN),
+                         (sections.WRITING, gates.VERIFIER, provenance.REPORT_PATH + "#"))
 
 
 class OwedTest(SampleCase):
@@ -488,3 +583,47 @@ class DrawingsFirstTest(DrawingRunCase):
         self.assertEqual(steps, [("drawing", "accepted"), ("verdict", "claim_support"), ("verdict", "kill_argument"),
                                  ("run_ended", None)])
         self.assertEqual(self.payload("run_ended")["reason"], "frontier_empty")
+
+
+class DrawingOwedAtTheRuleEndTest(DrawingRunCase):
+    """Ticket 137 with a drawing owed: the objectives closed with the planner's confirmation open, the kill argument fails
+    once, and the scope-down's narrowed finding changes R1, which is owed a drawing again."""
+
+    def test_the_run_waits_for_the_drawing_its_scope_down_owes_then_runs_the_gates_again_and_ends(self):
+        from wayline.objectives import change_objective
+        add_objective(self.project, R1)
+        change_objective(self.project, "O1", "answered", "owner", answer="Yes.", evidence=["res:t1-a1/results/summary.json#auroc"])
+        open_decision(self.project, "Confirm the re-cut graph?", options=["confirm", "revise"], blocking="all",
+                      proposed_by="planner", origin="plan: confirm research/graph.json", notify=lambda *args: None)
+        self.git("add", "-A")
+        self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "an objective answered, a re-cut to confirm")
+        with worker.use_fake() as fake:
+            for _ in range(2):
+                fake.script(respond=self.plotter(), role=drawings.ROLE)
+            for _ in range(6):
+                fake.script(respond=Classifier(), role="classifier")
+            verifier = KillStandsOnce()
+            for _ in range(24):
+                fake.script(respond=verifier, role="verifier")
+            fake.script(respond=lambda request, message: narrowed(int(request.env["WAYLINE_TICKET"])), role="writer")
+            self.conductor = Conductor(self.project, out=io.StringIO())
+            self.conductor.readings = machine.recorded
+            self.conductor.drawing_python = sys.executable
+            results = []
+            while len(results) < 24 and not (results and results[-1].ended):
+                results += drive(self.conductor, 1)
+                self.conductor.settle()
+        self.assertEqual(self.payload("run_ended")["reason"], "objectives_closed")
+        events = self.events()
+        at = lambda predicate: [index for index, event in enumerate(events) if predicate(event["event"], event["payload"])]
+        drawn = at(lambda name, payload: name == "drawing" and payload.get("outcome") == "accepted")
+        self.assertEqual([events[index]["payload"]["version"] for index in drawn], [1, 2], "R1 drawn, then drawn again")
+        [scoped] = [fields["id"] for fields in run_end.scope_downs(self.project)]
+        [done_at] = at(lambda name, payload: name == "ticket_done" and payload["ticket"] == scoped)
+        kills = at(lambda name, payload: name == "verdict" and payload["verdict_type"] == "kill_argument")
+        self.assertEqual([events[index]["payload"]["pass"] for index in kills], [False, True])
+        [end] = at(lambda name, payload: name == "run_ended")
+        self.assertLess(drawn[0], kills[0], "the drawings first, then the gates")
+        self.assertLess(done_at, drawn[1], "the scope-down lands and its result is drawn again")
+        self.assertLess(drawn[1], kills[1], "the gates run again once the drawing owed is done")
+        self.assertLess(kills[1], end)
