@@ -64,12 +64,12 @@ class BlindTickTest(TickCase):
         # The conductor journals what a worker's stream read, between two ticks.
         self.journal("pacing", {"five_hour": 0.3, "seven_day": 0.2, "fable": None, "action": "normal", "fable_action": "normal"},
                      at=self.now - 300)
-        self.blind_tick()
-        self.blind_tick()
-        self.assertEqual(self.action(), "normal")
-        for _ in range(2):
+        self.blind_tick()  # finds the reading: not blind, so it counts for nothing
+        for _ in range(3):
             self.blind_tick()
-        self.assertEqual(self.action(), "cheap_only", "four blind ticks after the reading")
+        self.assertEqual(self.action(), "normal", "three blind ticks since the reading")
+        self.blind_tick()
+        self.assertEqual(self.action(), "cheap_only", "the fourth blind tick since the reading")
 
     def test_the_blind_action_never_loosens_a_stop(self):
         self.journal("pacing", {"five_hour": 0.95, "seven_day": 0.2, "fable": None, "action": "stop", "fable_action": "normal"},
@@ -144,6 +144,83 @@ class BlindConductorTest(InFlightCase):
         made.wave()
         self.assertEqual(made.action, "normal")
         self.assertEqual(replay.replay(self.events()).pacing["action"], "normal")
+
+
+class BlindAfterAReadingTest(InFlightCase):
+    """A conductor that read a window once, whose workers then went quiet: the usual blind run (ticket 144)."""
+
+    def stamped(self, payload, at):
+        self.ledger.append_event("pacing", payload, ts=ts(at))
+
+    def reading(self, at, action="normal", five_hour=0.2):
+        self.stamped({"five_hour": five_hour, "seven_day": 0.1, "fable": None, "action": action, "fable_action": "normal"}, at)
+
+    def blind(self, at):
+        self.stamped({"five_hour": None, "seven_day": None, "fable": None, "action": "cheap_only", "fable_action": "normal"}, at)
+
+    def pacings(self):
+        return self.events("pacing")
+
+    def test_the_blind_action_outranks_a_reading_the_conductor_took_before_it(self):
+        self.retire_ticket_one()
+        self.commit_research()
+        now = time.time()
+        self.reading(now - 3 * HOUR)
+        made = self.conductor()
+        made.wave()
+        self.assertEqual(made.action, "normal")
+        self.blind(now - 10)
+        before = len(self.pacings())
+        made.wave()
+        made.wave()
+        self.assertEqual(made.action, "cheap_only")
+        self.assertEqual(len(self.pacings()), before, "the old utilizations are not journaled again as a new reading")
+        self.assertEqual(replay.replay(self.events()).pacing["action"], "cheap_only")
+        restarted = self.conductor()
+        restarted.wave()
+        self.assertEqual(restarted.action, "cheap_only", "a restart replays the journal to the same state")
+        self.assertEqual(len(self.pacings()), before)
+
+    def test_only_a_reading_observed_after_the_blind_event_ends_it(self):
+        self.retire_ticket_one()
+        self.commit_research()
+        now = time.time()
+        self.reading(now - 3 * HOUR)
+        self.blind(now - 100)
+        made = self.conductor()
+        made.wave()
+        self.assertEqual(made.action, "cheap_only")
+        made.windows.record("five_hour", 0.3, None, now)  # a stream's reading, observed after the blind event
+        made.wave()
+        self.assertEqual(made.action, "normal")
+        self.assertEqual(replay.replay(self.events()).pacing["action"], "normal")
+
+    def test_a_tick_s_reading_journaled_after_the_blind_event_ends_it_for_a_conductor_and_a_restart(self):
+        self.retire_ticket_one()
+        self.commit_research()
+        now = time.time()
+        self.reading(now - 3 * HOUR)
+        self.blind(now - 100)
+        made = self.conductor()
+        made.wave()
+        self.reading(now - 5, five_hour=0.4)
+        made.wave()
+        self.assertEqual(made.action, "normal")
+        restarted = self.conductor()
+        restarted.wave()
+        self.assertEqual(restarted.action, "normal")
+
+    def test_a_stop_stands_through_a_blind_event(self):
+        self.retire_ticket_one()
+        self.commit_research()
+        now = time.time()
+        self.reading(now - 600, action="stop", five_hour=0.95)
+        made = self.conductor()
+        made.wave()
+        self.assertEqual(made.action, "stop")
+        self.blind(now - 10)
+        made.wave()
+        self.assertEqual(made.action, "stop")
 
 
 class LaunchCapTest(InFlightCase):

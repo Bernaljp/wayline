@@ -1049,7 +1049,7 @@ def count_blind_tick(project, ledger, now, blind):
                 break
             payload = event.get("payload") or {}
             if event.get("event") == PACING and any(payload.get(name) is not None for name in pacing.WINDOWS):
-                before = 0
+                blind = False  # a reading since the last tick: this tick is not blind, and the count starts again
                 break
     count = before + 1 if blind else 0
     try:

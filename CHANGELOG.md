@@ -38,7 +38,7 @@ lists it read-only, marked with its tag.
   `/usage` or from a worker's stream, the action is `cheap_only`, journaled once as `pacing` with those windows null;
   the first reading from either surface ends it, a running conductor takes it, and `wayline status` says "blind".
   Unlike a `cheap_only` a reading set, it still takes the verdicts, the decider, a split, a replan, and the run-end gates
-  one session at a time, so a blind run ends. `per_window_worker_budget` is now 60: the `ticket_launched` and
+  one session at a time (and the evolver after the run), so a blind run ends, and a conductor that read a window earlier takes it too, until a reading observed after it comes. `per_window_worker_budget` is now 60: the `ticket_launched` and
   `ticket_resumed` events of any five hours, counted from the journal; at the cap a launch waits, and the wave and
   `wayline status` say until when.
 
