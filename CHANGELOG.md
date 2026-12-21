@@ -33,6 +33,14 @@ refuses a project made before it, which keeps its old tag or starts again on the
 project from the old one's materials), every verb that writes to it refuses with the same message, and the dashboard
 lists it read-only, marked with its tag.
 
+- The unit install refuses a temporary home, and a failed tick says so (ticket 142; Implementation Decision 7). `install_units`
+  raises `UnitsRefused` before it writes a file or calls the manager when `WAYLINE_HOME` is set and `XDG_CONFIG_HOME` is not,
+  naming `WAYLINE_UNITS=none` and `XDG_CONFIG_HOME` as the ways on; `wayline init` still lays the project out and says the units
+  were not installed. `wayline-tick.service` gains `OnFailure=wayline-tick-failed.service`, a fourth unit that stands on its own
+  (no harness directory, no log under the harness home) and tells the owner through `notify-send`, then `hermes send` when
+  the project named an interpreter, once per run of failed ticks. `TimeoutStartSec=20min` replaces `RuntimeMaxSec=20min`,
+  which systemd ignores for `Type=oneshot`. Upgrade with `wayline init` under the real home to write the new units.
+
 - A code repository for code that starts outside `code/` (ticket 132; Implementation Decision 17). On the toy's live
   run the owner answered setup's seventh question for a package under `src/`: the private remote was created at once
   with nothing to publish, the cut code tickets writing `src/toy/` were refused by the touch-set rule, and a stall's

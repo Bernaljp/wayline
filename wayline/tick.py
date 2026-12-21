@@ -43,6 +43,7 @@ import getpass
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -66,7 +67,7 @@ from wayline.tickets import DECISION as DECISION_KIND
 from wayline.tickets import SATISFIED, frontier, is_open_decision, next_id, read_tickets, refresh_graph, write_ticket
 
 __all__ = [
-    "UnitError", "UnitsOff", "TICK_SERVICE", "TICK_TIMER", "DASHBOARD_SERVICE", "UNITS", "CONDUCTOR_UNIT",
+    "UnitError", "UnitsOff", "UnitsRefused", "FAILED_SERVICE", "TICK_SERVICE", "TICK_TIMER", "DASHBOARD_SERVICE", "UNITS", "CONDUCTOR_UNIT",
     "UNITS_ENV", "ENV_FILE", "TOKEN_VARIABLE", "unit_directory", "stamp_path", "env_path", "unit_files",
     "install_units", "uninstall_units", "detach_argv", "launch_detached", "ensure_dashboard",
     "write_env_file", "offer_env_file", "use_fake_systemd", "FakeSystemd",
@@ -79,7 +80,8 @@ __all__ = [
 TICK_SERVICE = "wayline-tick.service"
 TICK_TIMER = "wayline-tick.timer"
 DASHBOARD_SERVICE = "wayline-dashboard.service"
-UNITS = (TICK_SERVICE, TICK_TIMER, DASHBOARD_SERVICE)
+FAILED_SERVICE = "wayline-tick-failed.service"
+UNITS = (TICK_SERVICE, TICK_TIMER, DASHBOARD_SERVICE, FAILED_SERVICE)
 # What `enable --now` starts: the timer fires the tick service, which nothing enables on its own.
 ENABLED = (TICK_TIMER, DASHBOARD_SERVICE)
 # Where `enable` links each enabled unit, from its `WantedBy=`.
@@ -102,12 +104,14 @@ BUSY_STATES = ("active", "activating", "deactivating", "reloading", "refreshing"
 TICK_SERVICE_TEXT = """\
 [Unit]
 Description=wayline tick
+OnFailure=wayline-tick-failed.service
 [Service]
 Type=oneshot
 EnvironmentFile=-{state}/env
 ExecStart={python} -m wayline tick
+ExecStartPost=/bin/rm -f %t/wayline-tick-failed
 WorkingDirectory={harness}
-RuntimeMaxSec=20min
+TimeoutStartSec=20min
 StandardOutput=append:{state}/tick.log
 StandardError=append:{state}/tick.log
 """
@@ -122,6 +126,23 @@ AccuracySec=1min
 [Install]
 WantedBy=timers.target
 """
+
+# Stands on its own: no harness directory, no log under the harness home, a command line fixed at install,
+# because a missing harness directory (200/CHDIR) and a missing log directory (209/STDOUT) are the two
+# failures on record. The marker in the runtime directory makes a run of failed ticks one notice: the
+# condition skips the unit while it stands, and the tick service removes it after a tick that succeeded.
+FAILED_SERVICE_TEXT = """\
+[Unit]
+Description=wayline tick failed
+[Service]
+Type=oneshot
+ExecCondition=/usr/bin/test ! -e %t/wayline-tick-failed
+ExecStartPre=/usr/bin/touch %t/wayline-tick-failed
+ExecStart=/bin/sh -c "{script}"
+"""
+
+FAILED_NOTICE = "wayline tick failed"
+FAILED_BODY = "journalctl --user -u wayline-tick.service says why"
 
 DASHBOARD_SERVICE_TEXT = """\
 [Unit]
@@ -144,6 +165,10 @@ ENV_EXPLAINED = (
 
 class UnitError(ValueError):
     """A unit the manager refused, or a launch that would double a running conductor."""
+
+
+class UnitsRefused(UnitError):
+    """`WAYLINE_HOME` moved without `XDG_CONFIG_HOME`: the units would be the owner's, pointing at a temporary home."""
 
 
 class UnitsOff(UnitError):
@@ -173,8 +198,21 @@ def env_path():
     return home() / ENV_FILE
 
 
-def unit_files(harness_root=None, interpreter=None, wayline_home=None):
-    """The three unit files by name, with absolute paths for this harness checkout and interpreter."""
+def _failed_script(hermes_python=None):
+    """What the notifier unit runs, written for a systemd double-quoted argument of `/bin/sh -c`."""
+    script = "notify-send -a wayline -u normal '%s' '%s'" % (FAILED_NOTICE, FAILED_BODY)
+    if hermes_python:
+        quoted = shlex.quote(hermes_python)
+        script += " || %s -m hermes_cli.main send --to telegram --subject '[wayline]' '%s: %s'" % (quoted, FAILED_NOTICE, FAILED_BODY)
+    return script.replace("\\", "\\\\").replace('"', '\\"').replace("$", "$$").replace("%", "%%")
+
+
+def unit_files(harness_root=None, interpreter=None, wayline_home=None, hermes_python=None):
+    """The unit files by name, with absolute paths for this harness checkout and interpreter.
+
+    `hermes_python` is the interpreter the project named for `hermes send`; the notifier unit carries it
+    in its fixed command line, and without one it stops at `notify-send`.
+    """
     python = os.path.abspath(interpreter or sys.executable)
     values = {
         "python": '"%s"' % python if any(character.isspace() for character in python) else python,
@@ -185,6 +223,7 @@ def unit_files(harness_root=None, interpreter=None, wayline_home=None):
         TICK_SERVICE: TICK_SERVICE_TEXT.format(**values),
         TICK_TIMER: TICK_TIMER_TEXT,
         DASHBOARD_SERVICE: DASHBOARD_SERVICE_TEXT.format(**values),
+        FAILED_SERVICE: FAILED_SERVICE_TEXT.format(script=_failed_script(hermes_python)),
     }
 
 
@@ -232,8 +271,21 @@ def _spelled(argv):
 # --- install and uninstall -------------------------------------------------------------------------------
 
 
-def install_units(harness_root=None, interpreter=None):
-    """Write the three units where they differ, reload the manager, enable the timer and the dashboard.
+def refuse_borrowed_directory():
+    """Raise `UnitsRefused` when `WAYLINE_HOME` is set and `XDG_CONFIG_HOME` is not.
+
+    The state paths follow `WAYLINE_HOME` and the unit directory does not, so units written then would
+    be the owner's, pointing the tick, its log, and the dashboard at a home that may be deleted.
+    """
+    if os.environ.get("WAYLINE_HOME") and not os.environ.get("XDG_CONFIG_HOME"):
+        raise UnitsRefused(
+            "WAYLINE_HOME is set and XDG_CONFIG_HOME is not, so the units would be written into your own "
+            "~/.config/systemd/user and point at %s. For a test run, set WAYLINE_UNITS=none; if you moved the "
+            "harness home for good, set XDG_CONFIG_HOME as well." % home())
+
+
+def install_units(harness_root=None, interpreter=None, hermes_python=None):
+    """Write the four units where they differ, reload the manager, enable the timer and the dashboard.
 
     Returns `{"directory", "written", "enabled", "problems", "skipped"}`: `written` names the files this
     call changed, so a second install reports none, and `problems` carries every command the manager
@@ -244,13 +296,14 @@ def install_units(harness_root=None, interpreter=None):
     if units_off():
         report["skipped"] = "%s=%s" % (UNITS_ENV, NONE)
         return report
+    refuse_borrowed_directory()
     directory = unit_directory()
     report["directory"] = str(directory)
     state = home()
     # `StandardOutput=append:` needs the log's directory to exist when the tick first runs.
     state.mkdir(parents=True, exist_ok=True)
     directory.mkdir(parents=True, exist_ok=True)
-    for name, text in unit_files(harness_root, interpreter, state).items():
+    for name, text in unit_files(harness_root, interpreter, state, hermes_python).items():
         path = directory / name
         try:
             current = path.read_text(encoding="utf-8")
@@ -269,11 +322,11 @@ def install_units(harness_root=None, interpreter=None):
 
 
 def uninstall_units():
-    """Disable, stop, clean, and remove exactly the three units, and nothing else (decision 7).
+    """Disable, stop, clean, and remove exactly the four units, and nothing else (decision 7).
 
     The manager's refusals are notes rather than failures: a unit that was never installed makes
     `disable` exit nonzero, and that is the state an uninstall wants. Whatever the manager could not
-    do is still done on disk: the three files, the two `enable` links, and the timer's stamp.
+    do is still done on disk: the four files, the two `enable` links, and the timer's stamp.
     """
     report = {"directory": None, "removed": [], "notes": [], "skipped": None}
     if units_off():
@@ -524,10 +577,16 @@ def use_fake_systemd(root):
     """Stand a `FakeSystemd` under `root` in for the user manager for the length of a block."""
     global _FAKE
     previous, _FAKE = _FAKE, FakeSystemd(root)
+    config = os.environ.get("XDG_CONFIG_HOME")
+    os.environ["XDG_CONFIG_HOME"] = str(_FAKE.units.parent.parent)  # the fake's directory is the config home, as it is for the owner who moved both
     try:
         yield _FAKE
     finally:
         _FAKE = previous
+        if config is None:
+            os.environ.pop("XDG_CONFIG_HOME", None)
+        else:
+            os.environ["XDG_CONFIG_HOME"] = config
 
 
 # --- the tick (ticket 14) ---------------------------------------------------------------------------------------
