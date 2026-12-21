@@ -525,6 +525,11 @@ class _Run:
     after: int = None  # the index where the next run starts (or the journal ends): the run-end gates lie between
     crash: int = None  # the index of the `run_ended` with `reason: crashed` of a run that reached no end (ticket 146)
 
+    @property
+    def closed(self):
+        """The index of the `run_ended` that closed it, a crash's included; None for a run that was killed or is live."""
+        return self.crash if self.end is None else self.end
+
 
 def _runs(events):
     """Every run, from its `run_started` to its `run_ended`.
@@ -605,9 +610,8 @@ def _run_bounds(run, events, now):
     """`(start, end)` of a run in epoch seconds: to its `run_ended`, a crash's included, else to its last event when a
     later run started (a run that died with no end), else to `now` while it is live."""
     start = pacing.epoch(events[run.start].get("ts"))
-    closed = run.crash if run.end is None else run.end
-    if closed is not None:
-        end = pacing.epoch(events[closed].get("ts"))
+    if run.closed is not None:
+        end = pacing.epoch(events[run.closed].get("ts"))
     elif run.after < len(events):
         end = pacing.epoch(events[max(run.start, run.after - 1)].get("ts"))
     else:
@@ -842,8 +846,7 @@ def _earlier_runs(runs, context):
     for run in runs:
         span = _span(run, context.events)
         per = _per_ticket(span)
-        closed = run.crash if run.end is None else run.end
-        end = context.events[closed] if closed is not None else None
+        end = context.events[run.closed] if run.closed is not None else None
         lines.append("| %d | %s | %s | %s | %d | %d | %d | %.1f | %.2f |" % (
             run.number, _when(context.events[run.start].get("ts")), _when(end.get("ts")) if end else "never journaled",
             (end.get("payload") or {}).get("reason") if end else "none", _waves(span),
@@ -1147,15 +1150,24 @@ def take_edit(project, relative, report, events=None):
 
 
 def commit_edit(project, relative):
-    """Commit `research/<relative>` alone, as the owner left it; returns the commit, or "" when it could not be committed."""
+    """Commit `research/<relative>` alone, as the owner left it; returns the commit, or "" when git refused it.
+
+    A git that never finished raises `AccountError`: the render that asked stops there, so the edit is not written over,
+    and the next render commits it.
+    """
     project = Path(project).resolve()
     target = "research/" + relative
-    identity = () if git_command.run(project, "config", "user.email").stdout.strip() else IDENTITY
-    if git_command.run(project, "add", "--", target).returncode != 0:
+
+    def git(*args, identity=()):
+        return git_command.run(project, *args, identity=identity, ok=None, fail=lambda done: AccountError(
+            "the edit of %s could not be kept: git %s: %s" % (target, args[0], git_command.said(done))))
+
+    identity = () if git("config", "user.email").stdout.strip() else IDENTITY
+    if git("add", "--", target).returncode != 0:
         return ""
-    if git_command.run(project, "commit", "-q", "-m", EDIT_COMMIT % relative, "--", target, identity=identity).returncode != 0:
+    if git("commit", "-q", "-m", EDIT_COMMIT % relative, "--", target, identity=identity).returncode != 0:
         return ""
-    head = git_command.run(project, "rev-parse", "HEAD")
+    head = git("rev-parse", "HEAD")
     return head.stdout.strip() if head.returncode == 0 else ""
 
 

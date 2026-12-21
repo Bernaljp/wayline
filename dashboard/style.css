@@ -147,7 +147,7 @@
     --node-needs-human: #472c13;
     --node-parked: #171d25;
     --node-frontier: #123630;
-  --node-unknown: #20262d;
+    --node-unknown: #20262d;
 
     --src-owner: #c39cea;      --src-owner-soft: #2a1b3b;
     --src-result: #7ab6f0;     --src-result-soft: #11253b;

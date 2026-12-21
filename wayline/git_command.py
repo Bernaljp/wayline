@@ -12,7 +12,7 @@ that lock. `run` is the one place git is started, always as `git -C <cwd>`, with
 - **Each caller keeps its own error.** `fail(done)` makes the exception a failed command raises, in the
   caller's words. A command that never finished always raises it, whatever `ok` accepts: `ok=None` is for a
   caller that reads an answer from git's exit code, and a git that did not finish gave none. Without `fail`
-  nothing is raised.
+  nothing is raised, so only a call whose result nobody reads may leave it out, which a test checks.
 """
 
 import os
@@ -35,20 +35,19 @@ NO_PROMPT = {"GIT_TERMINAL_PROMPT": "0"}
 _POLL_S = 0.05
 
 
-def run(cwd, *args, identity=(), ok=(0,), fail=None, timeout=None, text=True, env=None, runner=None):
+def run(cwd, *args, identity=(), ok=(0,), fail=None, timeout=None, text=True, runner=None):
     """`git -C <cwd> <identity> <args>`, captured: the finished command, with `returncode`, `stdout`, and `stderr`.
 
     `identity` is the committer's flags (`-c user.name=...`); `ok` the exit codes accepted, None for any git
     gives; `fail(done)` the exception a command outside them raises. `timeout` is in seconds; left out, it
     is `TIMEOUT_S`, or `LONG_TIMEOUT_S` for `worktree add`, which writes a whole tree. `text=False` hands back
-    bytes. `env` is laid over this process's environment. `runner(argv, timeout=, env=)` replaces the process,
-    for a caller whose tests record the tool runner; its streams are bytes.
+    bytes. `runner(argv, timeout=, env=)` replaces the process, for a caller whose tests record the tool runner; its
+    streams are bytes.
     """
     argv = ["git", "-C", str(cwd), *identity, *(str(arg) for arg in args)]
     if timeout is None:
         timeout = LONG_TIMEOUT_S if args[:2] == ("worktree", "add") else TIMEOUT_S
-    env = dict(env or {}, **NO_PROMPT)
-    done = runner(argv, timeout=timeout, env=env) if runner is not None else _execute(argv, timeout, text, env)
+    done = runner(argv, timeout=timeout, env=dict(NO_PROMPT)) if runner is not None else _execute(argv, timeout, text)
     if fail is not None and (not finished(done) or (ok is not None and done.returncode not in ok)):
         raise fail(done)
     return done
@@ -60,17 +59,18 @@ def finished(done):
 
 
 def said(done):
-    """What a command printed about its failure: its stderr, else its stdout."""
-    return (done.stderr or done.stdout or "").strip()
+    """What a command printed about its failure, as text: its stderr, else its stdout."""
+    printed = done.stderr or done.stdout or ""
+    return (printed if isinstance(printed, str) else printed.decode("utf-8", "replace")).strip()
 
 
-def _execute(argv, timeout, text, env):
+def _execute(argv, timeout, text):
     """Run git to its end, or stop it at `timeout`. Files take its streams rather than pipes, so a process a hook left
     behind, which would hold a pipe open, never keeps the harness waiting after git itself returned."""
     options = {"mode": "w+"} if text else {"mode": "w+b"}
     with tempfile.TemporaryFile(**options) as out, tempfile.TemporaryFile(**options) as err:
         try:
-            process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=out, stderr=err, env=dict(os.environ, **env),
+            process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=out, stderr=err, env=dict(os.environ, **NO_PROMPT),
                                        start_new_session=True)
         except OSError as failure:
             code = NOT_FOUND if isinstance(failure, FileNotFoundError) else NOT_STARTED

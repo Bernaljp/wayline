@@ -9,12 +9,13 @@ it (findings filed, a drawing accepted, the reports rendered), and reads what th
 import http.client
 import json
 import threading
+from unittest import mock
 
 from tests.projects import open_goal, open_objective
 from tests.test_reports import ReportsCase
 from tests.test_results import file
 from tests.test_drawings import R1
-from wayline import TAG, provenance, reports
+from wayline import TAG, pacing, provenance, reports
 from wayline.dashboard import LOOPBACK, make_server
 from wayline.project import register, set_active
 
@@ -346,7 +347,7 @@ class ProjectsPageTest(DrawnProjectCase):
     def test_each_project_has_the_accounts_standing_line_its_run_state_and_its_waiting_count(self):
         [entry] = self.get("/api/projects").json["projects"]
         self.assertIn("No run has started yet.", entry["standing"])
-        self.assertEqual(entry["run_state"], {"state": "not started", "since": None, "reason": None, "pauses": [], "workers": 0, "conductor": False})
+        self.assertEqual(entry["run_state"], {"state": "not started", "since": None, "reason": None, "ending": None, "pauses": [], "workers": 0, "conductor": False})
         self.assertEqual(entry["waiting"], 0)
         self.ledger.append_event("run_started", {"autonomy": "checkpoints"})
         [entry] = self.get("/api/projects").json["projects"]
@@ -365,10 +366,10 @@ class ProjectsPageTest(DrawnProjectCase):
         [pause] = self.run_state()["pauses"]
         self.assertEqual((pause["kind"], pause["until"]), ("owner", None))
         self.assertTrue(pause["since"], "the control event's time, which the replay does not keep")
-        self.ledger.append_event("paused", {"window": "five_hour", "resets_at": "2026-12-21T18:00:00Z", "utilization": 0.97})
+        self.ledger.append_event("paused", {"window": "five_hour", "resets_at": "2099-12-21T18:00:00Z", "utilization": 0.97})
         kinds = {item["kind"]: item for item in self.run_state()["pauses"]}
         self.assertEqual(set(kinds), {"owner", "window"})
-        self.assertEqual(kinds["window"]["until"], "2026-12-21T18:00:00Z")
+        self.assertEqual(kinds["window"]["until"], "2099-12-21T18:00:00Z")
         self.assertTrue(kinds["window"]["since"])
         self.ledger.append_event("control", {"command": "resume", "args": {}, "by": "owner"})
         self.assertEqual([item["kind"] for item in self.run_state()["pauses"]], ["window"])
@@ -379,13 +380,26 @@ class ProjectsPageTest(DrawnProjectCase):
         self.ledger.append_event("unpaused", {})
         self.assertEqual(self.run_state()["pauses"], [])
 
+    def test_a_windows_pause_stands_until_its_reset_though_no_conductor_is_there_to_end_it(self):
+        self.ledger.append_event("run_started", {"autonomy": "checkpoints"})
+        self.ledger.append_event("control", {"command": "pause", "args": {}, "by": "owner"})
+        self.ledger.append_event("paused", {"window": "five_hour", "resets_at": "2099-12-21T18:00:00Z", "utilization": 0.97})
+        kinds = lambda entry: [pause["kind"] for pause in entry["run_state"]["pauses"]]
+        self.get("/api/projects")
+        before = self.get("/api/projects")
+        self.assertEqual(kinds(before.json["projects"][0]), ["owner", "window"])
+        with mock.patch("time.time", lambda: pacing.epoch("2099-12-21T18:00:01Z")):
+            after = self.get("/api/projects", headers={"If-None-Match": before.headers["etag"]})
+            self.assertEqual(after.status, 200, "no file moved, and what the page shows did")
+            self.assertEqual(kinds(after.json["projects"][0]), ["owner"])
+
     def test_the_run_state_says_ended_with_its_reason_and_an_open_run_with_no_conductor_counts_no_workers(self):
         self.ledger.append_event("run_started", {"autonomy": "checkpoints"})
         state = self.run_state()
         self.assertEqual((state["state"], state["conductor"], state["workers"]), ("running", False, 0))
         self.ledger.append_event("run_ended", {"reason": "stopped"})
         state = self.run_state()
-        self.assertEqual((state["state"], state["reason"]), ("ended", "stopped"))
+        self.assertEqual((state["state"], state["reason"], state["ending"]), ("ended", "stopped", "the owner stopped it"))
 
     def test_the_run_state_and_the_standing_line_say_a_run_crashed_and_on_what(self):
         # Ticket 146: a crash is no end the run reached, and a run that crashed is not running either.

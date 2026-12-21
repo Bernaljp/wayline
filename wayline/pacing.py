@@ -28,6 +28,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from wayline.ledger import TICKET_LAUNCHED, TICKET_RESUMED
 from wayline.schedule import CHEAP_ONLY, NORMAL, STOP
 
 __all__ = [
@@ -41,7 +42,7 @@ __all__ = [
     "LOGIN", "LOGIN_STATUSES", "refused_login", "login_pause", "refusal",
     "SESSION_RE", "WEEK_RE", "FABLE_RE",
     "Reading", "Windows", "Usage", "Limit",
-    "BLIND_TICKS", "blind_ticks", "launch_cap", "launch_wait", "is_blind", "action_for", "thresholds", "parse_usage", "parse_reset", "rejected", "hit_limit", "resets_at",
+    "BLIND_TICKS", "blind_ticks", "launch_times", "launch_cap", "launch_wait", "is_blind", "reads_a_window", "action_for", "thresholds", "parse_usage", "parse_reset", "rejected", "hit_limit", "resets_at",
     "paused_payload", "iso", "epoch",
 ]
 
@@ -225,10 +226,28 @@ def blind_ticks(policy):
     return value if isinstance(value, int) and not isinstance(value, bool) and value >= 1 else BLIND_TICKS
 
 
-def is_blind(reading):
-    """Whether a `pacing` reading is the blind `cheap_only`: neither window every model draws on is read, and the action is `cheap_only`."""
+def is_blind(reading, family_name=None):
+    """Whether a `pacing` reading holds the blind `cheap_only` for a launch on this family's rungs: neither window they read
+    is read, and their action is `cheap_only`. By default the run's own action, over the windows every model draws on."""
     reading = reading or {}
-    return reading.get("action") == CHEAP_ONLY and all(reading.get(name) is None for name in WINDOWS)
+    action = reading.get("fable_action" if family_name == FABLE else "action")
+    return action == CHEAP_ONLY and all(reading.get(name) is None for name in windows_for(family_name))
+
+
+def reads_a_window(reading, before):
+    """Whether a `pacing` reading says something new of the five-hour or all-models window over the one journaled `before` it.
+
+    A `pacing` event carries every window as it stands, so one journaled when a window's reset passed, or when Fable's
+    reading moved, repeats the others: a utilization it repeats was read earlier, and one it drops was not read at all.
+    """
+    return any(reading.get(name) is not None and reading.get(name) != (before or {}).get(name) for name in WINDOWS)
+
+
+def launch_times(events):
+    """The epochs of the launches among the journal's `events`, which `per_window_worker_budget` counts: every
+    `ticket_launched` and every `ticket_resumed`."""
+    launched = (epoch(event.get("ts")) for event in events if event.get("event") in (TICKET_LAUNCHED, TICKET_RESUMED))
+    return [at for at in launched if at is not None]
 
 
 def launch_cap(policy):
@@ -239,7 +258,7 @@ def launch_cap(policy):
 
 def launch_wait(launched, cap, now):
     """`(count, until)`: the launches (epochs) in the five hours before `now`, and when the next may start, None under the cap."""
-    recent = sorted(at for at in launched if at is not None and now - WINDOW_S[FIVE_HOUR] < at <= now)
+    recent = sorted(at for at in launched if now - WINDOW_S[FIVE_HOUR] < at <= now)
     if cap is None or len(recent) < cap:
         return len(recent), None
     return len(recent), recent[len(recent) - cap] + WINDOW_S[FIVE_HOUR]

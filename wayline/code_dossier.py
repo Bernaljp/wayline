@@ -113,7 +113,7 @@ def clone_at_sha(url, sha, dest):
 
     `git clone --filter=blob:none --no-checkout` then `git checkout <sha>` is tried first; a sha
     the clone's own refs never reached (or a server that refuses the filter and the checkout
-    both) falls back to `git init` and `fetch --depth 1 <url> <sha>`, which asks the server for
+    both, or a clone that did not finish in time) falls back to `git init` and `fetch --depth 1 <url> <sha>`, which asks the server for
     that one commit directly.
     """
     dest = Path(dest)
@@ -121,17 +121,18 @@ def clone_at_sha(url, sha, dest):
         shutil.rmtree(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
     network = git_command.LONG_TIMEOUT_S
-    # Run where the harness runs, so a repository given as a relative path is still found.
-    cloned = git_command.run(".", "clone", "--filter=blob:none", "--no-checkout", url, str(dest), timeout=network)
-    if cloned.returncode == 0:
-        checkout = git_command.run(dest, "checkout", sha, timeout=network)  # a partial clone fetches the blobs it checks out
-        if checkout.returncode == 0:
-            return dest
+    failed = lambda done: CodeDossierError("could not clone %s at %s: %s" % (url, sha, git_command.said(done)))
+    try:
+        # Run where the harness runs, so a repository given as a relative path is still found.
+        git_command.run(".", "clone", "--filter=blob:none", "--no-checkout", url, str(dest), timeout=network, fail=failed)
+        git_command.run(dest, "checkout", sha, timeout=network, fail=failed)  # a partial clone fetches the blobs it checks out
+        return dest
+    except CodeDossierError:
+        pass  # the one commit is asked for instead
     shutil.rmtree(dest, ignore_errors=True)
     dest.mkdir(parents=True, exist_ok=True)
     git_command.run(dest, "init", "-q", fail=lambda done: CodeDossierError("git init failed for %s: %s" % (dest, git_command.said(done))))
-    git_command.run(dest, "fetch", "--depth", "1", url, sha, timeout=network, fail=lambda done: CodeDossierError(
-        "could not clone %s at %s: %s" % (url, sha, git_command.said(done))))
+    git_command.run(dest, "fetch", "--depth", "1", url, sha, timeout=network, fail=failed)
     git_command.run(dest, "checkout", "FETCH_HEAD", timeout=network, fail=lambda done: CodeDossierError(
         "could not check out %s@%s: %s" % (url, sha, git_command.said(done))))
     return dest
@@ -148,8 +149,14 @@ def git_metadata(dest, url):
     }
 
 
+def _git(dest, *args):
+    """One git command in the clone, whatever exit code it ends with; one that never finished raises."""
+    return git_command.run(dest, *args, ok=None, fail=lambda done: CodeDossierError(
+        "git %s failed in %s: %s" % (args[0], dest, git_command.said(done))))
+
+
 def _git_out(dest, *args):
-    done = git_command.run(dest, *args)
+    done = _git(dest, *args)
     return done.stdout.strip() or None if done.returncode == 0 else None
 
 
@@ -157,7 +164,7 @@ _SUBMODULE_LINE = re.compile(r"^[\s\-+U]([0-9a-fA-F]{40})\s+(\S+)")
 
 
 def _submodules(dest):
-    done = git_command.run(dest, "submodule", "status")
+    done = _git(dest, "submodule", "status")
     if done.returncode != 0 or not done.stdout.strip():
         return []
     urls = _submodule_urls(dest)

@@ -145,9 +145,15 @@ def manifest_paths(manifest):
     return {entry["path"] for entry in manifest.get("entries", [])}
 
 
+def _git_silent(command):
+    """The error of a git command that never finished, for a caller that reads an answer from its exit code."""
+    return lambda done: ProvenanceError("git %s gave no answer: %s" % (command, git_command.said(done)))
+
+
 def _git_out(project, *args):
-    """A git command's stdout as bytes in the project, or None when it fails (no repository, no such object)."""
-    done = git_command.run(project, *args, text=False)
+    """A git command's stdout as bytes in the project, or None when git says no (no repository, no such object); a git that
+    never finished said neither, and raises."""
+    done = git_command.run(project, *args, ok=None, text=False, fail=_git_silent(args[0]))
     return done.stdout if done.returncode == 0 else None
 
 
@@ -226,7 +232,10 @@ def register_artifact(project_or_ledger, path, job, run_id, ticket):
         raise ProvenanceError("%s cannot be manifested: %s" % (absolute, failure)) from None
     relpath = relative.as_posix()
     entry = {"path": relpath, "size": size, "sha256": digest, "job": job, "run_id": run_id, "ticket": ticket, "ts": now_ts()}
-    commit = _head_holding(book.project, relpath, digest)
+    try:
+        commit = _head_holding(book.project, relpath, digest)
+    except ProvenanceError:  # git never finished: the commit is looked up when it is needed, as for an older entry
+        commit = None
     if commit is not None:
         entry["commit"] = commit
     with book.lock():
@@ -237,7 +246,11 @@ def register_artifact(project_or_ledger, path, job, run_id, ticket):
                 if existing.get("run_id") == run_id:
                     continue
                 if not existing.get("commit"):
-                    found = _history_holding(book.project, relpath, existing.get("sha256"))
+                    try:
+                        found = _history_holding(book.project, relpath, existing.get("sha256"))
+                    except ProvenanceError:  # git never finished, so nothing says its bytes are gone: the entry stays
+                        entries.append(existing)
+                        continue
                     if found is None:
                         continue
                     existing = dict(existing, commit=found)
@@ -688,11 +701,11 @@ def oversized_tracked_files(project, threshold=None):
     """
     project = Path(project)
     threshold = commit_threshold_bytes(project) if threshold is None else threshold
-    done = git_command.run(project, "ls-files")
-    if done.returncode != 0:
+    listed = _git_out(project, "ls-files")
+    if listed is None:
         return []
     warnings = []
-    for relative in done.stdout.splitlines():
+    for relative in listed.decode("utf-8", "surrogateescape").splitlines():
         if not relative:
             continue
         try:
@@ -1156,7 +1169,7 @@ def _inside_file(root, relative):
     path = Path(relative)
     if path.is_absolute() or ".." in path.parts or not path.parts or not (Path(root) / path).is_file():
         return False
-    ignored = git_command.run(root, "check-ignore", "-q", "--", path.as_posix())
+    ignored = git_command.run(root, "check-ignore", "-q", "--", path.as_posix(), ok=None, text=False, fail=_git_silent("check-ignore"))
     return ignored.returncode != 0
 
 

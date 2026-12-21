@@ -117,7 +117,6 @@ CARD_COMMANDS = {
 }
 TERMINAL_COMMANDS = ("promote skill",)
 _VENUE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")  # a slug of the harness's guidelines/
-_CHANGE = re.compile(r"^[0-9]{3}-[a-z0-9]+(-[a-z0-9]+)*\Z")  # a change record's id, as its schema spells it
 _REMOTE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\Z")  # a GitHub repository as owner/name
 
 # The read tools, each scoped to the project (`./**`, the session's working directory) and to the skill's own files where
@@ -790,7 +789,8 @@ def card_problems(card):
         if args["autonomy"] not in list(AUTONOMY):
             problems.append("autonomy is one of %s, got %r" % (", ".join(AUTONOMY), args["autonomy"]))
     elif action == "evolve_apply":
-        if not (isinstance(args["change"], str) and _CHANGE.match(args["change"])):
+        from wayline import changes  # the evolve loop imports the registry and the fixtures; only this card needs it here
+        if not (isinstance(args["change"], str) and changes.RECORD_ID_RE.match(args["change"])):
             problems.append("the change is a change record's id (012-smaller-tickets), got %r" % (args["change"],))
     return problems
 
@@ -828,7 +828,7 @@ def _what_confirm_does(project, card):
     if action == "autonomy":
         return "Set the autonomy from %s to %s: %s" % (read_harness(project)["autonomy"], args["autonomy"], AUTONOMY[args["autonomy"]])
     if action == "evolve_apply":
-        from wayline import changes  # the evolve loop imports the registry and the fixtures; only this card needs it here
+        from wayline import changes
         record = changes.proposed_change(project, args["change"])
         lines = ["Apply the global change %s, which reaches every project on this harness: its harness ticket is filed now and "
                  "works on the branch evolve/%s, which waits for your merge." % (record["id"], record["id"]),

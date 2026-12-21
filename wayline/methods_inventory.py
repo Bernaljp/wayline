@@ -440,12 +440,13 @@ def _calls(project, names):
     names = sorted({name for name in names if re.match(r"^\w+$", name)})
     if not names:
         return set()
-    has_main = git_command.run(project, "rev-parse", "--verify", "-q", "main^{commit}").returncode == 0
+    fail = lambda done: methods.MethodsError("the code could not be searched for its methods: %s" % git_command.said(done))
+    has_main = git_command.run(project, "rev-parse", "--verify", "-q", "main^{commit}", ok=None, text=False, fail=fail).returncode == 0
     args = ["grep", "-I", "-w", "-o", "-h"]
     for name in names:
         args += ["-e", name]
     args += (["main"] if has_main else ["--untracked"]) + ["--", methods.CODE + "/"]
-    done = git_command.run(project, *args, text=False)
+    done = git_command.run(project, *args, ok=None, text=False, fail=fail)
     if done.returncode not in (0, 1):
         return set()
     found = set()

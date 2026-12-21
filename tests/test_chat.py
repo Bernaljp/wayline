@@ -383,7 +383,6 @@ class DoMoreThanRecordTest(ChatCase):
         actions = list(chat.CARD_ACTIONS)
         schema = json.loads((HARNESS_ROOT / "schemas" / "chat_reply.json").read_text(encoding="utf-8"))["properties"]["card"]["properties"]
         self.assertEqual(schema["action"]["enum"], actions)
-        self.assertEqual(sorted(dashboard.CARD_ACTIONS), sorted(actions))
         self.assertEqual(sorted(chat.CARD_FIELDS), sorted(actions))
         labels = (HARNESS_ROOT / "dashboard" / "app.js").read_text(encoding="utf-8").split("const CARD_LABELS = {", 1)[1].split("};", 1)[0]
         for action in actions:

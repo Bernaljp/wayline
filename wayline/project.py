@@ -32,7 +32,7 @@ from wayline.ledger import (
     ACCEPTANCE, CONTROL, DECISION, PAUSED, SWITCHED, TICKET_LAUNCHED, TICKET_NEEDS_HUMAN, TICKET_RESULT, UNPAUSED, VERDICT, Ledger, atomic_write,
     conductor_holder, now_ts,
 )
-from wayline.pacing import ALWAYS, ASK, AUTO, CONSENTS, FABLE, LOGIN, WAIT, ask_choice, ask_falls_back, ask_hours, epoch, family, is_blind, iso, launch_cap, launch_wait, thresholds
+from wayline.pacing import ALWAYS, ASK, AUTO, CONSENTS, FABLE, LOGIN, WAIT, ask_choice, ask_falls_back, ask_hours, epoch, family, is_blind, iso, launch_cap, launch_times, launch_wait, thresholds
 from wayline.resources import (
     LIVE_JOB_STATUSES, ResourceError, render_resources, snapshot as resources_snapshot,
 )
@@ -1152,8 +1152,7 @@ def window_status(events, harness=None, view=None, policy=None):
     stop_at, cheap_at = thresholds(harness.get("pacing"), view.thresholds)
     pause = view.pause or {}
     cap = launch_cap(policy)
-    launched = [epoch(event.get("ts")) for event in events if event.get("event") in ("ticket_launched", "ticket_resumed")]
-    used, until = launch_wait(launched, cap, time.time())
+    used, until = launch_wait(launch_times(events), cap, time.time())
     return {
         "blind": is_blind(view.pacing),  # no five-hour or all-models window read by either surface (ticket 144)
         "launches": used,
@@ -2165,7 +2164,7 @@ def init_command(args):
     parser.add_argument("--no-git", action="store_true", help="do not run git init even when the directory is not a repository")
     parser.add_argument("--email", help="the owner address the scout sends to the polite pools; git's is offered when this is omitted")
     parser.add_argument("--uninstall-units", action="store_true",
-                        help="disable and remove the tick timer, the tick service, and the dashboard service, and nothing else")
+                        help="disable and remove the tick timer, the tick service, the unit that tells of a failed tick, and the dashboard service, and nothing else")
     options, code = parse_args(parser, args)
     if options is None:
         return code

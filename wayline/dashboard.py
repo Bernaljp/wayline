@@ -79,14 +79,14 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
 from wayline import HARNESS_ROOT, RESEARCH_VERSION, TAG, dag, dashboard_views, decisions, replay
-from wayline.ledger import ACCEPTANCE, TICKET_FAILED, TICKET_LAUNCHED, TICKET_NEEDS_HUMAN, TICKET_RESULT, Ledger, atomic_write, conductor_holder, now_ts
+from wayline.ledger import ACCEPTANCE, TICKET_FAILED, TICKET_LAUNCHED, TICKET_NEEDS_HUMAN, TICKET_RESULT, TICKET_RESUMED, Ledger, atomic_write, conductor_holder, now_ts
 from wayline.project import (
     FINDINGS, HARNESS_JSON, NEEDS_HUMAN_NOTES, RESEARCH, ProjectError, active_path, answer, control, home, is_project, policy_for, rung_label,
     read_active, read_harness, read_jobs, read_projects, set_autonomy, set_ladder_changes, set_model_fallback, set_pacing, set_plotting,
     old_project_problem, research_version, status_view, steer_ticket, switch_project, uncommitted,
 )
 from wayline.provenance import MANIFEST as MANIFEST_JSON, read_manifest, sha256_of
-from wayline.tickets import answered_entry, answered_graph, frontier, read_ticket, read_tickets, tickets_dir
+from wayline.tickets import SATISFIED, answered_entry, answered_graph, frontier, read_ticket, read_tickets, tickets_dir
 
 __all__ = [
     "DashboardError", "STATIC_ROOT", "LOOPBACK", "TOKEN_HEADER", "TOKEN_COOKIE", "SSE_RETRY_MS",
@@ -691,9 +691,9 @@ def _last_failure(project, ticket_id, fields):
 
     `attempt`, `reason`, and `next` are the last `ticket_failed`'s. `command` is the first failed command of the
     `acceptance` event that same attempt's failure followed (`cmd`, `exit_code`, and the end of its output as `tail`),
-    and None for a failure by a verdict or by the worker, which no acceptance check ended. `current` is true while
-    that attempt is the ticket's latest and the ticket still waits as failed or on a person; a failure the ticket
-    went on from is history.
+    and None for a failure by a verdict or by the worker, which no acceptance check ended. `current` is true until a
+    session of the ticket is launched or resumed after it, or the ticket is done: one that waits for its tier up, its
+    redo, or its split (`open`, `parked`) has not gone on from it. A failure the ticket went on from is history.
     """
     try:
         events, _ = Ledger(project).read_events()
@@ -701,15 +701,15 @@ def _last_failure(project, ticket_id, fields):
         return None
     failed = None  # the index of the last `ticket_failed`
     previous = None  # the index of the `ticket_failed` before it
-    latest_attempt = 0
+    went_on = False  # whether a session of the ticket started since the last failure
     for index, event in enumerate(events):
         body = event.get("payload") or {}
         if body.get("ticket") != ticket_id:
             continue
         if event.get("event") == TICKET_FAILED:
-            previous, failed = failed, index
-        if event.get("event") in (TICKET_FAILED, TICKET_LAUNCHED) and isinstance(body.get("attempt"), int):
-            latest_attempt = max(latest_attempt, body["attempt"])
+            previous, failed, went_on = failed, index, False
+        elif event.get("event") in (TICKET_LAUNCHED, TICKET_RESUMED):
+            went_on = True
     if failed is None:
         return None
     body = events[failed].get("payload") or {}
@@ -722,7 +722,7 @@ def _last_failure(project, ticket_id, fields):
                                 for result in found.get("results") or () if result.get("exit_code") != 0), None)
             break
     return {"attempt": body.get("attempt"), "reason": body.get("reason"), "next": body.get("next"), "command": command,
-            "current": fields.get("status") in ("failed", "needs_human") and body.get("attempt") == latest_attempt}
+            "current": not went_on and fields.get("status") not in SATISFIED}
 
 
 def _ticket_path(project, ticket_id):
@@ -1603,9 +1603,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
         # Each tab carries its project's waiting count, so each project's ledger is part of the tag.
         ledgers = {entry["path"]: self.server.memo.get(("ledger", entry["path"]), lambda path=entry["path"]: ledger_snapshot(path))
                    for entry in entries if isinstance(entry, dict) and isinstance(entry.get("path"), str)}
-        # A conductor that dies moves no file, so whether each one holds its project is part of the tag as well.
-        alive = {path: dashboard_views.conductor_alive(path) for path in ledgers}
-        tag = etag("projects", self.server.memo.get("projects", _pointer_snapshot), ledgers, alive)
+        # A conductor that dies moves no file, and neither does a window that resets, so both are part of the tag as well.
+        moved = {path: dashboard_views.moved_by_no_file(path) for path in ledgers}
+        tag = etag("projects", self.server.memo.get("projects", _pointer_snapshot), ledgers, moved)
         if self._not_modified(tag):
             return None
         return self._json(projects_view(active=active, entries=entries, settings=settings), tag)
@@ -2158,7 +2158,8 @@ def _action(name, project, body, headers=None, server=None, on_failure=None):
         return _switch(project, server)
     if name in ("edit", "reason"):
         return _edit(name, project, body)
-    if name in CARD_ACTIONS:
+    from wayline import chat  # the chat's list of what a card runs, each action the function its confirmed verb calls
+    if name in chat.CARD_ACTIONS:
         return _card_action(name, project, body, server, on_failure)
     raise DashboardError("no action %r; the actions are %s" % (name, ", ".join(ACTIONS)))
 
@@ -2221,12 +2222,6 @@ def _edit(name, project, body):
         raise ActionConflict(str(failure), {"current": failure.current, "yours": failure.yours}) from None
 
 
-# The actions a chat's card runs on the owner's Confirm (ticket 114), each the function its confirmed verb calls; `compile`,
-# a compilation for another venue, is ticket 121's.
-CARD_ACTIONS = ("run", "stop_when", "budget", "consolidate", "paper", "public", "compile", "take_over",
-                "ticket_add", "tools_install", "autonomy", "evolve_apply")
-
-
 def _card_action(name, project, body, server, on_failure=None):
     """`run` starts the run as `run --detach` does; `stop_when` and `budget` are `switch --stop-when` and `--budget`;
     `consolidate` starts the consolidation on a thread of its own and answers 202 at once, since it runs model sessions;
@@ -2281,7 +2276,7 @@ def _card_action(name, project, body, server, on_failure=None):
         change = _string(_fields(body, ("change",)), "change")
         return _on_a_thread(server, project, name, lambda: _refusing(lambda: {
             key: value for key, value in changes.apply_proposal(project, change).items() if key in ("id", "ticket", "branch")}), on_failure)
-    raise DashboardError("no card action %r; the cards' actions are %s" % (name, ", ".join(CARD_ACTIONS)))
+    raise DashboardError("the card action %r has no function here" % name)
 
 
 def _refusing(verb):

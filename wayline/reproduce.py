@@ -57,7 +57,7 @@ _HIDDEN_PATH = re.compile(r"(?:[^\s'\"=:(]*/)?(?:research|jobs|results)/(?:[^\s'
 def _git(project, *args):
     """One git command, its exit code handed back; one that never finished answered nothing, and raises: the render waits."""
     return git_command.run(project, *args, ok=None, text=False, fail=lambda done: ValueError(
-        "git %s in %s: %s" % (args[0], project, git_command.said(done).decode("utf-8", "replace"))))
+        "git %s in %s: %s" % (args[0], project, git_command.said(done))))
 
 
 # --- naming paths the code repository holds ---------------------------------------------------------------------

@@ -19,12 +19,13 @@ tick itself, `wayline tick`, which relaunches the conductor through `launch_deta
   notifier, and relaunch the tests replace;
   `/usage` and `claude auth status` go through the launcher seam.
 
-- **The user units.** `init` writes `wayline-tick.service`, `wayline-tick.timer`, and
-  `wayline-dashboard.service` into `~/.config/systemd/user/` exactly as decision 7 gives them, runs
+- **The user units.** `init` writes `wayline-tick.service`, `wayline-tick.timer`,
+  `wayline-dashboard.service`, and `wayline-tick-failed.service`, which tells the owner of a tick that failed,
+  into `~/.config/systemd/user/` exactly as decision 7 gives them, runs
   `daemon-reload`, and enables the timer and the dashboard with `--now`. The files are per machine,
   not per project, so a second `init` rewrites nothing and only asks the manager again, which is a
   no-op for units already enabled. `init --uninstall-units` disables them, stops a tick mid-run,
-  cleans the timer's `Persistent=true` stamp, and removes exactly those three files. Nothing here
+  cleans the timer's `Persistent=true` stamp, and removes exactly those four files. Nothing here
   reads or writes the crontab, which is shared with other tools on this machine (research-notes 05, A6).
 - **The detached conductor.** `wayline run --detach` starts `wayline run --resume` as the transient
   unit `wayline-conductor`, never with `--collect`, so a conductor that failed stays loaded for the
@@ -64,7 +65,7 @@ from wayline.ledger import (
     holds_heartbeat, read_heartbeat,
 )
 from wayline.project import (
-    RESEARCH, ProjectError, ask_falls_back_at, consent_for, falls_back_now, home, is_project, journal_written_answers, policy_for, read_active, read_harness,
+    ProjectError, ask_falls_back_at, consent_for, falls_back_now, home, is_project, journal_written_answers, policy_for, read_active, read_harness,
     read_jobs,
 )
 from wayline.resources import LIVE_JOB_STATUSES, output_problem
@@ -106,7 +107,7 @@ SYSTEMCTL_TIMEOUT_S = 60
 # The `ActiveState` values of a unit that is still doing something; any other loaded state is finished.
 BUSY_STATES = ("active", "activating", "deactivating", "reloading", "refreshing")
 
-# Decision 7's three units, with the placeholders the spec writes as <abs interpreter>, <abs harness
+# Decision 7's four units, with the placeholders the spec writes as <abs interpreter>, <abs harness
 # dir>, and <abs home>/.wayline. `tests/test_units.py` compares them with the spec's block.
 TICK_SERVICE_TEXT = """\
 [Unit]
@@ -137,15 +138,16 @@ WantedBy=timers.target
 # Stands on its own: no harness directory, no log under the harness home, a command line fixed at install,
 # because a missing harness directory (200/CHDIR) and a missing log directory (209/STDOUT) are the two
 # failures on record. The marker in the runtime directory makes a run of failed ticks one notice: the
-# condition skips the unit while it stands, and the tick service removes it after a tick that succeeded.
+# condition skips the unit while it stands, and the tick service removes it after a tick that succeeded. It is
+# made only after a notice went out, so one that no channel took is tried again at the next failed tick.
 FAILED_SERVICE_TEXT = """\
 [Unit]
 Description=wayline tick failed
 [Service]
 Type=oneshot
 ExecCondition=/usr/bin/test ! -e %t/wayline-tick-failed
-ExecStartPre=/usr/bin/touch %t/wayline-tick-failed
 ExecStart=/bin/sh -c "{script}"
+ExecStartPost=/usr/bin/touch %t/wayline-tick-failed
 """
 
 FAILED_NOTICE = "wayline tick failed"
@@ -1187,7 +1189,7 @@ def read_usage(project, ledger, policy, now, say, text):
     """
     usage = pacing.parse_usage(text, now) if text is not None else None
     blind = usage is None or (usage.five_hour is None and usage.seven_day is None)
-    blind_count = count_blind_tick(project, ledger, now, blind)
+    blind_count = count_blind_tick(ledger, now, blind)
     if usage is None:
         say("  usage: %s" % ("/usage printed none of the windows" if text is not None else "no reading"))
         go_blind(project, ledger, policy, say, blind_count)
@@ -1211,44 +1213,47 @@ def read_usage(project, ledger, policy, now, say, text):
     return reading
 
 
-BLIND_FILE = "blind_ticks.json"
+BLIND_FILE = ".cache/blind_ticks.json"  # under research/
 
 
-def count_blind_tick(project, ledger, now, blind):
+def count_blind_tick(ledger, now, blind):
     """The consecutive blind ticks including this one, kept in `research/.cache/blind_ticks.json` (ticket 144).
 
     A tick is a fresh process, so the count lives where the next one reads it. A tick that read a window from `/usage`
     resets it, and so does a reading of the five-hour or all-models window the journal gained since the last tick (a
-    worker's `rate_limit_event`, which the conductor journals as `pacing`). The count is not the journal's, so it
-    cannot change what a replayed journal says: only the `pacing` event it leads to can.
+    worker's `rate_limit_event`, which the conductor journals as `pacing`). An event the conductor journaled only because
+    a window's reset passed, or because the Fable line moved, reads neither (`pacing.reads_a_window`). The count is not the
+    journal's, so it cannot change what a replayed journal says: only the `pacing` event it leads to can.
     """
-    path = Path(project) / RESEARCH / ".cache" / BLIND_FILE
     try:
-        kept = json.loads(path.read_text(encoding="utf-8"))
+        kept = ledger.read_json(BLIND_FILE)
         before, last = int(kept["count"]), float(kept["at"])
     except (OSError, ValueError, KeyError, TypeError):
         before, last = 0, None
     if blind:
-        events, _ = ledger.read_events()
-        for event in reversed(events):
-            at = pacing.epoch(event.get("ts"))
-            if last is not None and at is not None and at <= last:
-                break
-            payload = event.get("payload") or {}
-            if event.get("event") == PACING and any(payload.get(name) is not None for name in pacing.WINDOWS):
+        said = {}
+        for event in ledger.read_events()[0]:
+            if event.get("event") != PACING:
+                continue
+            payload, at = event.get("payload") or {}, pacing.epoch(event.get("ts"))
+            if pacing.reads_a_window(payload, said) and (last is None or at is None or at > last):
                 blind = False  # a reading since the last tick: this tick is not blind, and the count starts again
                 break
+            said = payload
     count = before + 1 if blind else 0
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({"count": count, "at": now}), encoding="utf-8")
+        ledger.write_json(BLIND_FILE, {"count": count, "at": now})
     except OSError:
         pass  # without the file the count starts again, which only delays the slowing by a tick
     return count
 
 
 def go_blind(project, ledger, policy, say, count):
-    """Journal the blind `cheap_only` once, from the `blind_ticks`-th consecutive blind tick (ticket 144)."""
+    """Journal the blind `cheap_only` once, from the `blind_ticks`-th consecutive blind tick (ticket 144).
+
+    `/usage` gave no Fable line either, so a Fable rung's action, which reads that window and the all-models week, is
+    `cheap_only` too, until one of the two is read.
+    """
     needed = pacing.blind_ticks(policy)
     if count < needed:
         say("  usage: blind tick %d of %d; the action stands until then" % (count, needed))
@@ -1257,6 +1262,8 @@ def go_blind(project, ledger, policy, say, count):
     if view.pacing["action"] != pacing.NORMAL:  # a stop stands, and the blind cheap_only is journaled already
         return None
     reading = dict(view.pacing, five_hour=None, seven_day=None, action=pacing.CHEAP_ONLY)
+    if reading["fable_action"] == pacing.NORMAL:
+        reading.update(fable=None, fable_action=pacing.CHEAP_ONLY)
     ledger.append_event(PACING, reading)
     say("  usage: blind for %d ticks (pacing.blind_ticks %d): cheap_only until a window is read; journaled pacing" % (count, needed))
     return reading

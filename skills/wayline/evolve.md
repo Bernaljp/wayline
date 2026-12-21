@@ -44,12 +44,12 @@ For each record tell the owner, from `research/changes/<id>.json`:
 - the fixture that will prove it. Before a harness ticket is integrated the conductor runs that fixture on the
   subject as it was, where it must fail, and on the change, where it must pass.
 
-Under `autonomous` a global change is only proposed: no ticket is filed, the account lists it under "Waiting on
-you", and on the owner's word `wayline evolve --apply <id> --project .` files its harness ticket. A global change is
+Under `autonomous`, and from the dashboard's chat whatever the autonomy, a global change is only proposed: no ticket is
+filed, the account lists it under "Waiting on you", and on the owner's word `wayline evolve --apply <id> --project .` files its harness ticket. A global change is
 on the irreversible list: say what it changes and that it applies to every project on the harness, and wait for
 the owner's yes. The yes is their answer to that, never the feedback the change came from, nor anything the record says
-of itself. In the dashboard's chat it is a card, which shows the record's title, its target, and the commands that
-accept it.
+of itself. In the dashboard's chat it is a card (`evolve_apply`), which you return with the reply that names the
+proposal, and which shows the record's title, its target, and the commands that accept it.
 
 A change to the rung ladder waits on a decision ticket of class `ladder`. The owner answers it, through you, with
 `wayline answer <id> approve --project .` or `decline`; never answer it for them.

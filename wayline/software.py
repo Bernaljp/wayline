@@ -1402,7 +1402,7 @@ def _entry_line(name, entry):
     return "%-20s %-26s %-8s %s" % (name, entry.get("version") or "-", entry.get("installer") or "-", entry.get("executable") or "-")
 
 
-def _install_journaled(project, name, at, decision, attempt, change, root, run, say):
+def _install_journaled(project, name, at=None, *, decision=None, attempt=None, change=False, root=None, run=run_tool, say=None):
     """Install a project's tool, or record licensed software at `at`, once its yes was given, and journal how it ended;
     returns the entry."""
     from wayline import real_backend
@@ -1427,7 +1427,7 @@ def _install_journaled(project, name, at, decision, attempt, change, root, run, 
 def confirmed_problem(name, at=None):
     """Why the owner's Confirm on a card could not install `name` (ticket 151), or None: a tool the verb installs, and the
     absolute path of its executable for licensed software, which the owner installed, and for that alone."""
-    known = PROJECT_TOOLS + tuple(LICENSED) + ("docling",) + tuple(toolbox.HARNESS_INSTALLERS) + tuple(toolbox.SYSTEM_TOOLS)
+    known = PROJECT_TOOLS + tuple(LICENSED) + toolbox.own_tools()
     if name not in known:
         return "no tool is called %r; they are %s" % (name, ", ".join(known))
     if name in LICENSED and not (isinstance(at, str) and os.path.isabs(at)):
@@ -1455,12 +1455,9 @@ def install_confirmed(project, name, at=None, root=None, run=run_tool):
         raise ToolsError(problem)
     root = Path(root) if root is not None else tools_home()
     if name in PROJECT_TOOLS or name in LICENSED:
-        entry = _install_journaled(project, name, at, None, None, False, root, run, None)
-    elif name == "docling":
-        toolbox.install(root=root)
-        entry = toolbox.Tools(root).entry(name) or {}
+        entry = _install_journaled(project, name, at, root=root, run=run)
     else:
-        entry = toolbox.install_tool(name, root=root, run=run)
+        entry = toolbox.install_own(name, root, run)
     return {"tool": name, "version": entry.get("version")}
 
 
@@ -1498,7 +1495,8 @@ def install_command(name, options, root=None, run=run_tool, say=None):
               "(--decision <id>), or the owner's yes in the setup conversation (--yes)" % (name, INSTALL), file=sys.stderr)
         return 2
     try:
-        entry = _install_journaled(project, name, options.at, options.decision, options.attempt, options.change, root, run, say)
+        entry = _install_journaled(project, name, options.at, decision=options.decision, attempt=options.attempt, change=options.change,
+                                   root=root, run=run, say=say)
     except ToolsError as failure:
         print("wayline tools install: %s" % failure, file=sys.stderr)
         return 1

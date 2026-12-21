@@ -6,10 +6,12 @@ transport, and the header keeps to a phone's width in light and dark.
 
 import json
 import unittest
+from unittest import mock
 
 from tests.test_dashboard_marks import TOKEN
 from tests.test_routes_browser import CHROMIUM, BrowserCase
 from tests.test_dashboard_views import DrawnProjectCase
+from wayline import dashboard_views
 
 SENTENCE = "document.getElementById('run-sentence').textContent"
 TOGGLE = "document.getElementById('pause-toggle').textContent"
@@ -46,7 +48,7 @@ class RunHeaderTest(BrowserCase, DrawnProjectCase):
         self.assertEqual(self.page.evaluate(SENTENCE), "The run has not started.")
         self.ledger.append_event("run_started", {"autonomy": "checkpoints"})
         self.ledger.append_event("run_ended", {"reason": "budget_spent"})
-        self.settled("%s.includes('ended') && %s.includes('the budget is spent')" % (SENTENCE, SENTENCE))
+        self.settled("%s.includes('ended') && %s.includes('a budget was spent')" % (SENTENCE, SENTENCE))
 
     def test_the_sentence_and_the_projects_page_say_a_run_crashed_and_on_what(self):
         self.ledger.append_event("run_started", {"autonomy": "checkpoints"})
@@ -73,11 +75,11 @@ class RunHeaderTest(BrowserCase, DrawnProjectCase):
 
     def test_a_window_pause_and_a_login_pause_are_named_apart_and_the_toggle_never_offers_to_resume_them(self):
         self.ledger.append_event("run_started", {"autonomy": "checkpoints"})
-        self.ledger.append_event("paused", {"window": "five_hour", "resets_at": "2026-12-21T18:00:00Z", "utilization": 0.97})
+        self.ledger.append_event("paused", {"window": "five_hour", "resets_at": "2099-12-21T18:00:00Z", "utilization": 0.97})
         self.show()
         banner = self.page.evaluate(BANNER)
         self.assertIn("usage window", banner)
-        self.assertIn("until 2026-12-21 18:00 UTC", banner)
+        self.assertIn("until 2099-12-21 18:00 UTC", banner)
         self.assertEqual(self.page.evaluate(TOGGLE), "pause")
         self.ledger.append_event("unpaused", {})
         self.ledger.append_event("paused", {"reason": "login"})
@@ -85,6 +87,19 @@ class RunHeaderTest(BrowserCase, DrawnProjectCase):
         self.assertEqual(self.page.evaluate(TOGGLE), "pause")
         self.ledger.append_event("unpaused", {})
         self.settled("%s === null" % BANNER)
+
+    def test_the_sentence_of_a_paused_run_names_the_pause_since_when_and_the_workers(self):
+        self.ledger.append_event("run_started", {"autonomy": "checkpoints"})
+        self.ledger.append_event("control", {"command": "pause", "args": {}, "by": "owner"})
+        self.ledger.append_event("ticket_launched", {"ticket": 1, "attempt": 1, "role": "coder", "model": "sonnet", "pid": 1}, ticket=1)
+        when = r"\d{4}-\d\d-\d\d \d\d:\d\d UTC"
+        with mock.patch.object(dashboard_views, "conductor_alive", lambda project: True):
+            self.show()
+            self.assertRegex(self.page.evaluate(SENTENCE), r"^The run is paused by you since %s; 1 worker is running\.$" % when)
+            self.ledger.append_event("paused", {"window": "five_hour", "resets_at": "2099-12-21T18:00:00Z", "utilization": 0.97})
+            self.settled("%s.includes('usage window')" % SENTENCE)
+            self.assertRegex(self.page.evaluate(SENTENCE), r"^The run is paused by you since %s, and paused on the five-hour usage window "
+                                                           r"since %s, until 2099-12-21 18:00 UTC; 1 worker is running\.$" % (when, when))
 
     def test_no_page_text_names_the_transport(self):
         for query in ("", "&transport=sse"):
@@ -96,7 +111,7 @@ class RunHeaderTest(BrowserCase, DrawnProjectCase):
     def test_the_header_keeps_to_a_phones_width_in_light_and_dark_with_a_pause_standing(self):
         self.ledger.append_event("run_started", {"autonomy": "checkpoints"})
         self.ledger.append_event("control", {"command": "pause", "args": {}, "by": "owner"})
-        self.ledger.append_event("paused", {"window": "seven_day", "resets_at": "2026-12-24T09:30:00Z", "utilization": 1.0})
+        self.ledger.append_event("paused", {"window": "seven_day", "resets_at": "2099-12-24T09:30:00Z", "utilization": 1.0})
         self.page.screen(390, 844, mobile=True)
         for theme in ("light", "dark"):
             with self.subTest(theme=theme):

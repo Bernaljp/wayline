@@ -37,7 +37,8 @@ compilation for another venue, a consolidation, the stopping rule or a budget, m
 taking over your own public one, a ticket for work you ask for, installing software, setting the autonomy, and applying
 a proposed change of the harness (`wayline evolve --apply <id>`). The last four say what Confirm runs, read by code from
 the request itself: a ticket's card shows its title, its touch set, and its acceptance commands as they will run. The
-chat cannot run a confirmed verb itself, so text inside a document it reads can at most produce a card. In a Claude Code
+chat still files your comments on the harness and runs `wayline evolve` over them, but a change of the harness it makes
+stops at the proposal, whatever the autonomy, and comes back as that card. The chat cannot run a confirmed verb itself, so text inside a document it reads can at most produce a card. In a Claude Code
 session there is no card: your yes in the conversation, or your answer to the question setup just asked, is the
 confirmation. The chat answers at every pacing level except a hit limit, where code says it cannot
 answer and launches nothing.
