@@ -2734,6 +2734,8 @@ function runSentence(run) {
     sentence = pauses.length ? `The run is paused; ${workers}.` : `The run is running since ${atTime(run.since)}; ${workers}.`;
   } else if (run.state === 'ended') {
     sentence = `The run ended ${atTime(run.since)}${run.reason ? `: ${END_WORDS[run.reason] || run.reason}` : ''}.`;
+  } else if (run.state === 'crashed') {
+    sentence = `The run crashed ${atTime(run.since)}: ${run.reason}.`;
   } else {
     sentence = 'The run has not started.';
   }
@@ -2789,6 +2791,7 @@ function runStateLine(run) {
   const paused = (run.pauses || []).map((pause) => `; ${pauseClause(pause)}`).join('');
   if (run.state === 'running') return `running since ${run.since}; ${conductor}${paused}`;
   if (run.state === 'ended') return `ended ${run.since}${run.reason ? ` (${run.reason})` : ''}; ${conductor}${paused}`;
+  if (run.state === 'crashed') return `crashed ${run.since} (${run.reason}); ${conductor}${paused}`;
   return `not started; ${conductor}${paused}`;
 }
 

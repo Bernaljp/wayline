@@ -43,6 +43,17 @@ lists it read-only, marked with its tag.
   the history, so Back returns to the board or the graph, and from a log to its ticket. An id that names nothing says
   so with a link to the board: a session or a job the project never had answers 400 instead of an empty log. A ticket's or a log's address opens with its section at the top of the screen, below the header, and Back finds the board or the graph scrolled as it was left.
 
+- A crashed run says so, and a run that keeps dying asks the owner (ticket 146; Implementation Decisions 2, 5, 7, and 17).
+  An exception the run did not handle left a `run_started` with no end and nothing in the project's journal, and the tick
+  relaunched the same crash every 15 minutes. The run now journals `run_ended` with `reason: crashed` and the traceback
+  once its heartbeat is released, and exits nonzero as before; a journal that cannot be written leaves the traceback on
+  stderr. A crash is no end the run reached (`ledger.ends_run`): the replay, the run-end gates, the retrospective, the end
+  notice, and the relaunch read it as a conductor killed there. The header, the projects page, and the account say the run
+  crashed, when, and on what. After three deaths in a row (a crash, a kill, a hung conductor the tick ended) with no
+  progressing wave between them, the tick opens one decision ticket for the owner with the count and the last traceback,
+  tells them under every autonomy, and relaunches nothing until it is answered; the answer relaunches the run and starts
+  the count again. A run that `--max-waves` stopped journals `run_returned`, so it counts as no death.
+
 - No git command can hang the harness, and a conductor that hangs anyway is ended by the tick (ticket 145;
   Implementation Decisions 2, 5, 7, and 14). `wayline/git_command.py` runs every git command of the package, with a timeout
   (120 s; 600 s for a clone, a fetch, a push, and a new worktree), `GIT_TERMINAL_PROMPT=0`, and no stdin. At the timeout git gets

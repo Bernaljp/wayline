@@ -74,8 +74,11 @@ class Browser:
             os.dup2(high_r, 3)
             os.dup2(high_w, 4)
 
+        # `--password-store=basic`: the first page over http makes Chromium load the key it encrypts cookies with, which it
+        # asks the desktop's keyring for over D-Bus. A keyring that does not answer (locked, with nobody to unlock it) holds
+        # that load, and with it every request, for good: `Page.navigate` then gets no answer in any test.
         self.process = subprocess.Popen(
-            [binary, "--headless=new", "--remote-debugging-pipe", "--no-sandbox", "--no-first-run",
+            [binary, "--headless=new", "--remote-debugging-pipe", "--password-store=basic", "--no-sandbox", "--no-first-run",
              "--no-default-browser-check", "--disable-gpu", "--disable-extensions",
              "--disable-background-networking", "--disable-component-update", "--disable-sync",
              "--user-data-dir=%s" % self.profile, "about:blank"],

@@ -48,6 +48,17 @@ class RunHeaderTest(BrowserCase, DrawnProjectCase):
         self.ledger.append_event("run_ended", {"reason": "budget_spent"})
         self.settled("%s.includes('ended') && %s.includes('the budget is spent')" % (SENTENCE, SENTENCE))
 
+    def test_the_sentence_and_the_projects_page_say_a_run_crashed_and_on_what(self):
+        self.ledger.append_event("run_started", {"autonomy": "checkpoints"})
+        self.ledger.append_event("run_ended", {"reason": "crashed", "traceback": "Traceback (most recent call last):\nKeyError: 'rung'\n"})
+        self.show()
+        self.assertRegex(self.page.evaluate(SENTENCE), r"^The run crashed \d{4}-\d\d-\d\d \d\d:\d\d UTC: KeyError: 'rung'\.$")
+        self.page.click("document.querySelector('#views a[data-route=\"projects\"]')")
+        self.page.wait_for("document.body.dataset.view === 'projects'")
+        shown = self.page.evaluate("document.getElementById('projects-body').innerText")
+        self.assertIn("(KeyError: 'rung'); no conductor runs", shown)
+        self.assertNotIn("unning since", shown)
+
     def test_the_toggle_pauses_then_resumes_and_the_banner_comes_and_goes(self):
         self.ledger.append_event("run_started", {"autonomy": "checkpoints"})
         self.show()

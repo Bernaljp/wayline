@@ -177,9 +177,10 @@ def spares(proposed_by):
     return not holds(decision, {"kind": DRAWING_KIND}) and not holds(decision, {"kind": WRITING_KIND, "scope_down": True})
 
 
-def decision_body(record, paused=(), origin=None, proposed_by=None):
+def decision_body(record, paused=(), origin=None, proposed_by=None, quoted=None):
     """A decision ticket's body: the question for a person, its machine copy, and how to answer it; `proposed_by` is who
-    opened it, which says whether `blocking: all` holds the drawing tickets and the scope-downs too (`spares`)."""
+    opened it, which says whether `blocking: all` holds the drawing tickets and the scope-downs too (`spares`). `quoted` is
+    a heading and a text of many lines shown as it stands under it, a traceback for one."""
     identifier = record["ticket"]
     lines = [DECISION_HEADING, "", _not_a_heading(record["question"]), ""]
     if record.get("options"):
@@ -201,7 +202,11 @@ def decision_body(record, paused=(), origin=None, proposed_by=None):
     lines.append(HUMAN_ONLY_YES if record.get("human_only") else HUMAN_ONLY_NO)
     if origin:
         lines.append("- asked by: " + _one_line(origin))
-    lines += ["", grill.machine_line(record), "", "## How to answer", "",
+    lines += ["", grill.machine_line(record), ""]
+    if quoted is not None:
+        # Behind a bar, so no line of it reads as a heading, an answer, or a record to whoever reads the body back.
+        lines += ["## " + _one_line(quoted[0]), ""] + ["    | " + line for line in str(quoted[1]).splitlines()] + [""]
+    lines += ["## How to answer", "",
               "`wayline answer %d \"<answer>\"`, from the command line or from a session; the answer form in the "
               "dashboard's decisions view; or the answer written under an `## Answer` heading at the end of this file. "
               "Each is journaled as the owner's decision, and the conductor closes this ticket at its next wave." % identifier]
@@ -234,7 +239,7 @@ def _human_only_now(project, ledger):
 
 def open_decision(project, question, options=(), recommended=None, evidence=(), blocking="subgraph", human_only=False,
                   reversible=True, pauses=(), blocked_by=(), proposed_by="planner", origin=None, title=None,
-                  context_pack=(), notify=None, announcement=None, decision_class=None):
+                  context_pack=(), notify=None, announcement=None, decision_class=None, quoted=None):
     """Open one decision ticket; returns `{"ticket", "opened", "paused"}`.
 
     `pauses` names the tickets that wait for the answer: each one not yet running or closed gets the
@@ -247,7 +252,8 @@ def open_decision(project, question, options=(), recommended=None, evidence=(), 
     the one this module writes. `blocking` None pauses nothing, which the ask of decision 15 opens with.
     `decision_class` names the decision's class: one the project holds human-only right now
     (`project.human_only_classes_now`, which carries `ladder` while the ladder consent is not `auto`, decision 16)
-    makes the ticket `human_only` whatever the caller passed.
+    makes the ticket `human_only` whatever the caller passed. `quoted` is a heading and the text shown as it stands under
+    it in the body, which one line of evidence cannot hold: a traceback (ticket 146).
 
     Raises `TicketError` for a question with no text, a `blocking` that is not `subgraph`, `all`, or None,
     a `blocking` None that names tickets to pause, a ticket named that does not exist, or edges that
@@ -299,7 +305,7 @@ def open_decision(project, question, options=(), recommended=None, evidence=(), 
             record = {"ticket": identifier, "question": question, "options": options, "recommended": recommended,
                       "evidence": evidence, "blocking": blocking, "human_only": bool(human_only), "reversible": bool(reversible),
                       "answer": None, "rationale": None, "confidence": None, "decided_by": None, "timestamp": None}
-            body = decision_body(record, paused, origin, fields.get("proposed_by"))
+            body = decision_body(record, paused, origin, fields.get("proposed_by"), quoted)
             decision_record(body)  # the record reads back, or nothing is written
             write_ticket(ledger, fields, body)
         for ticket_id, ticket in sorted(rewritten.items()):
