@@ -112,6 +112,26 @@ class ShowcaseBrowserTest(unittest.TestCase):
                 self.page.evaluate("document.getElementById('viewer').close()")
         self.answered()
 
+    def test_the_recorded_graph_draws_at_a_readable_size_and_scrolls_in_its_panel(self):
+        """Ticket 148: the toy's 175 tickets, a circle 38 pixels across at a desk and on a phone, the panel scrolling."""
+        for width, height, mobile, screen in ((1400, 900, False, "desktop"), (390, 844, True, "phone")):
+            with self.subTest(screen=screen):
+                self.page.screen(width, height, mobile=mobile)
+                self.open("run")
+                self.settled("run")
+                self.page.evaluate("setTicketView('graph')")
+                self.page.wait_for("document.querySelectorAll('#graph-body circle.ring').length > 100")
+                self.page.evaluate("document.getElementById('graph-body').scrollIntoView(); document.getElementById('graph-body').scrollLeft = 4000")
+                measured = self.page.evaluate("""(() => {
+                  const panel = document.getElementById('graph-body');
+                  return {diameter: panel.querySelector('circle.ring').getBoundingClientRect().width,
+                          scrolls: panel.scrollWidth > panel.clientWidth, page: document.documentElement.scrollWidth};
+                })()""")
+                self.assertAlmostEqual(measured["diameter"], 38, delta=1.5)
+                self.assertTrue(measured["scrolls"])
+                self.assertLessEqual(measured["page"], width)
+                self.shoot("graph-%s" % screen)
+
     def test_no_view_scrolls_sideways_at_a_phones_width(self):
         self.page.screen(390, 844, mobile=True)
         for view in VIEWS:

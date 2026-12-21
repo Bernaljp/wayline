@@ -33,6 +33,14 @@ refuses a project made before it, which keeps its old tag or starts again on the
 project from the old one's materials), every verb that writes to it refuses with the same message, and the dashboard
 lists it read-only, marked with its tag.
 
+- The ticket graph draws at a readable size (ticket 148; Implementation Decision 8). The drawing was scaled to the panel,
+  so a ticket's circle was 136 px across at 13 tickets and 12 px at 200, and the panel never scrolled. Now the svg carries
+  a width and height of its own, one CSS pixel to a unit of its `viewBox` (`dag.svg` for the server's drawing, `trimCanvas`
+  for the redrawn one): a circle is 38 px at any count and at phone width, and a wide graph scrolls in its panel. `dag.svg`
+  writes the column and row pitch as `data-pitch-x` and `data-pitch-y`, which the page reads instead of guessing from the
+  smallest gap, a guess that doubled every gap when rows of even and odd counts sat half a column apart. A ticket whose
+  status `dag.STATUS_COLOR` lacks is drawn in `dag.NEUTRAL_FILL`, with a rule in the stylesheet for light and dark, rather
+  than losing the whole graph to a `KeyError`.
 - A code repository for code that starts outside `code/` (ticket 132; Implementation Decision 17). On the toy's live
   run the owner answered setup's seventh question for a package under `src/`: the private remote was created at once
   with nothing to publish, the cut code tickets writing `src/toy/` were refused by the touch-set rule, and a stall's
