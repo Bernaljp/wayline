@@ -4,7 +4,8 @@ Ticket 13 built what the tick runs under and how the conductor leaves the shell;
 tick itself, `wayline tick`, which relaunches the conductor through `launch_detached` here.
 
 - **The tick.** What `wayline-tick.service` runs every fifteen minutes, doing what the owner would
-  otherwise do by hand. Under `flock -n ~/.wayline/tick.lock` it reads the active project, checks the
+  otherwise do by hand. Under `flock -n ~/.wayline/tick.lock` it reads the active project, ends a conductor
+  that hung (`end_hung_conductor`; ticket 145), checks the
   login (a `human_only` decision ticket when it nears its end, or when the service refuses it: the `/usage`
   call, which takes no turn, shows the refusal; ticket 128), reads `/usage` with its Fable line and
   journals `pacing` on a change, retries the flagged references while a run is live (decision 17),
@@ -13,15 +14,18 @@ tick itself, `wayline tick`, which relaunches the conductor through `launch_deta
   renders `REPORT.md` offline when the journal moved, and sends the notifications the owner is owed;
   then it journals an answer written into a decision ticket's file, and relaunches the conductor when
   work remains and the window is open, or when a decision ticket was answered since a conductor last
-  ran. `tick()` takes a `Machine`, whose clock, conductor, notifier, and relaunch the tests replace;
+  ran. A run that died `DEATHS` times in a row with no progress between is relaunched no more until the owner
+  answers the ask it opens (`ask_about_deaths`; ticket 146). `tick()` takes a `Machine`, whose clock, conductor,
+  notifier, and relaunch the tests replace;
   `/usage` and `claude auth status` go through the launcher seam.
 
-- **The user units.** `init` writes `wayline-tick.service`, `wayline-tick.timer`, and
-  `wayline-dashboard.service` into `~/.config/systemd/user/` exactly as decision 7 gives them, runs
+- **The user units.** `init` writes `wayline-tick.service`, `wayline-tick.timer`,
+  `wayline-dashboard.service`, and `wayline-tick-failed.service`, which tells the owner of a tick that failed,
+  into `~/.config/systemd/user/` exactly as decision 7 gives them, runs
   `daemon-reload`, and enables the timer and the dashboard with `--now`. The files are per machine,
   not per project, so a second `init` rewrites nothing and only asks the manager again, which is a
   no-op for units already enabled. `init --uninstall-units` disables them, stops a tick mid-run,
-  cleans the timer's `Persistent=true` stamp, and removes exactly those three files. Nothing here
+  cleans the timer's `Persistent=true` stamp, and removes exactly those four files. Nothing here
   reads or writes the crontab, which is shared with other tools on this machine (research-notes 05, A6).
 - **The detached conductor.** `wayline run --detach` starts `wayline run --resume` as the transient
   unit `wayline-conductor`, never with `--collect`, so a conductor that failed stays loaded for the
@@ -43,6 +47,9 @@ import getpass
 import json
 import os
 import re
+import select
+import shlex
+import signal
 import subprocess
 import sys
 import time
@@ -53,8 +60,9 @@ from typing import Callable, Optional
 
 from wayline import HARNESS_ROOT, pacing, replay
 from wayline.ledger import (
-    CONTROL, DECISION, DECISION_OPENED, NOTIFIED, PACING, PAUSED, REPORT_RENDERED, RUN_ENDED, RUN_STARTED, TICKET_CREATED,
-    TICKET_NEEDS_HUMAN, UNPAUSED, Ledger, atomic_write, conductor_holder,
+    CONDUCTOR_ENDED, CONTROL, DECISION, DECISION_OPENED, NOTIFIED, PACING, PAUSED, REPORT_RENDERED, RUN_ENDED, RUN_RETURNED, RUN_STARTED,
+    TICKET_CREATED, TICKET_NEEDS_HUMAN, UNPAUSED, WAVE, Ledger, atomic_write, conductor_holder, ends_run,
+    holds_heartbeat, read_heartbeat,
 )
 from wayline.project import (
     ProjectError, ask_falls_back_at, consent_for, falls_back_now, home, is_project, journal_written_answers, policy_for, read_active, read_harness,
@@ -66,20 +74,22 @@ from wayline.tickets import DECISION as DECISION_KIND
 from wayline.tickets import SATISFIED, frontier, is_open_decision, next_id, read_tickets, refresh_graph, write_ticket
 
 __all__ = [
-    "UnitError", "UnitsOff", "TICK_SERVICE", "TICK_TIMER", "DASHBOARD_SERVICE", "UNITS", "CONDUCTOR_UNIT",
+    "UnitError", "UnitsOff", "UnitsRefused", "FAILED_SERVICE", "TICK_SERVICE", "TICK_TIMER", "DASHBOARD_SERVICE", "UNITS", "CONDUCTOR_UNIT",
     "UNITS_ENV", "ENV_FILE", "TOKEN_VARIABLE", "unit_directory", "stamp_path", "env_path", "unit_files",
     "install_units", "uninstall_units", "detach_argv", "launch_detached", "ensure_dashboard",
     "write_env_file", "offer_env_file", "use_fake_systemd", "FakeSystemd",
     "TICK_LOCK", "LOGIN_ORIGIN", "FINAL_ENDS", "RELAUNCH_REFUSED", "Machine", "TickResult", "tick", "tick_command", "tick_lock",
-    "check_login", "usage_reading", "login_paused", "LoginState", "open_login_ticket", "read_credentials", "login_expiry", "credentials_path", "read_usage", "poll_jobs", "due_checks",
+    "check_login", "usage_reading", "login_paused", "LoginState", "open_login_ticket", "read_credentials", "login_expiry", "credentials_path", "read_usage", "count_blind_tick", "go_blind", "poll_jobs", "due_checks",
     "render_report", "report_due", "due_notifications", "send_due_notifications", "notify_refused", "journal_answers",
-    "owed_verdicts", "work_remaining", "window_closed", "fable_spent", "answered_since", "ended_for_good", "relaunch_decision", "relaunch",
+    "HungConductor", "end_hung_conductor", "end_conductor", "owed_verdicts", "work_remaining", "window_closed", "fable_spent", "answered_since", "ended_for_good", "relaunch_decision", "relaunch",
+    "DEATHS", "DEATHS_ORIGIN", "deaths_in_a_row", "ask_about_deaths",
 ]
 
 TICK_SERVICE = "wayline-tick.service"
 TICK_TIMER = "wayline-tick.timer"
 DASHBOARD_SERVICE = "wayline-dashboard.service"
-UNITS = (TICK_SERVICE, TICK_TIMER, DASHBOARD_SERVICE)
+FAILED_SERVICE = "wayline-tick-failed.service"
+UNITS = (TICK_SERVICE, TICK_TIMER, DASHBOARD_SERVICE, FAILED_SERVICE)
 # What `enable --now` starts: the timer fires the tick service, which nothing enables on its own.
 ENABLED = (TICK_TIMER, DASHBOARD_SERVICE)
 # Where `enable` links each enabled unit, from its `WantedBy=`.
@@ -97,17 +107,19 @@ SYSTEMCTL_TIMEOUT_S = 60
 # The `ActiveState` values of a unit that is still doing something; any other loaded state is finished.
 BUSY_STATES = ("active", "activating", "deactivating", "reloading", "refreshing")
 
-# Decision 7's three units, with the placeholders the spec writes as <abs interpreter>, <abs harness
+# Decision 7's four units, with the placeholders the spec writes as <abs interpreter>, <abs harness
 # dir>, and <abs home>/.wayline. `tests/test_units.py` compares them with the spec's block.
 TICK_SERVICE_TEXT = """\
 [Unit]
 Description=wayline tick
+OnFailure=wayline-tick-failed.service
 [Service]
 Type=oneshot
 EnvironmentFile=-{state}/env
 ExecStart={python} -m wayline tick
+ExecStartPost=/bin/rm -f %t/wayline-tick-failed
 WorkingDirectory={harness}
-RuntimeMaxSec=20min
+TimeoutStartSec=20min
 StandardOutput=append:{state}/tick.log
 StandardError=append:{state}/tick.log
 """
@@ -122,6 +134,24 @@ AccuracySec=1min
 [Install]
 WantedBy=timers.target
 """
+
+# Stands on its own: no harness directory, no log under the harness home, a command line fixed at install,
+# because a missing harness directory (200/CHDIR) and a missing log directory (209/STDOUT) are the two
+# failures on record. The marker in the runtime directory makes a run of failed ticks one notice: the
+# condition skips the unit while it stands, and the tick service removes it after a tick that succeeded. It is
+# made only after a notice went out, so one that no channel took is tried again at the next failed tick.
+FAILED_SERVICE_TEXT = """\
+[Unit]
+Description=wayline tick failed
+[Service]
+Type=oneshot
+ExecCondition=/usr/bin/test ! -e %t/wayline-tick-failed
+ExecStart=/bin/sh -c "{script}"
+ExecStartPost=/usr/bin/touch %t/wayline-tick-failed
+"""
+
+FAILED_NOTICE = "wayline tick failed"
+FAILED_BODY = "journalctl --user -u wayline-tick.service says why"
 
 DASHBOARD_SERVICE_TEXT = """\
 [Unit]
@@ -144,6 +174,10 @@ ENV_EXPLAINED = (
 
 class UnitError(ValueError):
     """A unit the manager refused, or a launch that would double a running conductor."""
+
+
+class UnitsRefused(UnitError):
+    """`WAYLINE_HOME` moved without `XDG_CONFIG_HOME`: the units would be the owner's, pointing at a temporary home."""
 
 
 class UnitsOff(UnitError):
@@ -173,8 +207,21 @@ def env_path():
     return home() / ENV_FILE
 
 
-def unit_files(harness_root=None, interpreter=None, wayline_home=None):
-    """The three unit files by name, with absolute paths for this harness checkout and interpreter."""
+def _failed_script(hermes_python=None):
+    """What the notifier unit runs, written for a systemd double-quoted argument of `/bin/sh -c`."""
+    script = "notify-send -a wayline -u normal '%s' '%s'" % (FAILED_NOTICE, FAILED_BODY)
+    if hermes_python:
+        quoted = shlex.quote(hermes_python)
+        script += " || %s -m hermes_cli.main send --to telegram --subject '[wayline]' '%s: %s'" % (quoted, FAILED_NOTICE, FAILED_BODY)
+    return script.replace("\\", "\\\\").replace('"', '\\"').replace("$", "$$").replace("%", "%%")
+
+
+def unit_files(harness_root=None, interpreter=None, wayline_home=None, hermes_python=None):
+    """The unit files by name, with absolute paths for this harness checkout and interpreter.
+
+    `hermes_python` is the interpreter the project named for `hermes send`; the notifier unit carries it
+    in its fixed command line, and without one it stops at `notify-send`.
+    """
     python = os.path.abspath(interpreter or sys.executable)
     values = {
         "python": '"%s"' % python if any(character.isspace() for character in python) else python,
@@ -185,6 +232,7 @@ def unit_files(harness_root=None, interpreter=None, wayline_home=None):
         TICK_SERVICE: TICK_SERVICE_TEXT.format(**values),
         TICK_TIMER: TICK_TIMER_TEXT,
         DASHBOARD_SERVICE: DASHBOARD_SERVICE_TEXT.format(**values),
+        FAILED_SERVICE: FAILED_SERVICE_TEXT.format(script=_failed_script(hermes_python)),
     }
 
 
@@ -232,8 +280,21 @@ def _spelled(argv):
 # --- install and uninstall -------------------------------------------------------------------------------
 
 
-def install_units(harness_root=None, interpreter=None):
-    """Write the three units where they differ, reload the manager, enable the timer and the dashboard.
+def refuse_borrowed_directory():
+    """Raise `UnitsRefused` when `WAYLINE_HOME` is set and `XDG_CONFIG_HOME` is not.
+
+    The state paths follow `WAYLINE_HOME` and the unit directory does not, so units written then would
+    be the owner's, pointing the tick, its log, and the dashboard at a home that may be deleted.
+    """
+    if os.environ.get("WAYLINE_HOME") and not os.environ.get("XDG_CONFIG_HOME"):
+        raise UnitsRefused(
+            "WAYLINE_HOME is set and XDG_CONFIG_HOME is not, so the units would be written into your own "
+            "~/.config/systemd/user and point at %s. For a test run, set WAYLINE_UNITS=none; if you moved the "
+            "harness home for good, set XDG_CONFIG_HOME as well." % home())
+
+
+def install_units(harness_root=None, interpreter=None, hermes_python=None):
+    """Write the four units where they differ, reload the manager, enable the timer and the dashboard.
 
     Returns `{"directory", "written", "enabled", "problems", "skipped"}`: `written` names the files this
     call changed, so a second install reports none, and `problems` carries every command the manager
@@ -244,13 +305,14 @@ def install_units(harness_root=None, interpreter=None):
     if units_off():
         report["skipped"] = "%s=%s" % (UNITS_ENV, NONE)
         return report
+    refuse_borrowed_directory()
     directory = unit_directory()
     report["directory"] = str(directory)
     state = home()
     # `StandardOutput=append:` needs the log's directory to exist when the tick first runs.
     state.mkdir(parents=True, exist_ok=True)
     directory.mkdir(parents=True, exist_ok=True)
-    for name, text in unit_files(harness_root, interpreter, state).items():
+    for name, text in unit_files(harness_root, interpreter, state, hermes_python).items():
         path = directory / name
         try:
             current = path.read_text(encoding="utf-8")
@@ -269,11 +331,11 @@ def install_units(harness_root=None, interpreter=None):
 
 
 def uninstall_units():
-    """Disable, stop, clean, and remove exactly the three units, and nothing else (decision 7).
+    """Disable, stop, clean, and remove exactly the four units, and nothing else (decision 7).
 
     The manager's refusals are notes rather than failures: a unit that was never installed makes
     `disable` exit nonzero, and that is the state an uninstall wants. Whatever the manager could not
-    do is still done on disk: the three files, the two `enable` links, and the timer's stamp.
+    do is still done on disk: the four files, the two `enable` links, and the timer's stamp.
     """
     report = {"directory": None, "removed": [], "notes": [], "skipped": None}
     if units_off():
@@ -343,15 +405,24 @@ def _show(unit):
     return fields
 
 
+# How long a unit whose process is gone may take to stop the rest of its cgroup (systemd's `TimeoutStopSec=` is 90 s).
+UNIT_STOP_WAIT_S = 100
+
+
 def launch_detached(project, run_args=()):
     """Start the conductor on `project` as the transient unit; returns the `systemd-run` output.
 
     A unit of that name still running is refused, because a second conductor would only lose the
     heartbeat's lock. A finished one is reset first: without `--collect` a failed conductor stays
-    loaded, and `systemd-run` refuses a loaded name.
+    loaded, and `systemd-run` refuses a loaded name. One still stopping, as after the tick ended a hung
+    conductor, is waited for.
     """
     unit = CONDUCTOR_UNIT + ".service"
     fields = _show(unit)
+    deadline = time.monotonic() + UNIT_STOP_WAIT_S
+    while fields.get("ActiveState") == "deactivating" and time.monotonic() < deadline:
+        time.sleep(1)
+        fields = _show(unit)
     if fields.get("LoadState") not in (None, "", "not-found"):
         if fields.get("ActiveState") in BUSY_STATES:
             raise UnitError("%s is already %s; systemctl --user status %s shows it, and wayline stop ends it"
@@ -524,10 +595,16 @@ def use_fake_systemd(root):
     """Stand a `FakeSystemd` under `root` in for the user manager for the length of a block."""
     global _FAKE
     previous, _FAKE = _FAKE, FakeSystemd(root)
+    config = os.environ.get("XDG_CONFIG_HOME")
+    os.environ["XDG_CONFIG_HOME"] = str(_FAKE.units.parent.parent)  # the fake's directory is the config home, as it is for the owner who moved both
     try:
         yield _FAKE
     finally:
         _FAKE = previous
+        if config is None:
+            os.environ.pop("XDG_CONFIG_HOME", None)
+        else:
+            os.environ["XDG_CONFIG_HOME"] = config
 
 
 # --- the tick (ticket 14) ---------------------------------------------------------------------------------------
@@ -537,6 +614,9 @@ CREDENTIALS_FILE = ".credentials.json"
 DAY_S = 24 * 3600
 LOGIN_WARNING_DAYS = 3  # `policy.tick.login_warning_days` as decision 14 ships it
 HEARTBEAT_STALE_S = 300  # `policy.heartbeat_stale_s` as decision 14 ships it
+HEARTBEAT_HUNG_MULTIPLE = 40  # `policy.heartbeat_hung_multiple` as decision 14 ships it: 200 minutes, past the longest session a wave waits for
+# How long a hung conductor has to end after SIGTERM, before SIGKILL, and how long the kernel has after that.
+CONDUCTOR_GRACE_S = 15
 
 # How a tick ended, as `TickResult.ended` names it.
 NO_PROJECT = "no_project"
@@ -564,6 +644,10 @@ REFRESH_EXPIRY, ACCESS_EXPIRY = "refreshTokenExpiresAt", "expiresAt"
 
 # The notification decision 7 calls "goal reached": the `run_ended` whose reason is `goal_reached`.
 GOAL_REACHED = "goal_reached"
+# How many deaths of the run in a row, with no progressing wave between them, the tick relaunches nothing after, and the
+# origin of the decision ticket it then opens, which names the first of them, so one row of deaths asks once (ticket 146).
+DEATHS = 3
+DEATHS_ORIGIN = "tick: the run keeps dying"
 # The notification the tick sends when it wanted to relaunch the conductor and could not, once until a run starts or ends.
 RELAUNCH_REFUSED = "relaunch_refused"
 
@@ -576,13 +660,15 @@ class Machine:
     when none does; `credentials` is `~/.claude/.credentials.json` and `environ` is where a setup token
     would show; `poll_jobs`, `checks`, and `render` take the project; `notify(event, text, project,
     ticket)` reaches the owner; and `relaunch(project)` starts the conductor as `wayline-conductor`.
-    `references(project, clock)` retries the project's flagged references (`wayline.dossier.retry_flagged`).
+    `end_conductor(project, heartbeat)` ends the hung conductor that wrote the heartbeat, checked first to be the one
+    holding its lock; `(signal, None)`, or `(None, why not)`. `references(project, clock)` retries the project's flagged references (`wayline.dossier.retry_flagged`).
     `/usage` and `auth status` are not here: they go through the launcher seam (`wayline.worker`),
     whose fake the tests script.
     """
 
     clock: Callable[[], float] = time.time
     conductor: Optional[Callable] = None
+    end_conductor: Optional[Callable] = None
     credentials: Optional[Path] = None
     environ: Optional[dict] = None
     poll_jobs: Optional[Callable] = None
@@ -594,6 +680,7 @@ class Machine:
 
     def __post_init__(self):
         self.conductor = self.conductor or conductor_holder
+        self.end_conductor = self.end_conductor or end_conductor
         self.credentials = credentials_path() if self.credentials is None else Path(self.credentials)
         self.environ = os.environ if self.environ is None else self.environ
         self.poll_jobs = self.poll_jobs or poll_jobs
@@ -611,6 +698,7 @@ class TickResult:
     project: Optional[str] = None
     ended: Optional[str] = None
     why: Optional[str] = None
+    hung: Optional[dict] = None
     login: Optional[dict] = None
     pacing: Optional[dict] = None
     references: Optional[dict] = None
@@ -626,13 +714,18 @@ class TickResult:
 def tick(project=None, machine=None, harness_root=None, out=None):
     """One tick over the active project, or over `project`: the tick contract of decision 7. Returns a `TickResult`.
 
-    In order: the login; `/usage`; the heartbeat, stopping while a conductor holds the project and has
+    In order: a hung conductor ended; the login; `/usage`; the heartbeat, stopping while a conductor holds the project and has
     waved within `policy.heartbeat_stale_s`; then, whatever the window says, the jobs, the checks that are
-    due, `REPORT.md`, and the notifications; last, an answer written into a decision ticket's file, and
-    the relaunch. A step that fails is said and kept in `problems`, and the steps after it still run,
+    due, `REPORT.md`, and the notifications; last, an answer written into a decision ticket's file, the ask
+    about a run that keeps dying, and the relaunch.
+    A step that fails is said and kept in `problems`, and the steps after it still run,
     because a report that cannot render must not keep the conductor from its relaunch. A lapsed login
     polls the jobs and ends the tick: everything after that needs the subscription, or a conductor that
     could not run on it. The lock is `tick_command`'s.
+
+    A conductor whose heartbeat is older than `policy.heartbeat_hung_multiple` times that is ended before anything
+    else (`end_hung_conductor`): it may hold the ledger's lock, which every later step takes. The rest of the tick
+    then finds no conductor, and goes on to the relaunch. One that outlives SIGKILL ends the tick there, untouched.
 
     The heartbeat's lock says whether a conductor is alive, not the pid in the file (`conductor_holder`):
     after a reboot the pid can name another process, and the lock of a dead conductor is already gone.
@@ -645,13 +738,15 @@ def tick(project=None, machine=None, harness_root=None, out=None):
     def say(message):
         print(message, file=out, flush=True)
 
+    def problem(name, failure):
+        result.problems.append("%s: %s" % (name, failure))
+        say("  %s failed: %s: %s" % (name, type(failure).__name__, failure))
+
     def step(name, action):
         try:
             return action()
         except Exception as failure:  # one broken step must not stop the ones after it
-            result.problems.append("%s: %s" % (name, failure))
-            say("  %s failed: %s: %s" % (name, type(failure).__name__, failure))
-            return None
+            return problem(name, failure)
 
     def end(ended, why):
         result.ended, result.why = ended, why
@@ -668,6 +763,14 @@ def tick(project=None, machine=None, harness_root=None, out=None):
     ledger = Ledger(project)
     policy = step("policy", lambda: policy_for(project, harness_root)) or {}
     days = (policy.get("tick") or {}).get("login_warning_days", LOGIN_WARNING_DAYS)
+
+    try:
+        result.hung = end_hung_conductor(project, ledger, machine, policy, now, say)
+    except HungConductor as stuck:  # it may hold the ledger's lock still, so no step after this one is taken
+        result.problems.append("heartbeat: %s" % stuck)
+        return end(NOT_RELAUNCHED, "not relaunched: %s" % stuck)
+    except Exception as failure:  # as any other step that fails: the steps after it still run
+        problem("heartbeat", failure)
 
     # `/usage` is read once, before the login: it asks the service and takes no turn, so it is also the login's check.
     reading = step("usage", lambda: usage_reading(say))
@@ -687,10 +790,9 @@ def tick(project=None, machine=None, harness_root=None, out=None):
     record = step("heartbeat", lambda: machine.conductor(project))
     alive = isinstance(record, dict)
     pid = record.get("pid") if alive else None
-    beat = pacing.epoch(record.get("last_wave_at") or record.get("started_at")) if alive else None
-    age = None if beat is None else now - beat
+    age = _silent_for(record, now)
     stale_s = policy.get("heartbeat_stale_s", HEARTBEAT_STALE_S)
-    holder = "the conductor%s" % ("" if pid is None else " (pid %s)" % pid)
+    holder = _named(pid)
     if alive and (age is None or age < stale_s):
         stale_login = ""
         if result.pacing is not None and step("heartbeat", lambda: login_paused(ledger)):
@@ -728,6 +830,7 @@ def tick(project=None, machine=None, harness_root=None, out=None):
         ledger.append_event(UNPAUSED, {})
         say("  login: the login works again (/usage read the windows); unpaused the run")
     result.answers = sorted(step("answers", lambda: journal_answers(project, ledger, say)) or {})
+    step("deaths", lambda: ask_about_deaths(project, ledger, machine.notify, say))
     decided = step("relaunch", lambda: relaunch_decision(project, ledger, policy, result.pacing, now))
     if decided is None:
         return end(NOT_RELAUNCHED, "not relaunched: whether to relaunch could not be decided")
@@ -744,13 +847,99 @@ def tick(project=None, machine=None, harness_root=None, out=None):
     return end(RELAUNCHED, "relaunched %s: %s%s" % (CONDUCTOR_UNIT, reason, "  (%s)" % said if said else ""))
 
 
+# --- the hung conductor (ticket 145) ---
+
+
+class HungConductor(RuntimeError):
+    """A hung conductor that neither SIGTERM nor SIGKILL ended, as a process stuck on a dead mount is."""
+
+
+def _silent_for(record, now):
+    """How long ago the conductor of a heartbeat last beat, in seconds; None when the heartbeat does not say."""
+    beat = pacing.epoch(record.get("last_wave_at") or record.get("started_at")) if isinstance(record, dict) else None
+    return None if beat is None else now - beat
+
+
+def _named(pid):
+    return "the conductor%s" % ("" if pid is None else " (pid %s)" % pid)
+
+
+def end_hung_conductor(project, ledger, machine, policy, now, say):
+    """End the conductor that holds the project and has not beaten for `policy.heartbeat_hung_multiple` times
+    `policy.heartbeat_stale_s`; journal `conductor_ended` and notify the owner, once, since the next tick finds it gone.
+
+    A wave beats around each session it waits for, so a heartbeat this old is no long wave. Nothing here takes the
+    ledger's lock until the conductor, which may hold it, is gone. Returns the event's payload; None when there is no
+    such conductor, or when it is left alone: a lock held under a heartbeat that names no pid, or a pid that is not
+    the one holding the lock (said). Raises `HungConductor` when it could not be ended.
+    """
+    record = machine.conductor(project)
+    age = _silent_for(record, now)
+    stale_s = policy.get("heartbeat_stale_s", HEARTBEAT_STALE_S)
+    multiple = policy.get("heartbeat_hung_multiple", HEARTBEAT_HUNG_MULTIPLE)
+    if age is None or age <= stale_s * multiple:
+        return None
+    pid = record.get("pid")
+    sent, why = machine.end_conductor(project, record)
+    if sent is None:
+        say("  %s holds the project and has not waved for %ds, and is left alone: %s" % (_named(pid), age, why))
+        return None
+    ended = {"pid": pid, "last_wave_at": record.get("last_wave_at") or record.get("started_at"), "silent_s": int(age), "signal": sent}
+    say("  %s hung: it had not waved for %ds (heartbeat_stale_s %s, %s times over); ended it with %s"
+        % (_named(pid), age, stale_s, multiple, sent))
+    ledger.append_event(CONDUCTOR_ENDED, ended)
+    machine.notify(CONDUCTOR_ENDED, "%s: %s hung, with no wave for %d minutes, and the tick ended it; it is relaunched if work remains, "
+                   "and takes up the workers it left" % (project.name, _named(pid), age // 60), project, None)
+    return ended
+
+
+def end_conductor(project, record, grace=None):
+    """End the conductor that wrote the heartbeat `record`: SIGTERM, then SIGKILL once `grace` seconds have passed.
+
+    Returns `(signal name, None)` once it is gone, or `(None, why)` when nothing was signaled. A pid from a file is
+    not a process: this one is held by a descriptor (`pidfd_open`), which no later process of the same number can
+    take over, and only then checked to hold the heartbeat's lock (`ledger.holds_heartbeat`) with no beat since.
+    """
+    grace = CONDUCTOR_GRACE_S if grace is None else grace
+    pid = record.get("pid")
+    if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 1:
+        return None, "its heartbeat names no pid"
+    if pid == os.getpid():
+        return None, "it is this process"
+    try:
+        process = os.pidfd_open(pid)
+    except OSError as failure:
+        return None, "pid %d, which its heartbeat names, cannot be reached (%s)" % (pid, failure.strerror or failure)
+    try:
+        if not holds_heartbeat(project, pid):
+            return None, "pid %d, which its heartbeat names, does not hold the heartbeat's lock" % pid
+        if (read_heartbeat(project) or {}).get("last_wave_at") != record.get("last_wave_at"):
+            return None, "it waved meanwhile"
+        gone = select.poll()
+        gone.register(process, select.POLLIN)
+        for number in (signal.SIGTERM, signal.SIGKILL):
+            try:
+                signal.pidfd_send_signal(process, number)
+            except ProcessLookupError:
+                pass  # it ended by itself in between
+            if gone.poll(grace * 1000):
+                return number.name, None
+    finally:
+        os.close(process)
+    raise HungConductor("the conductor (pid %d) hung, and neither SIGTERM nor SIGKILL ended it; nothing is written while it "
+                        "may hold the ledger's lock" % pid)
+
+
 def run_live(events):
-    """Whether a run is live: a `run_started` the journal has not yet followed with a `run_ended`."""
+    """Whether a run is live: a `run_started` the journal has not yet followed with an end the run reached.
+
+    A run that was killed or crashed is live in this sense: the tick relaunches it, and it goes on (`ledger.ends_run`).
+    """
     live = False
     for event in events:
         if event.get("event") == RUN_STARTED:
             live = True
-        elif event.get("event") == RUN_ENDED:
+        elif ends_run(event):
             live = False
     return live
 
@@ -999,23 +1188,91 @@ def read_usage(project, ledger, policy, now, say, text):
     a conductor running or relaunched takes the event in as a reading taken when it was journaled.
     """
     usage = pacing.parse_usage(text, now) if text is not None else None
+    blind = usage is None or (usage.five_hour is None and usage.seven_day is None)
+    blind_count = count_blind_tick(ledger, now, blind)
     if usage is None:
         say("  usage: %s" % ("/usage printed none of the windows" if text is not None else "no reading"))
+        go_blind(project, ledger, policy, say, blind_count)
         return None
     events, _ = ledger.read_events()
     view = replay.replay(events)
     stop_at, cheap_at = thresholds_for(project, policy, view)
     known = usage.five_hour is not None or usage.seven_day is not None
     action = pacing.action_for(usage.five_hour, usage.seven_day, stop_at, cheap_at) if known else view.pacing["action"]
+    if blind and action == pacing.NORMAL and blind_count >= pacing.blind_ticks(policy):
+        action = pacing.CHEAP_ONLY  # a Fable line alone reads neither window every model draws on
     values = {"five_hour": usage.five_hour, "seven_day": usage.seven_day, "fable": usage.fable}
     fable_known = usage.fable is not None or usage.seven_day is not None
     fable_action = pacing.rung_action(pacing.FABLE, values, stop_at, cheap_at) if fable_known else view.pacing["fable_action"]
     reading = dict(values, action=action, fable_action=fable_action)
     changed = reading != view.pacing
     if changed:
-        ledger.append_event(PACING, reading)
+        event = ledger.append_event(PACING, reading)
+        # The event is younger than the time this tick started at: to the next tick it is this one's reading, no newer one.
+        _keep_blind_count(ledger, blind_count, pacing.epoch(event["ts"]))
     say("  usage: five_hour %s, seven_day %s, fable %s: %s, fable %s%s"
         % (usage.five_hour, usage.seven_day, usage.fable, action, fable_action, "; journaled pacing" if changed else ""))
+    return reading
+
+
+BLIND_FILE = ".cache/blind_ticks.json"  # under research/
+
+
+def count_blind_tick(ledger, now, blind):
+    """The consecutive blind ticks including this one, kept in `research/.cache/blind_ticks.json` (ticket 144).
+
+    A tick is a fresh process, so the count lives where the next one reads it. A tick that read a window from `/usage`
+    resets it, and so does a reading of the five-hour or all-models window the journal gained since the last tick (a
+    worker's `rate_limit_event`, which the conductor journals as `pacing`). An event the conductor journaled only because
+    a window's reset passed, or because the Fable line moved, reads neither (`pacing.reads_a_window`). The count is not the
+    journal's, so it cannot change what a replayed journal says: only the `pacing` event it leads to can.
+    """
+    try:
+        kept = ledger.read_json(BLIND_FILE)
+        before, last = int(kept["count"]), float(kept["at"])
+    except (OSError, ValueError, KeyError, TypeError):
+        before, last = 0, None
+    if blind:
+        said = {}
+        for event in ledger.read_events()[0]:
+            if event.get("event") != PACING:
+                continue
+            payload, at = event.get("payload") or {}, pacing.epoch(event.get("ts"))
+            if pacing.reads_a_window(payload, said) and (last is None or at is None or at > last):
+                blind = False  # a reading since the last tick: this tick is not blind, and the count starts again
+                break
+            said = payload
+    count = before + 1 if blind else 0
+    _keep_blind_count(ledger, count, now)
+    return count
+
+
+def _keep_blind_count(ledger, count, at):
+    """Keep the count for the next tick, which takes a `pacing` event journaled after `at` as a reading since this one."""
+    try:
+        ledger.write_json(BLIND_FILE, {"count": count, "at": at})
+    except OSError:
+        pass  # without the file the count starts again, which only delays the slowing by a tick
+
+
+def go_blind(project, ledger, policy, say, count):
+    """Journal the blind `cheap_only` once, from the `blind_ticks`-th consecutive blind tick (ticket 144).
+
+    `/usage` gave no Fable line either, so a Fable rung's action, which reads that window and the all-models week, is
+    `cheap_only` too, until one of the two is read.
+    """
+    needed = pacing.blind_ticks(policy)
+    if count < needed:
+        say("  usage: blind tick %d of %d; the action stands until then" % (count, needed))
+        return None
+    view = replay.replay(ledger.read_events()[0])
+    if view.pacing["action"] != pacing.NORMAL:  # a stop stands, and the blind cheap_only is journaled already
+        return None
+    reading = dict(view.pacing, five_hour=None, seven_day=None, action=pacing.CHEAP_ONLY)
+    if reading["fable_action"] == pacing.NORMAL:
+        reading.update(fable=None, fable_action=pacing.CHEAP_ONLY)
+    ledger.append_event(PACING, reading)
+    say("  usage: blind for %d ticks (pacing.blind_ticks %d): cheap_only until a window is read; journaled pacing" % (count, needed))
     return reading
 
 
@@ -1161,7 +1418,8 @@ def due_notifications(name, events, graph, view, titles, now):
 
     The events are `decision_opened`, `ticket_needs_human`, a `paused` of the run, and the last
     `run_ended` (`goal_reached` when that was its reason); the login's expiry is its ticket's
-    `decision_opened`. A `notified` for the same event and ticket after it is the notifier's claim, final
+    `decision_opened`. A crash is no end and sends none: the run is relaunched, or its ask is the notice (ticket
+    146). A `notified` for the same event and ticket after it is the notifier's claim, final
     even when no channel delivered, so a failing channel costs one message and not one every tick (ticket
     13). What no longer stands is not sent late: a decision answered since, even before a conductor closed
     it, a ticket that no longer needs a human, a pause that has ended, a run started again. The hold on
@@ -1182,7 +1440,7 @@ def due_notifications(name, events, graph, view, titles, now):
             latest[(PAUSED, None)] = (index, payload)
         elif kind == RUN_STARTED:
             started = index
-        elif kind == RUN_ENDED:
+        elif ends_run(event):
             ended = (index, payload)
     if ended is not None and (started is None or started < ended[0]):
         latest[(GOAL_REACHED if ended[1].get("reason") == GOAL_REACHED else RUN_ENDED, None)] = ended
@@ -1228,7 +1486,7 @@ def notify_refused(project, ledger, machine, reason, failure, say):
     from wayline import notify
     if notify.held_back(project, RELAUNCH_REFUSED, None, events):
         return []
-    boundary = max((index for index, event in enumerate(events) if event.get("event") in (RUN_STARTED, RUN_ENDED)), default=-1)
+    boundary = max((index for index, event in enumerate(events) if event.get("event") == RUN_STARTED or ends_run(event)), default=-1)
     if any(event.get("event") == NOTIFIED and (event.get("payload") or {}).get("event") == RELAUNCH_REFUSED
            for event in events[boundary + 1:]):
         return []
@@ -1325,19 +1583,119 @@ def answered_since(events):
     """Whether the owner answered a decision ticket since a conductor last ran.
 
     That is a `decision` naming a ticket after the last `run_ended` or `paused` (decision 7), or `run_started`
-    or `control stop`. A run killed mid-way writes no end and has taken the answers journaled before it
-    started, and an answer given after a stop is what may undo the stop. A `decision` naming no ticket (the
-    intake's goal, the grill's records) answers nothing a conductor waits on.
+    or `control stop`. A run killed mid-way writes no end, one that crashed reached none (`ledger.ends_run`), and
+    either has taken the answers journaled before it started, and an answer given after a stop is what may undo the
+    stop. A `decision` naming no ticket (the intake's goal, the grill's records) answers nothing a conductor waits on.
     """
     def boundary(event):
         payload = event.get("payload") or {}
-        return event.get("event") in (RUN_STARTED, RUN_ENDED, PAUSED) or (event.get("event") == CONTROL and payload.get("command") == "stop")
+        return event.get("event") in (RUN_STARTED, PAUSED) or ends_run(event) or (event.get("event") == CONTROL and payload.get("command") == "stop")
 
     last = max((index for index, event in enumerate(events) if boundary(event)), default=-1)
     return any(event.get("event") == DECISION
                and isinstance((event.get("payload") or {}).get("ticket", event.get("ticket")), int)
                and not isinstance((event.get("payload") or {}).get("ticket", event.get("ticket")), bool)
                for event in events[last + 1:])
+
+
+@dataclass
+class Death:
+    """One run that died: its number in the journal, when it started, how it died, and what it left to read."""
+
+    run: int
+    started: Optional[str]
+    how: str = "was killed, or its machine went down: it journaled no end"
+    traceback: Optional[str] = None
+
+
+def deaths_in_a_row(events):
+    """The deaths of the run since its last sign of health, oldest first; read while no conductor holds the project.
+
+    A death is a `run_started` whose run neither reached an end (`ledger.ends_run`) nor returned on its own
+    (`run_returned`, a run `--max-waves` stopped): it crashed, it was killed, or the tick ended its conductor. The row
+    starts again at a `wave` that progressed, at an end the run reached, and at an answer to the ask about it. A run
+    that returned is only not counted: it progressed in nothing, so it says nothing of the deaths before it.
+    """
+    row, current, runs, asks = [], None, 0, set()
+    for event in events:
+        name, payload = event.get("event"), event.get("payload") or {}
+        if name == RUN_STARTED:
+            if current is not None:
+                row.append(current)  # the run before this one died and nothing says of what
+            runs += 1
+            current = Death(runs, event.get("ts"))
+        elif ends_run(event):
+            row, current = [], None
+        elif name == RUN_RETURNED:
+            current = None
+        elif name == RUN_ENDED and current is not None:
+            from wayline.account import crash_words  # the account reads every part of the ledger
+            current.how, current.traceback = "crashed: %s" % crash_words(event), payload.get("traceback")
+        elif name == CONDUCTOR_ENDED and current is not None:
+            current.how = "hung, and the tick ended it with %s after %s s of silence" % (payload.get("signal"), payload.get("silent_s"))
+        elif name == WAVE and payload.get("progressed"):
+            row = []
+        elif name == TICKET_CREATED and str(payload.get("origin") or "").startswith(DEATHS_ORIGIN):
+            asks.add(payload.get("ticket", event.get("ticket")))
+        elif name == DECISION and payload.get("ticket", event.get("ticket")) in asks:
+            row, current = [], None
+    return row + ([current] if current is not None else [])
+
+
+def _deaths_origin(deaths):
+    return "%s, from run %d on" % (DEATHS_ORIGIN, deaths[0].run)
+
+
+def _ask_of(project, deaths):
+    """The decision ticket that asks about this row of deaths, or None."""
+    origin = _deaths_origin(deaths)
+    return next((ticket for ticket in read_tickets(project) if ticket["kind"] == DECISION_KIND and ticket.get("origin") == origin), None)
+
+
+def _died(deaths):
+    return "the run died %d times in a row with no progress between them" % len(deaths)
+
+
+def ask_about_deaths(project, ledger, notify, say):
+    """Ask the owner about a run that died `DEATHS` times in a row, once for each row; the ask's ticket id, or None.
+
+    `open_decision` finds the ask by its origin, so a later tick opens no second one, and completes one a tick that died
+    left half opened.
+
+    The ticket is `human_only`, holds nothing, and carries the count and the last traceback. Until it is answered
+    `relaunch_decision` relaunches nothing. Its notice goes out under every autonomy (`notify.DEATHS_ORIGIN`).
+    """
+    events, _ = ledger.read_events()
+    deaths = deaths_in_a_row(events)
+    if len(deaths) < DEATHS or _switched_away(project, replay.replay(events)) is not None:
+        return None
+    from wayline.decisions import open_decision  # the decisions module imports the notifier and the grill, which no other step needs
+    left = next((death for death in reversed(deaths) if death.traceback), None)
+    evidence = ["run %d, started %s, %s" % (death.run, death.started, death.how) for death in deaths[-DEATHS:]]
+    evidence.append("the tick relaunches nothing until this ticket is answered: no work, no paper order, no owed run-end gate")
+    evidence.append("the last traceback, of run %d, is below, and the journal holds it" % left.run if left is not None else
+                    "no run left a traceback; journalctl --user -u %s holds what a detached run printed" % CONDUCTOR_UNIT)
+
+    def announcement(identifier):
+        shown = left or deaths[-1]
+        return ("%s: %s (run %d %s), and the tick relaunches it no more. Decision ticket %d (human only) says what they left; "
+                "mend the cause, then wayline answer %d \"relaunch\""
+                % (project.name, _died(deaths), shown.run, shown.how, identifier, identifier))
+
+    opened = open_decision(project, "%s: is the cause mended, so that the tick may relaunch it?" % _died(deaths).capitalize(),
+                           options=["relaunch: the cause is mended, or worth another try; the count of deaths starts again"],
+                           evidence=evidence, blocking=None, human_only=True, proposed_by="tick", origin=_deaths_origin(deaths),
+                           title="The run keeps dying", notify=notify, announcement=announcement,
+                           quoted=("The last traceback, of run %d" % left.run, left.traceback) if left is not None else None)
+    if opened["opened"]:
+        say("  %s; opened ticket %d for the owner" % (_died(deaths), opened["ticket"]))
+    return opened["ticket"]
+
+
+def _switched_away(project, view):
+    """The project this one was switched away for, or None while it is still the one to run."""
+    switched = view.switched or {}
+    return switched.get("to") if switched.get("from") == str(project) and switched.get("to") != str(project) else None
 
 
 def relaunch_decision(project, ledger, policy, reading, now):
@@ -1348,12 +1706,19 @@ def relaunch_decision(project, ledger, policy, reading, now):
     (`window_closed`). A project never run is the owner's to start; one switched away from is no longer
     the tick's; and a run that ended for one of `FINAL_ENDS`, or a stop no conductor has taken yet, is
     undone only by an answer, since a relaunched run would otherwise drop the stop unread.
+
+    Before all of these stands the run that keeps dying (ticket 146): after `DEATHS` deaths in a row nothing but the
+    owner's answer to that ask, which starts the count again, relaunches it.
     """
     events, _ = ledger.read_events()
     view = replay.replay(events)
-    switched = view.switched or {}
-    if switched.get("from") == str(project) and switched.get("to") != str(project):
-        return None, "the project was switched away from, to %s" % switched.get("to")
+    switched_to = _switched_away(project, view)
+    if switched_to is not None:
+        return None, "the project was switched away from, to %s" % switched_to
+    deaths = deaths_in_a_row(events)
+    if len(deaths) >= DEATHS:
+        ask = _ask_of(project, deaths)
+        return None, "%s, and %s" % (_died(deaths), "ticket %d asks the owner" % ask["id"] if ask else "the owner has not been asked yet")
     ordered_at = max((index for index, event in enumerate(events) if event.get("event") == "paper_order"
                       and ((event.get("payload") or {}).get("action") == "ordered"
                            or (event.get("payload") or {}).get("choice") == "more")), default=-1)

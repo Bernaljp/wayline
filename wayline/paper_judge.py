@@ -207,14 +207,13 @@ def checks(project, events=None):
 def judged(events):
     """The `paper_judged` payload of the end the run is at now, or None: one journaled since the last `run_ended` and the
     last run the owner started afresh, so a wave replayed after a restart never judges the same end again, and a run
-    started afresh after a conductor that died judges its own end."""
-    from wayline.ledger import RUN_ENDED, RUN_STARTED
+    started afresh after a conductor that died judges its own end. A crash is no end (`ledger.ends_run`)."""
+    from wayline.ledger import closes_run
     found = None
     for event in events:
-        name = event.get("event")
-        if name == PAPER_JUDGED:
+        if event.get("event") == PAPER_JUDGED:
             found = event.get("payload") or {}
-        elif name == RUN_ENDED or (name == RUN_STARTED and not (event.get("payload") or {}).get("resume")):
+        elif closes_run(event):
             found = None
     return found
 

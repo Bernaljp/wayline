@@ -60,7 +60,6 @@ import hashlib
 import json
 import re
 import shutil
-import subprocess
 import sys
 import tempfile
 from contextlib import contextmanager
@@ -68,7 +67,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
-from wayline import HARNESS_ROOT, changes, decider, decisions, drawings, gates, objectives, registry, sections, software, specify, survey, worker
+from wayline import HARNESS_ROOT, changes, decider, decisions, drawings, gates, git_command, objectives, registry, sections, software, specify, survey, worker
 from wayline.cli import parse_args
 from wayline.frontmatter import dump_document
 from wayline.jsonschema import ValidationError, check, load_schema
@@ -288,7 +287,9 @@ def retry_steps(value):
 
 
 def _git(cwd, *args):
-    return subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True)
+    """One git command, its exit code handed back; one that never finished answered nothing, and raises."""
+    return git_command.run(cwd, *args, ok=None, fail=lambda done: PlanError(
+        "git %s failed in %s: %s" % (args[0], cwd, git_command.said(done))))
 
 
 def _repository(project):
@@ -337,9 +338,9 @@ def base_checkout(project):
         cwd.mkdir(parents=True, exist_ok=True)  # a project directory that did not exist at the base is empty there
         yield cwd, "%s at %s%s" % (ref, commit[:12], "" if prefix == Path(".") else ", under %s" % prefix)
     finally:
-        _git(toplevel, "worktree", "remove", "--force", str(checkout))
+        git_command.run(toplevel, "worktree", "remove", "--force", str(checkout))  # neither removal's failure hides the block's own
         shutil.rmtree(root, ignore_errors=True)
-        _git(toplevel, "worktree", "prune")
+        git_command.run(toplevel, "worktree", "prune")
 
 
 def _work(fields):

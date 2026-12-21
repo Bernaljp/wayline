@@ -33,6 +33,104 @@ refuses a project made before it, which keeps its old tag or starts again on the
 project from the old one's materials), every verb that writes to it refuses with the same message, and the dashboard
 lists it read-only, marked with its tag.
 
+- A failed ticket says why, and tickets have addresses (ticket 150; Implementation Decisions 2, 8, 17). `GET
+  /api/projects/<id>/tickets/<id>` carries `last_failure`: the attempt, the reason, what the escalation does next,
+  and, for a failure that followed an acceptance check, the failed command with its exit code and the end of its
+  output. The ticket's page opens with it until a session of the ticket starts again or the ticket is done, so one that
+  waits for its next step says why, and lists it lower down as an earlier failure once the ticket went on; the latest result is
+  the worker's summary, what it is blocked on, and the files it wrote, in words, not a row to a key. `#/<project>/ticket/<id>`
+  and `#/<project>/log/<kind>/<id>` open a ticket's page and a log's, on a fresh load too; opening either is a step of
+  the history, so Back returns to the board or the graph, and from a log to its ticket. An id that names nothing says
+  so with a link to the board: a session or a job the project never had answers 400 instead of an empty log, and a connection that drops is said while the log is read on. A ticket's or a log's address opens with its section at the top of the screen, below the header, and Back finds the board or the graph scrolled as it was left.
+
+- A crashed run says so, and a run that keeps dying asks the owner (ticket 146; Implementation Decisions 2, 5, 7, and 17).
+  An exception the run did not handle left a `run_started` with no end and nothing in the project's journal, and the tick
+  relaunched the same crash every 15 minutes. The run now journals `run_ended` with `reason: crashed` and the traceback
+  once its heartbeat is released, and exits nonzero as before; a journal that cannot be written leaves the traceback on
+  stderr. A crash is no end the run reached (`ledger.ends_run`): the replay, the run-end gates, the retrospective, the end
+  notice, and the relaunch read it as a conductor killed there. The header, the projects page, and the account say the run
+  crashed, when, and on what. After three deaths in a row (a crash, a kill, a hung conductor the tick ended) with no
+  progressing wave between them, the tick opens one decision ticket for the owner with the count and the last traceback,
+  tells them under every autonomy, and relaunches nothing until it is answered; the answer relaunches the run and starts
+  the count again. A run that `--max-waves` stopped journals `run_returned`, so it counts as no death.
+
+- No git command can hang the harness, and a conductor that hangs anyway is ended by the tick (ticket 145;
+  Implementation Decisions 2, 5, 7, and 14). `wayline/git_command.py` runs every git command of the package, with a timeout
+  (120 s; 600 s for a clone, a fetch, a push, and a new worktree), `GIT_TERMINAL_PROMPT=0`, and no stdin. At the timeout git gets
+  SIGTERM, on which it removes `.git/index.lock`, and SIGKILL only after a grace period; the command then failed, in its caller's
+  own error and words, never read as an exit code git gave, and the ledger lock is let go. The tick now reads the heartbeat before any step that takes that lock: past
+  `heartbeat_hung_multiple` (new in `policy.json`, 40) times `heartbeat_stale_s`, it ends the conductor, checked first to be the
+  process holding the heartbeat's lock, journals `conductor_ended`, tells the owner once under every autonomy, and goes on to
+  the relaunch. The conductor beats around each session its wave waits for, so a long wave is never ended.
+
+- The header says what the run is doing (ticket 149; Implementation Decision 8). Every view of a project opens with one
+  sentence: running, paused, ended, or not started, since when, which pause stands, how many workers are running, and an
+  end's reason in words; a run the journal holds open with no conductor is said as that. One toggle beside it reads "pause" or
+  "resume" by the owner's own pause and replaces the two buttons of the controls; it never offers to lift a usage
+  window's or a refused login's pause. A banner under the header names whichever pause stands, since when, until when
+  if known, and what still goes on; a window's pause goes at its reset, whether or not a conductor is there. `run_state` of `GET /api/projects` carries `pauses` and `workers`. The line about
+  the transport is gone; `?transport=sse` works as before.
+
+- The dashboard checks `Host`, and four chat verbs need a card (ticket 151; Implementation Decisions 8 and 17). On the
+  loopback bind no view needs the token, and nothing read `Host`, so a web page the owner had open could point its own
+  domain at 127.0.0.1 (DNS rebinding) and read every view and download. Every GET must now name the server itself, one
+  `Host` of `127.0.0.1:<port>` or `localhost:<port>` with the server's own port, or it is refused with 403 and the
+  address and tunnel line that work; a tunnel from another local port is refused the same way. With a wide bind the
+  token decides, as before. In the chat, whose session reads documents other people wrote, four routed verbs did more
+  than record: `ticket add` puts work in the graph with commands the harness runs, `tools install` installs software,
+  `switch --autonomy` hands decisions to the decider, and `evolve --apply` files the ticket that changes the harness.
+  Their rows in the `wayline` skill's routing table are now `confirm`, so the session loses them and each comes back as
+  a card (`ticket_add`, `tools_install`, `autonomy`, `evolve_apply`), run by the dashboard through `ACTIONS` on Confirm.
+  What those four cards say is written by code from the arguments Confirm runs, with line breaks and invisible
+  characters shown as escapes: a ticket's title, touch set, and acceptance commands as they will run. The command's own
+  guard now reads a flag cut short as argparse does (`evolve --app` is `evolve --apply`), for every confirmed verb, and
+  `tools package python needs` is no longer taken for `tools needs`. An intake run by the chat refuses to raise the
+  autonomy, as it refuses a budget, and `wayline evolve` run by the chat keeps a global change as a proposal, as under
+  `autonomous`, which the `evolve_apply` card then files. In a terminal's conversation a `confirm` row is the owner's yes, and `setup.md` and
+  `evolve.md` say where it comes from: the answer to the question setup just asked is one.
+
+- A run that cannot read its usage windows slows down, and no five hours take more launches than a set number (ticket 144; Implementation Decision 5).
+  After `pacing.blind_ticks` (4) consecutive ticks that read neither the five-hour nor the all-models window, from
+  `/usage` or from a worker's stream, the action is `cheap_only`, journaled once as `pacing` with those windows null; a
+  window that only expired is no reading. With Fable's own window unread too, the action of a Fable rung is `cheap_only`
+  as well. The first reading from either surface of a window an action reads ends it for that action, a running conductor
+  takes it, and `wayline status` says "blind". Unlike a `cheap_only` a reading set, it still takes the verdicts, the
+  decider, a split, a replan, an objective's answer, and the run-end gates one session at a time (and the evolver after
+  the run), so a blind run ends, and a conductor that read a window earlier takes it too, until a reading observed after
+  it comes. `per_window_worker_budget` is now 60: the `ticket_launched` and `ticket_resumed` events of any five hours,
+  counted from the journal; at the cap a launch, a resume, and a relaunch wait, a session already running is still taken
+  up, and the wave and `wayline status` say until when.
+
+- The ticket graph draws at a readable size (ticket 148; Implementation Decision 8). The drawing was scaled to the panel,
+  so a ticket's circle was 136 px across at 13 tickets and 12 px at 200, and the panel never scrolled. Now the svg carries
+  a width and height of its own, one CSS pixel to a unit of its `viewBox` (`dag.svg` for the server's drawing, `trimCanvas`
+  for the redrawn one): a circle is 38 px at any count and at phone width, and a wide graph scrolls in its panel. `dag.svg`
+  writes the column and row pitch as `data-pitch-x` and `data-pitch-y`, which the page reads instead of guessing from the
+  smallest gap, a guess that doubled every gap when rows of even and odd counts sat half a column apart. A ticket whose
+  status `dag.STATUS_COLOR` lacks is drawn in `dag.NEUTRAL_FILL`, with a rule in the stylesheet for light and dark, rather
+  than losing the whole graph to a `KeyError`.
+
+- The unit install refuses a temporary home, and a failed tick says so (ticket 142; Implementation Decision 7). `install_units`
+  raises `UnitsRefused` before it writes a file or calls the manager when `WAYLINE_HOME` is set and `XDG_CONFIG_HOME` is not,
+  naming `WAYLINE_UNITS=none` and `XDG_CONFIG_HOME` as the ways on; `wayline init` still lays the project out and says the units
+  were not installed. `wayline-tick.service` gains `OnFailure=wayline-tick-failed.service`, a fourth unit that stands on its own
+  (no harness directory, no log under the harness home) and tells the owner through `notify-send`, then `hermes send` when
+  the project named an interpreter, once per run of failed ticks, and again at the next failed tick when neither could send it. `TimeoutStartSec=20min` replaces `RuntimeMaxSec=20min`,
+  which systemd ignores for `Type=oneshot`. Upgrade with `wayline init` under the real home to write the new units.
+
+- No session the harness launches reads or writes Claude Code's auto memory (ticket 143; Implementation Decision 3).
+  `LaunchRequest` sets `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` beside the other launch variables, and a value the caller
+  or the owner exported does not win, so a verdict never reads what the author noted and no worker, role, or chat
+  session writes into what the owner's own sessions read. Sessions the owner starts by hand keep their memory.
+
+- A role's protocol names only verbs its allowlist permits (ticket 147; Implementation Decisions 4 and 17). The coder's
+  protocol told it to run `wayline tools run` and `wayline tools package` and the experimenter's to run
+  `wayline tools package`, but neither sidecar allowed them and a worker runs under `dontAsk`. The coder now allows
+  `Bash(wayline tools run *)` and `Bash(wayline tools package *)`, the experimenter `Bash(wayline tools package *)`, and
+  neither allows `wayline tools install`, which answers the owner's software decision. `Bash(ruff *)` is gone from the
+  coder's sidecar and from the spec's list, since its protocol forbids calling a tool by its name on the `PATH`.
+  `tests/test_role_verbs.py` fails when a role's protocol or agent file names a `wayline` verb no allow rule matches.
+
 - A code repository for code that starts outside `code/` (ticket 132; Implementation Decision 17). On the toy's live
   run the owner answered setup's seventh question for a package under `src/`: the private remote was created at once
   with nothing to publish, the cut code tickets writing `src/toy/` were refused by the touch-set rule, and a stall's

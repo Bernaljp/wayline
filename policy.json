@@ -46,8 +46,9 @@
   "max_parallel_verdicts": 2,
   "poll_seconds": 60,
   "heartbeat_stale_s": 300,
+  "heartbeat_hung_multiple": 40,
   "acceptance_timeout_s": 600,
-  "pacing": {"stop_at": 0.90, "cheap_at": 0.80},
+  "pacing": {"stop_at": 0.90, "cheap_at": 0.80, "blind_ticks": 4},
   "model_fallback": {"wait_under_hours": 12, "ask_timeout_hours": 2},
   "context_pack": {"max_chars": {"sonnet": 120000, "opus": 200000, "fable": 300000}},
   "escalation": {"resume": 1, "then": ["tier_up", "split", "needs_human"], "tier_up": 1, "raise_after_failures": 2},
@@ -93,5 +94,5 @@
   "repeats": {"similarity": 0.70, "max_pairs": 100},
   "paper": {"builds": 3},
   "quiet_hours": null,
-  "per_window_worker_budget": null
+  "per_window_worker_budget": 60
 }

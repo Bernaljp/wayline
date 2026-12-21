@@ -28,10 +28,9 @@ Each render writes `research/methods_inventory.json` (schema `methods_inventory`
 import hashlib
 import json
 import re
-import subprocess
 from pathlib import Path
 
-from wayline import methods, reproduce, sections
+from wayline import git_command, methods, reproduce, sections
 from wayline import software as software_module
 from wayline.ledger import ledger_for
 
@@ -441,13 +440,13 @@ def _calls(project, names):
     names = sorted({name for name in names if re.match(r"^\w+$", name)})
     if not names:
         return set()
-    has_main = subprocess.run(["git", "-C", str(project), "rev-parse", "--verify", "-q", "main^{commit}"],
-                              capture_output=True).returncode == 0
-    argv = ["git", "-C", str(project), "grep", "-I", "-w", "-o", "-h"]
+    fail = lambda done: methods.MethodsError("the code could not be searched for its methods: %s" % git_command.said(done))
+    has_main = git_command.run(project, "rev-parse", "--verify", "-q", "main^{commit}", ok=None, text=False, fail=fail).returncode == 0
+    args = ["grep", "-I", "-w", "-o", "-h"]
     for name in names:
-        argv += ["-e", name]
-    argv += (["main"] if has_main else ["--untracked"]) + ["--", methods.CODE + "/"]
-    done = subprocess.run(argv, capture_output=True)
+        args += ["-e", name]
+    args += (["main"] if has_main else ["--untracked"]) + ["--", methods.CODE + "/"]
+    done = git_command.run(project, *args, ok=None, text=False, fail=fail)
     if done.returncode not in (0, 1):
         return set()
     found = set()

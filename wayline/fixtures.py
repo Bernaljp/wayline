@@ -38,7 +38,6 @@ import json
 import os
 import re
 import shutil
-import subprocess
 import sys
 import tempfile
 import time
@@ -47,7 +46,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
-from wayline import HARNESS_ROOT, SCHEMAS_DIR, cli, pacing, project as projects, worker
+from wayline import HARNESS_ROOT, SCHEMAS_DIR, cli, git_command, pacing, project as projects, worker
 from wayline.frontmatter import FrontmatterError, load_document
 from wayline.jsonschema import load_schema, validate
 from wayline.ledger import Ledger, LedgerError, atomic_write, now_ts
@@ -983,12 +982,13 @@ def _launch_subject(directory, record, rendered, attempt, minutes=SUBJECT_MAX_MI
 
 def _git_init(directory, branch=None):
     """The run's project as a ticket's worker finds its worktree: the input committed on `main`, checked out on `branch`."""
-    identity = ["-c", "user.name=wayline fixture", "-c", "user.email=fixture@wayline.invalid"]
-    steps = [["init", "-q", "-b", "main"], ["add", "-A"], identity + ["commit", "-q", "--allow-empty", "-m", "fixture input"]]
+    identity = ("-c", "user.name=wayline fixture", "-c", "user.email=fixture@wayline.invalid")
+    steps = [["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-q", "--allow-empty", "-m", "fixture input"]]
     if branch:
         steps.append(["checkout", "-q", "-b", branch])
     for arguments in steps:
-        subprocess.run(["git", "-C", str(directory)] + arguments, capture_output=True, text=True)
+        git_command.run(directory, *arguments, identity=identity, ok=None, fail=lambda done: FixtureError(
+            "the run's project could not be made a repository: %s" % git_command.said(done)))
 
 
 def _account(run, budget, stored, cached):

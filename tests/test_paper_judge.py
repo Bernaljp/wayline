@@ -520,6 +520,17 @@ class OrderedRunTest(OrderedRunCase):
         self.assertEqual(rationale, "The one objective-free result stands and the kill argument passed.")
         self.assertEqual([event for event, _ in self.notices].count("run_ended"), 1, "one end notice")
 
+    def test_a_blind_run_still_judges_and_orders_the_paper(self):
+        """Ticket 144: under a blind `cheap_only` the gates, the decider, and the paper order are taken one at a time."""
+        self.ledger.append_event("pacing", {"five_hour": None, "seven_day": None, "fable": None, "action": "cheap_only", "fable_action": "normal"})
+        last = self.run_to_the_end(judgment(True, "The one objective-free result stands and the kill argument passed."),
+                                   decision_envelope("title-2", rationale="The second title names the measured gain."))
+        self.assertTrue(last.ended, self.driven.out.getvalue())
+        self.assertEqual(last.reason, "frontier_empty")
+        [judged] = self.judged()
+        self.assertEqual((judged["ordered"], judged["order"]), (True, 1))
+        self.assertTrue((self.project / "research" / "paper" / "title.md").is_file())
+
     def test_the_decider_declining_ends_the_run_with_its_reason_and_no_paper(self):
         last = self.run_to_the_end(judgment(False, "One result is too little for a paper."), writer=False)
         self.assertEqual(last.reason, "frontier_empty")

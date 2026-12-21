@@ -12,13 +12,13 @@ The installed CLI (2.1.353) knows the variable.
 
 **Blocked by:** None - can start immediately.
 
-**Status:** ready-for-agent
+**Status:** done
 
 **GitHub:** [#371](https://github.com/Bernaljp/wayline/issues/371) (mirror; the local file is the source)
 
 **Milestone:** after M8 (v1.1.x). **Spec:** Implementation Decisions 3 (the worker launcher), 11 (verification: the fresh verifier session); the audit of 2026-12-21, `.scratch/wayline/audit-2026-12.md`.
 
-- [ ] A test reads the environment a launched child process received, through the stand-in executable `tests/test_worker.py` already uses, for a launch and for a resume, and finds `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, also when the parent process exports `0`.
-- [ ] The same holds for a chat session's request and for a verdict's.
-- [ ] Decision 3's launch line in the spec names the variable.
-- [ ] `python -m unittest` passes.
+- [x] A test reads the environment a launched child process received, through the stand-in executable `tests/test_worker.py` already uses, for a launch and for a resume, and finds `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, also when the parent process exports `0`.
+- [x] The same holds for a chat session's request and for a verdict's.
+- [x] Decision 3's launch line in the spec names the variable.
+- [x] `python -m unittest` passes.

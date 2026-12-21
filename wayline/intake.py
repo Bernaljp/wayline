@@ -39,7 +39,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
-from wayline import code_repository
+from wayline import code_repository, git_command
 from wayline.cli import is_json_argument, json_text, parse_args
 from wayline.dossier import EPRINT_HEAD, PDF_HEAD
 from wayline.jsonschema import ValidationError, check, load_schema
@@ -433,7 +433,8 @@ def _code_line(path, project, upstream=None):
     shown = _shown(path, project)
 
     def git(*args):
-        done = subprocess.run(["git", "-C", str(path), *args], capture_output=True, text=True)
+        done = git_command.run(path, *args, ok=None, fail=lambda done: IntakeError(
+            "git %s in %s: %s" % (args[0], path, git_command.said(done))))
         return done.stdout.strip() if done.returncode == 0 else None
 
     head = git("rev-parse", "HEAD")
@@ -634,6 +635,11 @@ def take_intake(project, spec, base=None, run=run_tool, tools=None, push_url=Non
     if os.environ.get("WAYLINE_CHAT") and budgets != {key: harness.get("budgets", {}).get(key) for key in BUDGET_FIELDS}:
         # A budget is on the irreversible list once set: in the dashboard's chat it is a card (ticket 114), whatever carried it.
         raise IntakeError("a budget is set in the dashboard's chat by a card the owner confirms, never by a chat session's intake")
+    settings = list(AUTONOMY)  # from the one that asks the owner most to the one that asks least
+    if os.environ.get("WAYLINE_CHAT") and settings.index(updated["autonomy"]) > settings.index(harness["autonomy"]):
+        # Raising it hands decisions to the decider, which in the dashboard's chat is a card too (ticket 151).
+        raise IntakeError("the autonomy is raised in the dashboard's chat by a card the owner confirms (`autonomy`), never by a chat "
+                          "session's intake; leave it out of the intake")
     schema = load_schema("harness")
     order = list(schema["properties"])  # the schema's order, so the new keys sit beside autonomy and radius
     updated = {key: updated[key] for key in sorted(updated, key=lambda key: order.index(key) if key in order else len(order))}

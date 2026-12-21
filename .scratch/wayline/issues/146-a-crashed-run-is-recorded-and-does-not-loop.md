@@ -11,16 +11,16 @@
 
 **Blocked by:** 145 - One git wrapper with a timeout (both edit `wayline/conductor.py` and `wayline/tick.py`).
 
-**Status:** ready-for-agent
+**Status:** done
 
 **GitHub:** [#374](https://github.com/Bernaljp/wayline/issues/374) (mirror; the local file is the source)
 
 **Milestone:** after M8 (v1.1.x). **Spec:** Implementation Decisions 2 (the journal's event vocabulary), 5 (the run and its ends), 7 (the tick contract, the notifier), 17 (the stopping rule, the run-end gates); the audit of 2026-12-21, `.scratch/wayline/audit-2026-12.md`.
 
-- [ ] A wave that raises a `KeyError` leaves `run_ended` with `reason: crashed` and the traceback, a released heartbeat, and a nonzero exit.
-- [ ] Replaying a journal with a crash gives the same tickets, escalation steps, and owed gates as the same journal with the conductor killed there.
-- [ ] Two deaths with no progressing wave are relaunched; the third opens one decision ticket and relaunches nothing, at that tick and the next ones; covered over journals of crashes, of kills, and of both.
-- [ ] A progressing wave between deaths, and a run `--max-waves` stopped, do not add up to three.
-- [ ] The owner's answer relaunches the run and the count starts from zero.
-- [ ] The decision ticket's notice is sent under `autonomous`.
-- [ ] `python -m unittest` passes.
+- [x] A wave that raises a `KeyError` leaves `run_ended` with `reason: crashed` and the traceback, a released heartbeat, and a nonzero exit.
+- [x] Replaying a journal with a crash gives the same tickets, escalation steps, and owed gates as the same journal with the conductor killed there.
+- [x] Two deaths with no progressing wave are relaunched; the third opens one decision ticket and relaunches nothing, at that tick and the next ones; covered over journals of crashes, of kills, and of both.
+- [x] A progressing wave between deaths, and a run `--max-waves` stopped, do not add up to three.
+- [x] The owner's answer relaunches the run and the count starts from zero.
+- [x] The decision ticket's notice is sent under `autonomous`.
+- [x] `python -m unittest` passes.

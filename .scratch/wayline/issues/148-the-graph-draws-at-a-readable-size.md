@@ -10,15 +10,15 @@
 
 **Blocked by:** None - can start immediately. It blocks 149, which edits `dashboard/app.js` too.
 
-**Status:** ready-for-agent
+**Status:** done
 
 **GitHub:** [#376](https://github.com/Bernaljp/wayline/issues/376) (mirror; the local file is the source)
 
 **Milestone:** after M8 (v1.1.x). **Spec:** Implementation Decision 8 (the dashboard's graph); the audit of 2026-12-21, `.scratch/wayline/audit-2026-12.md`.
 
-- [ ] In the browser, a circle measures the same at 13 tickets and at 200, at desktop and phone width, and the panel scrolls sideways at 200 while the page does not.
-- [ ] A graph with a row of two tickets over a row of three draws neighbours one column apart, as one with rows of equal parity does.
-- [ ] `dag.svg` carries the column and row pitch, and `app.js` guesses neither.
-- [ ] A ticket with a status `dag.STATUS_COLOR` lacks is drawn in the neutral fill, and the other tickets are drawn as before.
-- [ ] The showcase's recorded graph follows, and the CI screenshots show it.
-- [ ] `python -m unittest` passes.
+- [x] In the browser, a circle measures the same at 13 tickets and at 200, at desktop and phone width, and the panel scrolls sideways at 200 while the page does not.
+- [x] A graph with a row of two tickets over a row of three draws neighbours one column apart, as one with rows of equal parity does.
+- [x] `dag.svg` carries the column and row pitch, and `app.js` guesses neither.
+- [x] A ticket with a status `dag.STATUS_COLOR` lacks is drawn in the neutral fill, and the other tickets are drawn as before.
+- [x] The showcase's recorded graph follows, and the CI screenshots show it.
+- [x] `python -m unittest` passes.

@@ -12,15 +12,15 @@ The policy table of decision 14 is checked against the shipped file, so the spec
 
 **Blocked by:** None - can start immediately. It edits `wayline/tick.py` and `wayline/conductor.py`, as 142, 145, and 146 do, so its pull request is stacked with theirs.
 
-**Status:** ready-for-agent
+**Status:** done
 
 **GitHub:** [#372](https://github.com/Bernaljp/wayline/issues/372) (mirror; the local file is the source)
 
 **Milestone:** after M8 (v1.1.x). **Spec:** Implementation Decisions 5 (pacing), 7 (the tick contract), 14 (the policy table), 16 (`cheap_only` steps a launch one rung down); the audit of 2026-12-21, `.scratch/wayline/audit-2026-12.md`.
 
-- [ ] With `/usage` giving no window, the tick's action is `normal` for the first three ticks and `cheap_only` from the fourth, journaled once; a reading from `/usage` or from a worker's stream returns it to what the reading says.
-- [ ] A running conductor takes the blind `cheap_only`, and a replayed journal gives the same action.
-- [ ] A blind run whose only work left is two queued verdicts takes them and ends; covered with the fake launcher.
-- [ ] At `per_window_worker_budget` launches in five hours the next launch waits, a restarted conductor counts the same, and null sets no cap.
-- [ ] The spec's policy table and pacing step, the schema, and `policy.json` agree.
-- [ ] `python -m unittest` passes.
+- [x] With `/usage` giving no window, the tick's action is `normal` for the first three ticks and `cheap_only` from the fourth, journaled once; a reading from `/usage` or from a worker's stream returns it to what the reading says.
+- [x] A running conductor takes the blind `cheap_only`, and a replayed journal gives the same action.
+- [x] A blind run whose only work left is two queued verdicts takes them and ends; covered with the fake launcher.
+- [x] At `per_window_worker_budget` launches in five hours the next launch waits, a restarted conductor counts the same, and null sets no cap.
+- [x] The spec's policy table and pacing step, the schema, and `policy.json` agree.
+- [x] `python -m unittest` passes.

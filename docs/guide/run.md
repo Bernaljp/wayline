@@ -2,7 +2,11 @@
 
 Once setup ends and you say yes, the conductor runs waves until the stopping rule, a budget, a strict stall, or your
 stop ends the run. The tick (`wayline-tick.timer`) relaunches work after usage windows, answers, and jobs, and never
-relaunches a run that its rule or a spent budget ended. Say "pause", "resume", or "stop" at any time.
+relaunches a run that its rule or a spent budget ended. A conductor that hangs, with no sign of life for 200 minutes
+(`heartbeat_hung_multiple` in the policy), is ended and relaunched by the tick, which tells you once. A run that crashes leaves the traceback in the journal and is
+relaunched; one that died three times in a row with no progress between (crashed, killed, or hung) is not: the tick opens
+a decision ticket with the last traceback, tells you under every autonomy, and relaunches the run once you answer it.
+Say "pause", "resume", or "stop" at any time.
 
 ## The account
 
@@ -33,10 +37,10 @@ you, and names the ticket and the objectives.
 - `checkpoints`: decision tickets notify you as they open and pause only their subgraph; other notices are held for
   your next conversation or the end notice.
 - `autonomous`: the decider answers every decision outside the human-only classes and the irreversible list; you get
-  only the end notice and a notice when the login expires or the service refuses it. Your next conversation opens
-  with "Decided for you" and the recommendation to let them stand. A ticket on the rung ladder's top rung whose verdict
-  named what to mend at a file and a line gets one fresh attempt on that rung, handed what the verdict found, before
-  it waits on you.
+  only the end notice, a notice when the login expires or the service refuses it, and one when the run keeps dying or
+  hung. Your next conversation opens with "Decided for you" and the recommendation to let them stand. A ticket on the
+  rung ladder's top rung whose verdict named what to mend at a file and a line gets one fresh attempt on that rung,
+  handed what the verdict found, before it waits on you.
 
 The decider never changes the stopping rule or raises a budget, never sets the environment or the plotting library,
 and never makes the code repository public.
@@ -68,9 +72,18 @@ Every item has a link (`#/<project>/R4`, `R4.3`, `O3`, `P12`, `D1`, `K3`, `accou
 the viewer. A "Waiting on you" strip on every view mirrors the account, and its count is in the browser tab's title.
 `#/` is the projects page. The chat panel sits over every view ([Talking with a project](talking.md)).
 
+The header of every view of a project opens with one sentence about the run: running, paused, ended, or not started;
+since when; which pause stands, of a paused run; how many workers are running; and an end's reason in words. A run the journal holds open while no conductor
+holds the project is said as that, not as running. Beside the sentence is one button, "pause" while you have not
+paused and "resume" while you have; it lifts your own pause only. While any pause stands, a banner under the header
+names which: yours, a usage window's (until it resets, whether or not a conductor is there), or a refused login's (until a login works again), since when,
+and that workers already running finish and jobs keep running. A window's or a login's pause shows the banner and
+leaves the button at "pause", since only the window or a login can end it.
+
 The dashboard's actions call the same functions as the verbs and need the token: answer, autonomy, pause, resume,
 cancel, rerun, the fallback and ladder consents, feedback, mark, edit, run, the stopping rule, a budget, consolidate,
-the paper order, compile, plotting, reference, choose, and making the code repository public.
+the paper order, compile, plotting, reference, choose, making the code repository public or taking over your own public
+one, and, from a card of the chat, adding a ticket, installing software, and applying a change of the harness.
 
 ## Verbs the session runs
 

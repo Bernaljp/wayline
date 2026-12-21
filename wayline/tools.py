@@ -55,7 +55,7 @@ __all__ = [
     "MODEL_REVISION", "MODEL_FILES", "SYSTEM_TOOLS", "PYTHON_PACKAGES", "CONDA_TOOLS", "HARNESS_INSTALLERS",
     "micromamba_url", "uv_url", "model_url", "model_tree_url", "parse_version", "sha256_file", "blob_sha1",
     "update_record", "record_entry", "tool_entry", "mamba_env", "uv_env", "venv_python", "install_micromamba",
-    "install_uv", "install_model", "ensure_venv", "record_venv_packages", "record_system_tool", "install_tool",
+    "install_uv", "install_model", "ensure_venv", "record_venv_packages", "record_system_tool", "install_tool", "own_tools", "install_own",
     "install_all", "run_recorded",
 ]
 
@@ -998,11 +998,17 @@ def _dry_run(root, extras, grobid):
     return 0
 
 
-def _install_one(name, root, extras, grobid):
+def own_tools():
+    """The names `install_own` takes: docling, what the harness installs by a route of its own, and the machine's programs it records."""
+    return ("docling",) + tuple(HARNESS_INSTALLERS) + tuple(SYSTEM_TOOLS)
+
+
+def install_own(name, root=None, run=run_tool, extras=(), grobid=False, echo=None):
+    """Install one of the harness's own tools (`own_tools`), docling with its extras; returns its entry."""
     if name == "docling":
-        install(extras, grobid=grobid, root=root, echo=_say)
-        return Tools(root).entry("docling") or {}
-    return install_tool(name, root=root, echo=_say)
+        install(extras, grobid=grobid, root=root, run=run, echo=echo)
+        return Tools(root).entry(name) or {}
+    return install_tool(name, root=root, run=run, echo=echo)
 
 
 def tools_command(args):
@@ -1045,12 +1051,12 @@ def tools_command(args):
     if options.dry_run:
         return _dry_run(root, extras, options.grobid)
     if options.name:
-        if options.name != "docling" and options.name not in HARNESS_INSTALLERS and options.name not in SYSTEM_TOOLS:
+        if options.name not in own_tools():
             print("wayline tools install: no tool is called %s; the harness installs %s, docling, and records %s" % (
                 options.name, ", ".join(HARNESS_INSTALLERS), ", ".join(SYSTEM_TOOLS)), file=sys.stderr)
             return 2
         try:
-            entry = _install_one(options.name, root, extras, options.grobid)
+            entry = install_own(options.name, root, extras=extras, grobid=options.grobid, echo=_say)
         except ToolsError as failure:
             print("wayline tools install: %s" % failure, file=sys.stderr)
             return 1

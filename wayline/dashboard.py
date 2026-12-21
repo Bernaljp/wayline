@@ -25,7 +25,10 @@ they were measured rather than guessed:
   and the tail's `since` offset is its cursor.
 
 The token: bound to loopback the views need none (whoever reaches the port is already on the
-machine or through the owner's tunnel). Bound wider, every request needs the random token from
+machine or through the owner's tunnel), but every GET must name this server in its `Host`,
+`127.0.0.1` or `localhost` with its own port (ticket 151): a page on another site can point its own
+domain at 127.0.0.1 (DNS rebinding) and would otherwise read every view and download as its own.
+Bound wider, every request needs the random token from
 `~/.wayline/dashboard.json`, which `serve` prints inside the URL. A browser attaches nothing of its
 own to a `<link>` or a `<script>`, so the first request that presents the token in the URL is
 answered with it in a `SameSite=Strict` cookie, and the page's own assets and polls carry that: the
@@ -76,14 +79,14 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
 from wayline import HARNESS_ROOT, RESEARCH_VERSION, TAG, dag, dashboard_views, decisions, replay
-from wayline.ledger import TICKET_LAUNCHED, TICKET_NEEDS_HUMAN, TICKET_RESULT, Ledger, atomic_write, conductor_holder, now_ts
+from wayline.ledger import ACCEPTANCE, TICKET_FAILED, TICKET_LAUNCHED, TICKET_NEEDS_HUMAN, TICKET_RESULT, TICKET_RESUMED, Ledger, atomic_write, conductor_holder, now_ts
 from wayline.project import (
     FINDINGS, HARNESS_JSON, NEEDS_HUMAN_NOTES, RESEARCH, ProjectError, active_path, answer, control, home, is_project, policy_for, rung_label,
     read_active, read_harness, read_jobs, read_projects, set_autonomy, set_ladder_changes, set_model_fallback, set_pacing, set_plotting,
     old_project_problem, research_version, status_view, steer_ticket, switch_project, uncommitted,
 )
 from wayline.provenance import MANIFEST as MANIFEST_JSON, read_manifest, sha256_of
-from wayline.tickets import answered_entry, answered_graph, frontier, read_ticket, read_tickets, tickets_dir
+from wayline.tickets import SATISFIED, answered_entry, answered_graph, frontier, read_ticket, read_tickets, tickets_dir
 
 __all__ = [
     "DashboardError", "STATIC_ROOT", "LOOPBACK", "TOKEN_HEADER", "TOKEN_COOKIE", "SSE_RETRY_MS",
@@ -159,11 +162,14 @@ TEXT_TYPE = "text/plain; charset=utf-8"
 # Confirm), `plotting` (`wayline switch --plotting`, Run's select), `reference` (`wayline reference <slug> <answer>`, the
 # hand-over form), and `choose` (`wayline paper choose <part>-<n>`, an alternative chosen in Paper). `take_over` is ticket
 # 126's, a card's Confirm: `wayline switch --code-remote <owner/name> --confirm-public`, the owner's own public repository.
+# `ticket_add` (`wayline ticket add`), `tools_install` (`wayline tools install <name> --yes`), and `evolve_apply` (`wayline
+# evolve --apply <id>`) are ticket 151's, each a chat card's Confirm; so is `autonomy`, which Run's select had already.
 ACTIONS = ("answer", "autonomy", "pause", "resume", "switch", "cancel", "rerun", "pacing", "model_fallback", "ladder_changes", "intake", "feedback",
            "mark", "run", "stop_when", "budget", "consolidate", "paper", "public",
            "edit", "reason",
            "compile", "plotting", "reference", "choose",
-           "take_over")
+           "take_over",
+           "ticket_add", "tools_install", "evolve_apply")
 ACTION_ROUTE = re.compile(r"^/api/projects/(?P<project>[^/]+)/actions/(?P<name>[^/]+)/?$")
 # The chat (ticket 114): a message posted, and the owner's Confirm or Not now on one message's card.
 CHAT_ROUTE = re.compile(r"^/api/projects/(?P<project>[^/]+)/chat/?$")
@@ -652,6 +658,7 @@ def ticket_view(project, ticket_id):
         "sessions": _session_logs(project, ticket_id, _launch_labels(project, ticket_id)),
         "jobs": _job_logs(project, ticket_id),
         "needs_human": _needs_human(project, ticket_id, fields),
+        "last_failure": _last_failure(project, ticket_id, fields),
     }
 
 
@@ -677,6 +684,45 @@ def _needs_human(project, ticket_id, fields):
         return None
     return {"question": payload.get("question"), "reason": payload.get("reason"),
             "note": NEEDS_HUMAN_NOTES.get(payload.get("reason"))}
+
+
+def _last_failure(project, ticket_id, fields):
+    """Why the ticket's last failed attempt failed, or None for a ticket that never failed (ticket 150).
+
+    `attempt`, `reason`, and `next` are the last `ticket_failed`'s. `command` is the first failed command of the
+    `acceptance` event that same attempt's failure followed (`cmd`, `exit_code`, and the end of its output as `tail`),
+    and None for a failure by a verdict or by the worker, which no acceptance check ended. `current` is true until a
+    session of the ticket is launched or resumed after it, or the ticket is done: one that waits for its tier up, its
+    redo, or its split (`open`, `parked`) has not gone on from it. A failure the ticket went on from is history.
+    """
+    try:
+        events, _ = Ledger(project).read_events()
+    except (OSError, ValueError):
+        return None
+    failed = None  # the index of the last `ticket_failed`
+    previous = None  # the index of the `ticket_failed` before it
+    went_on = False  # whether a session of the ticket started since the last failure
+    for index, event in enumerate(events):
+        body = event.get("payload") or {}
+        if body.get("ticket") != ticket_id:
+            continue
+        if event.get("event") == TICKET_FAILED:
+            previous, failed, went_on = failed, index, False
+        elif event.get("event") in (TICKET_LAUNCHED, TICKET_RESUMED):
+            went_on = True
+    if failed is None:
+        return None
+    body = events[failed].get("payload") or {}
+    command = None
+    for event in reversed(events[(-1 if previous is None else previous) + 1:failed]):
+        found = event.get("payload") or {}
+        if event.get("event") == ACCEPTANCE and found.get("ticket") == ticket_id and found.get("attempt") == body.get("attempt"):
+            if not found.get("pass"):
+                command = next(({"cmd": result.get("cmd"), "exit_code": result.get("exit_code"), "tail": result.get("tail") or ""}
+                                for result in found.get("results") or () if result.get("exit_code") != 0), None)
+            break
+    return {"attempt": body.get("attempt"), "reason": body.get("reason"), "next": body.get("next"), "command": command,
+            "current": not went_on and fields.get("status") not in SATISFIED}
 
 
 def _ticket_path(project, ticket_id):
@@ -866,6 +912,33 @@ def log_tail(path, since=0):
         "since": start, "next": start + len(chunk), "size": size, "truncated": truncated,
         "text": chunk.decode("utf-8", "replace"), "exists": True,
     }
+
+
+def _log_exists(path):
+    return path is not None and _log_version(path) is not None
+
+
+def _log_expected(project, kind, log_id):
+    """Whether the project had this log, written yet or not (ticket 150): a session its journal launched, a job it queued.
+
+    A log that exists is read whatever the journal says. One that does not is "nothing written yet" only when the
+    ticket's attempt was launched (a resume follows its attempt) or the job's file is there; any other id names
+    a session or a job the project never had.
+    """
+    if kind == "tick":
+        return True
+    project = Path(project).resolve()
+    if kind == "job":
+        return (project / RESEARCH / "jobs" / (log_id + ".json")).is_file()
+    ticket, attempt = (int(part) for part in log_id.split("/")[:2])
+    if (_session_dir(project, ticket) / str(attempt)).is_dir():
+        return True
+    try:
+        events, _ = Ledger(project).read_events()
+    except (OSError, ValueError):
+        return True  # a journal that cannot be read cannot say the session never was
+    return any(event.get("event") == TICKET_LAUNCHED and (event.get("payload") or {}).get("ticket") == ticket
+               and (event.get("payload") or {}).get("attempt") == attempt for event in events)
 
 
 def _log_version(path):
@@ -1332,6 +1405,11 @@ class DashboardHandler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         query = parse_qs(parsed.query)
         self.carry_token = False
+        if not self._host_is_ours():
+            port = self.server.server_address[1]
+            return self._text(HTTPStatus.FORBIDDEN, (
+                "this dashboard answers only at its own address: open http://%s:%d/ on the machine it runs on, or through a tunnel "
+                "that forwards the same port at both ends:\n  %s\n" % (LOOPBACK, port, tunnel_line(port))))
         if not self._authorized(query):
             return self._text(HTTPStatus.FORBIDDEN, "this dashboard is bound to %s; every request needs the token from %s\n" % (self.server.server_address[0], dashboard_path()))
         for pattern, name in self.ROUTES:
@@ -1476,6 +1554,20 @@ class DashboardHandler(BaseHTTPRequestHandler):
             return refuse(HTTPStatus.BAD_REQUEST, "the body ended after %d of its %d bytes" % (len(data), length))
         return data
 
+    def _host_is_ours(self):
+        """Whether a request names this server as its host: `127.0.0.1` or `localhost` with the server's own port (ticket 151).
+
+        On the loopback bind the views need no token, and a page on another site can point its own domain at 127.0.0.1
+        (DNS rebinding), after which the browser reads this server as that page's own origin. Its requests still name that
+        domain in `Host`, which a page cannot set, so exactly one `Host`, this server's, is what tells the owner's own page
+        apart. Where the token is required on every request it decides alone, whatever name the machine is reached by.
+        """
+        if getattr(self.server, "require_token", False):
+            return True
+        named = [host.strip().lower() for host in self.headers.get_all("Host") or ()]
+        port = self.server.server_address[1]
+        return len(named) == 1 and named[0] in ("%s:%d" % (LOOPBACK, port), "localhost:%d" % port)
+
     def _authorized(self, query):
         """Whether this request may be answered: the token in the header, the URL, or the cookie.
 
@@ -1511,9 +1603,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
         # Each tab carries its project's waiting count, so each project's ledger is part of the tag.
         ledgers = {entry["path"]: self.server.memo.get(("ledger", entry["path"]), lambda path=entry["path"]: ledger_snapshot(path))
                    for entry in entries if isinstance(entry, dict) and isinstance(entry.get("path"), str)}
-        # A conductor that dies moves no file, so whether each one holds its project is part of the tag as well.
-        alive = {path: dashboard_views.conductor_alive(path) for path in ledgers}
-        tag = etag("projects", self.server.memo.get("projects", _pointer_snapshot), ledgers, alive)
+        # A conductor that dies moves no file, and neither does a window that resets, so both are part of the tag as well.
+        moved = {path: dashboard_views.moved_by_no_file(path) for path in ledgers}
+        tag = etag("projects", self.server.memo.get("projects", _pointer_snapshot), ledgers, moved)
         if self._not_modified(tag):
             return None
         return self._json(projects_view(active=active, entries=entries, settings=settings), tag)
@@ -1628,6 +1720,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
         path = self._project(project)
         since = _offset(query.get("since", ["0"])[0])
         target = log_path(path, kind, log_id)
+        if not _log_exists(target) and not _log_expected(path, kind, log_id):
+            raise DashboardError("no such log: %s %s (the ticket's page lists its sessions and jobs)" % (kind, log_id))
         tag = etag("logs", project, kind, log_id, since, _log_version(target))
         if self._not_modified(tag):
             return None
@@ -2064,7 +2158,8 @@ def _action(name, project, body, headers=None, server=None, on_failure=None):
         return _switch(project, server)
     if name in ("edit", "reason"):
         return _edit(name, project, body)
-    if name in CARD_ACTIONS:
+    from wayline import chat  # the chat's list of what a card runs, each action the function its confirmed verb calls
+    if name in chat.CARD_ACTIONS:
         return _card_action(name, project, body, server, on_failure)
     raise DashboardError("no action %r; the actions are %s" % (name, ", ".join(ACTIONS)))
 
@@ -2127,16 +2222,13 @@ def _edit(name, project, body):
         raise ActionConflict(str(failure), {"current": failure.current, "yours": failure.yours}) from None
 
 
-# The actions a chat's card runs on the owner's Confirm (ticket 114), each the function its confirmed verb calls; `compile`,
-# a compilation for another venue, is ticket 121's.
-CARD_ACTIONS = ("run", "stop_when", "budget", "consolidate", "paper", "public", "compile", "take_over")
-
-
 def _card_action(name, project, body, server, on_failure=None):
     """`run` starts the run as `run --detach` does; `stop_when` and `budget` are `switch --stop-when` and `--budget`;
     `consolidate` starts the consolidation on a thread of its own and answers 202 at once, since it runs model sessions;
     `public` makes the code repository public, the owner's word. A `paper` card is the paper order (ticket 115), which
-    `run_action` takes before the cards: it journals the order and starts a conductor, so it answers at once."""
+    `run_action` takes before the cards: it journals the order and starts a conductor, so it answers at once.
+    So is `autonomy`. `ticket_add`, `tools_install`, and `evolve_apply` (ticket 151) run on a thread: a draft's machine
+    criteria run at the base commit first, an install downloads, and a harness ticket is assigned from the whole registry."""
     from wayline import stopping  # the stopping rule reads the objectives, which no other action needs
     if name == "stop_when":
         fields = _fields(body, ("stop_when",))
@@ -2167,7 +2259,33 @@ def _card_action(name, project, body, server, on_failure=None):
         return _on_a_thread(server, project, name, lambda: consolidation.consolidate(project, section), on_failure)
     if name == "compile":
         return _compile(project, _string(_fields(body, ("venue",)), "venue"), server, on_failure)
-    raise DashboardError("no card action %r; the cards' actions are %s" % (name, ", ".join(CARD_ACTIONS)))
+    if name == "ticket_add":
+        from wayline import drafts
+        draft = _fields(body, ("ticket",))["ticket"]
+        return _on_a_thread(server, project, name, lambda: _refusing(lambda: drafts.add_drafted(project, draft)), on_failure)
+    if name == "tools_install":
+        from wayline import software
+        fields = _fields(body, ("name",), ("at",))
+        problem = software.confirmed_problem(fields["name"], fields.get("at"))
+        if problem is not None:
+            raise DashboardError(problem)
+        return _on_a_thread(server, project, name, lambda: _refusing(
+            lambda: software.install_confirmed(project, fields["name"], fields.get("at"))), on_failure)
+    if name == "evolve_apply":
+        from wayline import changes
+        change = _string(_fields(body, ("change",)), "change")
+        return _on_a_thread(server, project, name, lambda: _refusing(lambda: {
+            key: value for key, value in changes.apply_proposal(project, change).items() if key in ("id", "ticket", "branch")}), on_failure)
+    raise DashboardError("the card action %r has no function here" % name)
+
+
+def _refusing(verb):
+    """Run a verb's function, its own refusal raised as a `DashboardError` the reply and the card give whole: a draft's
+    failures each, and a tool's error, which is no `ValueError`."""
+    try:
+        return verb()
+    except (ValueError, RuntimeError) as failure:
+        raise DashboardError("; ".join([str(failure)] + list(getattr(failure, "failures", ())))) from None
 
 
 def _compile(project, venue, server, on_failure=None):

@@ -404,6 +404,21 @@ class GlobalTicketTest(EvolveCase):
         self.assertEqual(ticket["touches"], ["prompts/roles/planner.md", "fixtures/role/planner-small-tickets/"])
         self.assertIn("evolve/%s" % kept["id"], self.body(kept["ticket"]))
 
+    def test_in_the_chat_a_global_change_stops_at_its_proposal_and_a_local_one_is_filed(self):
+        """The chat's session reads documents others wrote: the ticket that changes the harness is the owner's card to file."""
+        with mock.patch.dict(os.environ, WAYLINE_CHAT="1"):
+            report = self.evolve(answer(record(**GLOBAL)))
+            [kept] = changes.read_changes(self.project)
+            self.assertEqual((kept["status"], kept["ticket"], kept["branch"]), ("proposed", None, None))
+            self.assertEqual(read_tickets(self.project), [])
+            said = changes.render_report(report)
+            self.assertIn("proposed %s" % kept["id"], said)
+            self.assertNotIn("autonomous", said, "the project is under checkpoints")
+            changes.file_feedback(self.project, "the captions again", source="cli")
+            self.evolve(answer(record(feedback="002-the-captions-again")))
+            self.assertEqual(changes.read_changes(self.project)[1]["status"], "open", "a local change is a ticket of the project")
+        self.assertEqual(changes.apply_proposal(self.project, kept["id"], pre_check=False)["status"], "open", "Confirm files it")
+
 
 if __name__ == "__main__":
     unittest.main()

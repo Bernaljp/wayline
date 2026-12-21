@@ -60,20 +60,19 @@ conductor died first.
 import argparse
 import hashlib
 import re
-import subprocess
 import sys
 import time
 from collections import namedtuple
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from wayline import batches, grill, pacing, replay, tickets
+from wayline import batches, git_command, grill, pacing, replay, tickets
 from wayline.cli import parse_args
 from wayline.ledger import (
     ABSORBED, DECISION, DECISION_OPENED, DEMOTED, FINDING, PACING, PAPER_ORDER, PAPER_STARTED, PASSAGE, PAUSED,
     PROMOTED, PROPOSAL_ADMITTED, PROPOSAL_PARKED, REPORT_RENDERED, REVIEWED, RUN_ENDED, RUN_STARTED, TICKET_ACCEPTED,
     TICKET_CANCELLED, TICKET_CREATED, TICKET_DONE, TICKET_FAILED, TICKET_LAUNCHED, TICKET_NEEDS_HUMAN, TICKET_RERUN,
-    TICKET_RESULT, VERDICT, WAVE, Ledger, LedgerError, now_ts,
+    TICKET_RESULT, VERDICT, WAVE, Ledger, LedgerError, ends_run, now_ts,
 )
 from wayline.project import NEEDS_HUMAN_NOTES, ProjectError, find_project, read_harness
 
@@ -111,6 +110,7 @@ REASONS = {
     "stall_strict": "it stalled under the strict radius",
     "switched": "the owner switched to another project",
 }
+CRASH_CHARS = 200  # how much of the line that names a crash's exception is shown
 # A ticket's outcome in a run, from the last of these events the run journaled for it.
 OUTCOMES = {TICKET_LAUNCHED: "running", TICKET_DONE: "done", TICKET_ACCEPTED: "accepted", TICKET_FAILED: "failed",
             TICKET_NEEDS_HUMAN: "needs a human", TICKET_CANCELLED: "cancelled", TICKET_RERUN: "rerun"}
@@ -178,13 +178,14 @@ def _context(project, now=None, events=None):
 def _resting_now(events):
     """The moment the hours are counted to: now while a run is live, else when the last run ended.
 
-    An ended project's account then stays as it is until something happens, rather than changing at every tick.
+    An ended project's account then stays as it is until something happens, rather than changing at every tick. A crash is
+    no end (`ledger.ends_run`): the budgets go on counting, as after a conductor that was killed.
     """
     live = None
     for event in events:
         if event.get("event") == RUN_STARTED:
             live = True
-        elif event.get("event") == RUN_ENDED:
+        elif ends_run(event):
             live = event.get("ts")
     if live is True or live is None:
         return time.time()
@@ -520,15 +521,22 @@ def _owners_passage(log, replaces, replacing, before):
 class _Run:
     number: int
     start: int
-    end: int = None  # the index of its `run_ended`, None while it is live
+    end: int = None  # the index of its `run_ended`, None while it is live, and for one that was killed or crashed
     after: int = None  # the index where the next run starts (or the journal ends): the run-end gates lie between
+    crash: int = None  # the index of the `run_ended` with `reason: crashed` of a run that reached no end (ticket 146)
+
+    @property
+    def closed(self):
+        """The index of the `run_ended` that closed it, a crash's included; None for a run that was killed or is live."""
+        return self.crash if self.end is None else self.end
 
 
 def _runs(events):
     """Every run, from its `run_started` to its `run_ended`.
 
     A `run_ended` with no `run_started` open before it (a journal that lost its start, or waves taken without `run`)
-    ends a run that began with the first event after the run before it, so its end is still told.
+    ends a run that began with the first event after the run before it, so its end is still told. A crash is no end the
+    run reached (`ledger.ends_run`) and is kept apart, in `crash`.
     """
     runs = []
     for index, event in enumerate(events):
@@ -537,6 +545,9 @@ def _runs(events):
             if runs:
                 runs[-1].after = index
             runs.append(_Run(len(runs) + 1, index))
+        elif name == RUN_ENDED and not ends_run(event):
+            if runs and runs[-1].end is None:
+                runs[-1].crash = index
         elif name == RUN_ENDED and runs and runs[-1].end is None:
             runs[-1].end = index
         elif name == RUN_ENDED:
@@ -547,6 +558,13 @@ def _runs(events):
     if runs and runs[-1].after is None:
         runs[-1].after = len(events)
     return runs
+
+
+def crash_words(event):
+    """What a crash says of itself in one line: the last line of its traceback, which names the exception (ticket 146)."""
+    lines = [line.strip() for line in str((event.get("payload") or {}).get("traceback") or "").splitlines() if line.strip()]
+    words = " ".join(lines[-1].split()).replace("`", "'") if lines else "no traceback was journaled"
+    return words if len(words) <= CRASH_CHARS else words[:CRASH_CHARS] + "..."
 
 
 def _span(run, events):
@@ -589,11 +607,11 @@ def _per_ticket(span):
 
 
 def _run_bounds(run, events, now):
-    """`(start, end)` of a run in epoch seconds: to its `run_ended`, else to its last event when a later run started
-    (a run that died with no end), else to `now` while it is live."""
+    """`(start, end)` of a run in epoch seconds: to its `run_ended`, a crash's included, else to its last event when a
+    later run started (a run that died with no end), else to `now` while it is live."""
     start = pacing.epoch(events[run.start].get("ts"))
-    if run.end is not None:
-        end = pacing.epoch(events[run.end].get("ts"))
+    if run.closed is not None:
+        end = pacing.epoch(events[run.closed].get("ts"))
     elif run.after < len(events):
         end = pacing.epoch(events[max(run.start, run.after - 1)].get("ts"))
     else:
@@ -630,7 +648,9 @@ def _latest_run(run, context):
     events = context.events
     span = _span(run, events)
     started = events[run.start]
-    if run.end is None:
+    if run.end is None and run.crash is not None:
+        ending = "crashed %s: `%s`" % (_when(events[run.crash].get("ts")), crash_words(events[run.crash]))
+    elif run.end is None:
         ending = "running"
     else:
         reason = (events[run.end].get("payload") or {}).get("reason")
@@ -826,7 +846,7 @@ def _earlier_runs(runs, context):
     for run in runs:
         span = _span(run, context.events)
         per = _per_ticket(span)
-        end = context.events[run.end] if run.end is not None else None
+        end = context.events[run.closed] if run.closed is not None else None
         lines.append("| %d | %s | %s | %s | %d | %d | %d | %.1f | %.2f |" % (
             run.number, _when(context.events[run.start].get("ts")), _when(end.get("ts")) if end else "never journaled",
             (end.get("payload") or {}).get("reason") if end else "none", _waves(span),
@@ -980,6 +1000,10 @@ def _stands(context):
     runs = _runs(context.events)
     if not runs:
         parts = ["No run has started yet."]
+    elif runs[-1].end is None and runs[-1].crash is not None:
+        crash = context.events[runs[-1].crash]
+        parts = ["The last run (run %d) crashed %s: `%s`; the journal holds the traceback." % (
+            runs[-1].number, _when(crash.get("ts")), crash_words(crash))]
     elif runs[-1].end is None:
         parts = ["Running since %s (run %d)." % (_when(context.events[runs[-1].start].get("ts")), runs[-1].number)]
     else:
@@ -1126,18 +1150,24 @@ def take_edit(project, relative, report, events=None):
 
 
 def commit_edit(project, relative):
-    """Commit `research/<relative>` alone, as the owner left it; returns the commit, or "" when it could not be committed."""
+    """Commit `research/<relative>` alone, as the owner left it; returns the commit, or "" when git refused it.
+
+    A git that never finished raises `AccountError`: the render that asked stops there, so the edit is not written over,
+    and the next render commits it.
+    """
     project = Path(project).resolve()
     target = "research/" + relative
-    git = ["git", "-C", str(project)]
-    identity = [] if subprocess.run(git + ["config", "user.email"], capture_output=True, text=True).stdout.strip() else list(IDENTITY)
-    added = subprocess.run(git + ["add", "--", target], capture_output=True, text=True)
-    if added.returncode != 0:
+
+    def git(*args, identity=()):
+        return git_command.run(project, *args, identity=identity, ok=None, fail=lambda done: AccountError(
+            "the edit of %s could not be kept: git %s: %s" % (target, args[0], git_command.said(done))))
+
+    identity = () if git("config", "user.email").stdout.strip() else IDENTITY
+    if git("add", "--", target).returncode != 0:
         return ""
-    done = subprocess.run(git + identity + ["commit", "-q", "-m", EDIT_COMMIT % relative, "--", target], capture_output=True, text=True)
-    if done.returncode != 0:
+    if git("commit", "-q", "-m", EDIT_COMMIT % relative, "--", target, identity=identity).returncode != 0:
         return ""
-    head = subprocess.run(git + ["rev-parse", "HEAD"], capture_output=True, text=True)
+    head = git("rev-parse", "HEAD")
     return head.stdout.strip() if head.returncode == 0 else ""
 
 
