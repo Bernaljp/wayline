@@ -41,6 +41,15 @@ lists it read-only, marked with its tag.
   if known, and what still goes on. `run_state` of `GET /api/projects` carries `pauses` and `workers`. The line about
   the transport is gone; `?transport=sse` works as before.
 
+- A run that cannot read its usage windows slows down, and no five hours take more launches than a set number (ticket 144; Implementation Decision 5).
+  After `pacing.blind_ticks` (4) consecutive ticks that read neither the five-hour nor the all-models window, from
+  `/usage` or from a worker's stream, the action is `cheap_only`, journaled once as `pacing` with those windows null;
+  the first reading from either surface ends it, a running conductor takes it, and `wayline status` says "blind".
+  Unlike a `cheap_only` a reading set, it still takes the verdicts, the decider, a split, a replan, and the run-end gates
+  one session at a time (and the evolver after the run), so a blind run ends, and a conductor that read a window earlier takes it too, until a reading observed after it comes. `per_window_worker_budget` is now 60: the `ticket_launched` and
+  `ticket_resumed` events of any five hours, counted from the journal; at the cap a launch waits, and the wave and
+  `wayline status` say until when.
+
 - The ticket graph draws at a readable size (ticket 148; Implementation Decision 8). The drawing was scaled to the panel,
   so a ticket's circle was 136 px across at 13 tickets and 12 px at 200, and the panel never scrolled. Now the svg carries
   a width and height of its own, one CSS pixel to a unit of its `viewBox` (`dag.svg` for the server's drawing, `trimCanvas`
