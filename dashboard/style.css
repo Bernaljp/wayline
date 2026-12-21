@@ -89,6 +89,7 @@
   --node-needs-human: #f4d3ab;
   --node-parked: #dcdcd8;
   --node-frontier: #b9ddd7;
+  --node-unknown: #e8e8e8;
 
   /* The reading view's lenses (ticket 141): each class a color and a soft tint behind its text, with the underline
      style the rules below give it, so no class is told apart by its hue alone. */
@@ -146,6 +147,7 @@
     --node-needs-human: #472c13;
     --node-parked: #171d25;
     --node-frontier: #123630;
+  --node-unknown: #20262d;
 
     --src-owner: #c39cea;      --src-owner-soft: #2a1b3b;
     --src-result: #7ab6f0;     --src-result-soft: #11253b;
@@ -195,6 +197,7 @@
   --node-needs-human: #472c13;
   --node-parked: #171d25;
   --node-frontier: #123630;
+  --node-unknown: #20262d;
 
   --src-owner: #c39cea;      --src-owner-soft: #2a1b3b;
   --src-result: #7ab6f0;     --src-result-soft: #11253b;
@@ -624,7 +627,7 @@ dl.fields dd.mono { color: var(--ink-2); }
 /* --- the tickets: the graph ------------------------------------------------------------------- */
 
 .graph { overflow-x: auto; }
-.graph svg { display: block; max-width: 100%; height: auto; }
+.graph svg { display: block; }
 .graph svg text { fill: var(--ink); font-family: var(--mono); font-weight: 600; }
 .graph svg a { cursor: pointer; }
 .graph svg .edge { stroke: var(--line-strong); fill: none; stroke-width: 1.5; }
@@ -658,6 +661,8 @@ dl.fields dd.mono { color: var(--ink-2); }
 .graph svg rect[fill="#f2994a"], .graph svg circle[fill="#f2994a"] { fill: var(--node-needs-human); }
 .graph svg rect[fill="#b0b0b0"], .graph svg circle[fill="#b0b0b0"] { fill: var(--node-parked); }
 .graph svg rect[fill="#8ecae6"], .graph svg circle[fill="#8ecae6"] { fill: var(--node-frontier); }
+/* A status `dag.STATUS_COLOR` lacks: the neutral fill `dag.NEUTRAL_FILL`, so one odd ticket is not the whole graph lost. */
+.graph svg rect[fill="#e8e8e8"], .graph svg circle[fill="#e8e8e8"] { fill: var(--node-unknown); }
 
 /* --- the tickets: pointing at one ------------------------------------------------------------- */
 

@@ -784,7 +784,13 @@ function trimCanvas(svg) {
   }
   if (!drawn || !drawn.width || !drawn.height) return;
   const pad = space(2);
-  svg.setAttribute('viewBox', `${drawn.x - pad} ${drawn.y - pad} ${drawn.width + pad * 2} ${drawn.height + pad * 2}`);
+  const width = drawn.width + pad * 2;
+  const height = drawn.height + pad * 2;
+  svg.setAttribute('viewBox', `${drawn.x - pad} ${drawn.y - pad} ${width} ${height}`);
+  // One CSS pixel to a unit of the viewBox: a circle is as large at 13 tickets as at 200, and a graph
+  // wider than its panel scrolls in it rather than shrinking to fit.
+  svg.setAttribute('width', String(Math.ceil(width)));
+  svg.setAttribute('height', String(Math.ceil(height)));
 }
 
 // --- the graph, drawn again ------------------------------------------------------------------------
@@ -812,31 +818,27 @@ function svgEl(tag, attrs) {
 }
 
 // The grid the server drew on, read back from the drawing itself rather than assumed: the node box
-// is a rect's own size, and the pitch is the smallest step between two columns or two rows.
-function gridOf(rects) {
-  const pitch = (values) => {
-    const sorted = [...new Set(values)].sort((a, b) => a - b);
-    const steps = sorted.slice(1).map((value, index) => value - sorted[index]).filter((step) => step > 0);
-    return steps.length ? Math.min(...steps) : 0;
-  };
+// is a rect's own size, and the column and row pitch are the ones `dag.svg` wrote on the svg as data.
+function gridOf(source, rects) {
   const first = rects[0];
   return {
     w: Number(first.getAttribute('width')),
     h: Number(first.getAttribute('height')),
-    px: pitch(rects.map((rect) => Number(rect.getAttribute('x')))),
-    py: pitch(rects.map((rect) => Number(rect.getAttribute('y')))),
+    px: Number(source.getAttribute('data-pitch-x')) || 0,
+    py: Number(source.getAttribute('data-pitch-y')) || 0,
   };
 }
 
 function redrawGraph(source) {
   const rects = [...source.querySelectorAll('a rect')];
   if (!rects.length) return null;
-  const grid = gridOf(rects);
+  const grid = gridOf(source, rects);
   if (!grid.w || !grid.h) return null;
 
-  // Where each node lands in the new grid, by the column and row the old one was in.
+  // Where each node lands in the new grid, by the column and row the old one was in. A row the server
+  // centered sits half a column off its neighbours, so a column is kept to the half.
   const landing = (x, y) => ({
-    x: (grid.px ? Math.round(x / grid.px) : 0) * (NODE.w + NODE.gx),
+    x: (grid.px ? Math.round((x / grid.px) * 2) / 2 : 0) * (NODE.w + NODE.gx),
     y: (grid.py ? Math.round(y / grid.py) : 0) * (NODE.h + NODE.gy),
   });
 

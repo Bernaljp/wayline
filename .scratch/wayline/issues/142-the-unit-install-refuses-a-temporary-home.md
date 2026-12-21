@@ -14,15 +14,15 @@
 
 **Blocked by:** None - can start immediately. It blocks 145, which edits `wayline/tick.py` too.
 
-**Status:** ready-for-agent
+**Status:** done
 
 **GitHub:** [#370](https://github.com/Bernaljp/wayline/issues/370) (mirror; the local file is the source)
 
 **Milestone:** after M8 (v1.1.x). **Spec:** Implementation Decision 7 (the units, the tick contract, the notifier); the audit of 2026-12-21, `.scratch/wayline/audit-2026-12.md`.
 
-- [ ] `install_units` with `WAYLINE_HOME` set and `XDG_CONFIG_HOME` unset raises before any file is written and before the manager is called; with both set, or neither, it installs as now; covered over the fake systemd.
-- [ ] `wayline init` under a temporary `WAYLINE_HOME` lays out the project, says why the units were not installed, and leaves the unit directory byte for byte as it was.
-- [ ] The tick unit carries `OnFailure=` and `TimeoutStartSec=20min` and no `RuntimeMaxSec`; the notifier unit's text names no path under the harness checkout or the harness home; the spec's unit block says the same.
-- [ ] Two failed ticks in a row send one notice, and a failure after a tick that succeeded sends another.
-- [ ] `uninstall_units` removes the fourth unit.
-- [ ] `python -m unittest` passes.
+- [x] `install_units` with `WAYLINE_HOME` set and `XDG_CONFIG_HOME` unset raises before any file is written and before the manager is called; with both set, or neither, it installs as now; covered over the fake systemd.
+- [x] `wayline init` under a temporary `WAYLINE_HOME` lays out the project, says why the units were not installed, and leaves the unit directory byte for byte as it was.
+- [x] The tick unit carries `OnFailure=` and `TimeoutStartSec=20min` and no `RuntimeMaxSec`; the notifier unit's text names no path under the harness checkout or the harness home; the spec's unit block says the same.
+- [x] Two failed ticks in a row send one notice, and a failure after a tick that succeeded sends another.
+- [x] `uninstall_units` removes the fourth unit.
+- [x] `python -m unittest` passes.

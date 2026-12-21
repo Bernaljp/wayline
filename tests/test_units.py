@@ -63,6 +63,120 @@ class UnitFilesTest(ProjectTestCase):
         self.assertIn("EnvironmentFile=-%s/env\n" % self.wayline_home, service)
 
 
+class RefusalTest(ProjectTestCase):
+    """A temporary `WAYLINE_HOME` without `XDG_CONFIG_HOME` would write the owner's units (ticket 142)."""
+
+    def setUp(self):
+        super().setUp()
+        context = tick.use_fake_systemd(self.temp / "machine")
+        self.manager = context.__enter__()
+        self.addCleanup(context.__exit__, None, None, None)
+        patched = mock.patch.dict(os.environ)
+        patched.start()
+        self.addCleanup(patched.stop)
+
+    def test_a_moved_home_without_a_moved_config_refuses_before_a_file_or_a_command(self):
+        os.environ.pop("XDG_CONFIG_HOME", None)
+        before = tree_hash(self.manager.root)
+        with self.assertRaises(tick.UnitError) as raised:
+            tick.install_units()
+        for name in ("WAYLINE_HOME", "XDG_CONFIG_HOME", "WAYLINE_UNITS=none"):
+            self.assertIn(name, str(raised.exception))
+        self.assertEqual(self.manager.calls, [])
+        self.assertEqual(tree_hash(self.manager.root), before)
+
+    def test_with_both_moved_it_installs(self):
+        os.environ["XDG_CONFIG_HOME"] = str(self.temp / "config")
+        self.assertEqual(sorted(tick.install_units()["written"]), sorted(tick.UNITS))
+
+    def test_with_neither_moved_it_installs(self):
+        os.environ.pop("WAYLINE_HOME", None)
+        os.environ.pop("XDG_CONFIG_HOME", None)
+        with mock.patch("wayline.tick.home", return_value=self.temp / "state"):  # never the real ~/.wayline
+            self.assertEqual(sorted(tick.install_units()["written"]), sorted(tick.UNITS))
+
+    def test_init_lays_out_the_project_says_why_and_leaves_the_unit_directory_alone(self):
+        os.environ.pop("XDG_CONFIG_HOME", None)
+        os.environ.pop(tick.UNITS_ENV, None)
+        before = tree_hash(self.manager.root)
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = project.init_command([str(self.temp / "proj"), "--no-git", "--email", "a@b.c"])
+        self.assertEqual(code, 0)
+        self.assertTrue((self.temp / "proj" / "harness.json").is_file())
+        self.assertIn("not installed", out.getvalue())
+        self.assertIn("XDG_CONFIG_HOME", out.getvalue())
+        self.assertEqual(self.manager.calls, [])
+        self.assertEqual(tree_hash(self.manager.root), before)
+
+
+class FailureNoticeTest(FakeManagerCase):
+    """`wayline-tick.service` names `wayline-tick-failed.service` in `OnFailure=` (ticket 142)."""
+
+    def test_the_tick_unit_fails_over_and_times_out_as_a_oneshot_can(self):
+        text = tick.unit_files()[tick.TICK_SERVICE]
+        self.assertIn("OnFailure=wayline-tick-failed.service\n", text)
+        self.assertIn("TimeoutStartSec=20min\n", text)
+        self.assertNotIn("RuntimeMaxSec", text)
+
+    def test_the_notifier_unit_names_no_path_under_the_harness(self):
+        files = tick.unit_files("/opt/wayline", "/usr/bin/python3", "/srv/state/.wayline", hermes_python="/h/venv/bin/python")
+        text = files[tick.FAILED_SERVICE]
+        self.assertNotIn("/opt/wayline", text)
+        self.assertNotIn("/srv/state", text)
+        self.assertNotIn("WorkingDirectory", text)
+        self.assertNotIn("StandardOutput", text)
+        self.assertIn("notify-send", text)
+        self.assertIn("/h/venv/bin/python -m hermes_cli.main send", text)
+        self.assertNotIn("hermes", tick.unit_files()[tick.FAILED_SERVICE])
+
+    def test_the_notice_is_sent_once_per_run_of_failures(self):
+        text = tick.unit_files()[tick.TICK_SERVICE]
+        runtime = self.temp / "run"
+        runtime.mkdir()
+        env = dict(os.environ, XDG_RUNTIME_DIR=str(runtime))
+        bin_dir = self.temp / "bin"
+        bin_dir.mkdir()
+        sent = self.temp / "sent"
+        stub = bin_dir / "notify-send"
+        stub.write_text("#!/bin/sh\necho sent >> %s\n" % sent, encoding="utf-8")
+        stub.chmod(0o755)
+        env["PATH"] = "%s:%s" % (bin_dir, env["PATH"])
+        marker = runtime / "wayline-tick-failed"
+
+        def run_line(prefix, key):
+            line = [row for row in tick.unit_files()[tick.FAILED_SERVICE if key == "failed" else tick.TICK_SERVICE].splitlines() if row.startswith(prefix)][0]
+            return line.split("=", 1)[1].replace("%t", str(runtime))
+
+        import shlex
+        import subprocess
+        def run(prefix, key):
+            return subprocess.run(shlex.split(run_line(prefix, key)), env=env, capture_output=True, text=True).returncode
+
+        def notice():
+            if run("ExecCondition=", "failed") == 0:
+                run("ExecStartPre=", "failed")
+                run("ExecStart=", "failed")
+
+        notice()
+        notice()
+        self.assertEqual(sent.read_text().count("sent"), 1)
+        run("ExecStartPost=", "tick")  # a tick that succeeded
+        self.assertFalse(marker.exists())
+        notice()
+        self.assertEqual(sent.read_text().count("sent"), 2)
+
+    def test_install_writes_four_units_and_uninstall_removes_the_fourth(self):
+        report = tick.install_units()
+        self.assertTrue((self.manager.units / tick.FAILED_SERVICE).is_file())
+        self.assertEqual(sorted(report["written"]), sorted(tick.UNITS))
+        self.manager.calls.clear()
+        removed = tick.uninstall_units()
+        self.assertFalse((self.manager.units / tick.FAILED_SERVICE).exists())
+        self.assertIn(tick.FAILED_SERVICE, removed["removed"])
+        self.assertIn(tick.FAILED_SERVICE, self.manager.calls[-1])
+
+
 class InstallTest(FakeManagerCase):
     def test_install_writes_the_units_reloads_and_enables_the_timer_and_the_dashboard(self):
         report = tick.install_units()
@@ -109,7 +223,7 @@ class UninstallTest(FakeManagerCase):
         (units / "default.target.wants" / "hermes-gateway.service").symlink_to(units / "hermes-gateway.service")
         self.before = tree_hash(units)
 
-    def test_uninstall_removes_exactly_the_three_units_and_the_stamp(self):
+    def test_uninstall_removes_exactly_the_four_units_and_the_stamp(self):
         tick.install_units()
         self.assertTrue(tick.stamp_path().exists())
         self.manager.calls.clear()
@@ -119,7 +233,7 @@ class UninstallTest(FakeManagerCase):
             SYSTEMCTL + ["stop", "wayline-tick.service"],
             SYSTEMCTL + ["clean", "--what=state", "wayline-tick.timer"],
             SYSTEMCTL + ["daemon-reload"],
-            SYSTEMCTL + ["reset-failed", "wayline-tick.service", "wayline-tick.timer", "wayline-dashboard.service"],
+            SYSTEMCTL + ["reset-failed", "wayline-tick.service", "wayline-tick.timer", "wayline-dashboard.service", "wayline-tick-failed.service"],
         ])
         self.assertEqual(tree_hash(self.manager.units), self.before)
         self.assertFalse(tick.stamp_path().exists())

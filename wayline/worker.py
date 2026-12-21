@@ -61,7 +61,7 @@ __all__ = [
     "LaunchRequest", "Envelope", "RateLimitEvent", "Window", "Started", "Parsed", "Patch", "LaunchError",
     "launch", "resume", "pid_alive", "terminate", "usage", "usage_reading", "UsageReading", "login_refused", "auth_status", "simulate_limit", "simulated_limit", "take_answered_refusals", "simulate_failure", "simulated_failure", "StreamTail", "backend", "build_argv", "spelled_argv", "parse_stream", "read_envelope",
     "launches_on", "fall_back", "stderr_tail", "stderr_of",
-    "NO_LEGACY_REMAP", "NO_BYTECODE", "IMPORT_PATH_VAR", "MAX_OUTPUT_TOKENS", "OUTPUT_TOKENS", "NOT_SERVED_STATUS", "same_model", "model_ran", "ran_as_asked", "not_served",
+    "NO_LEGACY_REMAP", "NO_AUTO_MEMORY", "NO_BYTECODE", "IMPORT_PATH_VAR", "MAX_OUTPUT_TOKENS", "OUTPUT_TOKENS", "NOT_SERVED_STATUS", "same_model", "model_ran", "ran_as_asked", "not_served",
     "session_dir", "session_env", "import_path_value", "STAGED", "staged_path", "with_staged", "place_staged", "use_fake", "ClaudeCli", "FakeLauncher", "CLAUDE_CLI", "FAKE",
     "describe_windows", "launch_verb", "MODEL_ALIASES", "EFFORTS", "setup_token", "setup_token_command", "login_command", "sign_in_again", "auth_status_command",
     "Role", "RoleError", "Prompt", "Pack", "read_role", "assemble_prompt", "integrator_prompt", "read_locator", "CONSULT_MAX", "SCOUT_MAX", "SEARCH_MAX", "has_scout",
@@ -103,6 +103,7 @@ EFFORTS = ("low", "medium", "high", "xhigh", "max")
 # request, so a rung naming a dead model would exit 0 and be paid for on another one. Every launch turns the
 # remap off, and a name the subscription does not serve then fails for free with the 404 below.
 NO_LEGACY_REMAP = "CLAUDE_CODE_DISABLE_LEGACY_MODEL_REMAP"
+NO_AUTO_MEMORY = "CLAUDE_CODE_DISABLE_AUTO_MEMORY"
 NO_BYTECODE = "PYTHONDONTWRITEBYTECODE"
 # The variable a worker's session gets the project's import path in, which its acceptance runs with too (ticket 133).
 IMPORT_PATH_VAR = "PYTHONPATH"
@@ -164,9 +165,10 @@ class LaunchRequest:
     max_minutes: Optional[float] = None
 
     def __post_init__(self):
-        """Turn the legacy model remap off (decision 16) and raise the output cap; a malformed `env` is left to `check`."""
+        """Turn the legacy model remap off (decision 16), auto memory off (decision 11), and raise the output cap; a malformed `env` is left to `check`."""
         if isinstance(self.env, dict):
             self.env.setdefault(NO_LEGACY_REMAP, "1")
+            self.env[NO_AUTO_MEMORY] = "1"  # not setdefault: no session reads or writes auto memory, whatever the caller or the owner exported
             self.env.setdefault(NO_BYTECODE, "1")
             self.env.setdefault(MAX_OUTPUT_TOKENS, os.environ.get(MAX_OUTPUT_TOKENS) or str(OUTPUT_TOKENS))
 
