@@ -42,6 +42,23 @@ lists it read-only, marked with its tag.
   `ticket_resumed` events of any five hours, counted from the journal; at the cap a launch waits, and the wave and
   `wayline status` say until when.
 
+- The ticket graph draws at a readable size (ticket 148; Implementation Decision 8). The drawing was scaled to the panel,
+  so a ticket's circle was 136 px across at 13 tickets and 12 px at 200, and the panel never scrolled. Now the svg carries
+  a width and height of its own, one CSS pixel to a unit of its `viewBox` (`dag.svg` for the server's drawing, `trimCanvas`
+  for the redrawn one): a circle is 38 px at any count and at phone width, and a wide graph scrolls in its panel. `dag.svg`
+  writes the column and row pitch as `data-pitch-x` and `data-pitch-y`, which the page reads instead of guessing from the
+  smallest gap, a guess that doubled every gap when rows of even and odd counts sat half a column apart. A ticket whose
+  status `dag.STATUS_COLOR` lacks is drawn in `dag.NEUTRAL_FILL`, with a rule in the stylesheet for light and dark, rather
+  than losing the whole graph to a `KeyError`.
+
+- The unit install refuses a temporary home, and a failed tick says so (ticket 142; Implementation Decision 7). `install_units`
+  raises `UnitsRefused` before it writes a file or calls the manager when `WAYLINE_HOME` is set and `XDG_CONFIG_HOME` is not,
+  naming `WAYLINE_UNITS=none` and `XDG_CONFIG_HOME` as the ways on; `wayline init` still lays the project out and says the units
+  were not installed. `wayline-tick.service` gains `OnFailure=wayline-tick-failed.service`, a fourth unit that stands on its own
+  (no harness directory, no log under the harness home) and tells the owner through `notify-send`, then `hermes send` when
+  the project named an interpreter, once per run of failed ticks. `TimeoutStartSec=20min` replaces `RuntimeMaxSec=20min`,
+  which systemd ignores for `Type=oneshot`. Upgrade with `wayline init` under the real home to write the new units.
+
 - No session the harness launches reads or writes Claude Code's auto memory (ticket 143; Implementation Decision 3).
   `LaunchRequest` sets `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` beside the other launch variables, and a value the caller
   or the owner exported does not win, so a verdict never reads what the author noted and no worker, role, or chat

@@ -1094,6 +1094,9 @@ class PageDesignTest(unittest.TestCase):
             with self.subTest(status=status):
                 self.assertIn('rect[fill="%s"]' % fill, sheet)
                 self.assertIn('fill="%s"' % fill, drawn)
+        # The fill of a status the table lacks has its rule too, in the light palette and the dark one.
+        self.assertIn('rect[fill="%s"]' % dag.NEUTRAL_FILL, sheet)
+        self.assertEqual(sheet.count("--node-unknown:"), 3, "light, and the dark of both its blocks")
 
     def test_the_stylesheet_holds_one_scale_of_each_kind(self):
         sheet = self.SHEET.read_text(encoding="utf-8")

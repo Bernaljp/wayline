@@ -2196,7 +2196,11 @@ def init_command(args):
     if report["displaced"]:
         print("  active project moved from %s; wayline switch %s goes back" % (report["displaced"], report["displaced"]))
     try:
-        units = tick.install_units()
+        from wayline.notify import _hermes_python
+        units = tick.install_units(hermes_python=_hermes_python(Path(report["project"])))
+    except tick.UnitsRefused as refusal:
+        print("units    not installed: %s" % refusal)
+        return 0
     except (tick.UnitError, OSError) as failure:
         print("wayline init: the user units: %s" % failure, file=sys.stderr)
         return 1
