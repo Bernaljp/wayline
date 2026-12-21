@@ -65,7 +65,7 @@ from wayline.ledger import (
     holds_heartbeat, read_heartbeat,
 )
 from wayline.project import (
-    RESEARCH, ProjectError, ask_falls_back_at, consent_for, falls_back_now, home, is_project, journal_written_answers, policy_for, read_active, read_harness,
+    ProjectError, ask_falls_back_at, consent_for, falls_back_now, home, is_project, journal_written_answers, policy_for, read_active, read_harness,
     read_jobs,
 )
 from wayline.resources import LIVE_JOB_STATUSES, output_problem

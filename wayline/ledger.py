@@ -29,7 +29,7 @@ from pathlib import Path
 
 from wayline.jsonschema import check, load_schema
 
-__all__ = ["Ledger", "LedgerError", "ledger_for", "make_event", "now_ts", "atomic_write", "atomic_bytes", "EVENTS", "PAYLOAD_ENUMS", "JOURNAL", "LOCK", "ends_run",
+__all__ = ["Ledger", "LedgerError", "ledger_for", "make_event", "now_ts", "atomic_write", "atomic_bytes", "EVENTS", "PAYLOAD_ENUMS", "JOURNAL", "LOCK", "ends_run", "closes_run",
            "HEARTBEAT", "Heartbeat", "ConductorBusy", "read_heartbeat", "conductor_holder", "holds_heartbeat"]
 
 JOURNAL = "journal.jsonl"
@@ -528,6 +528,12 @@ def make_event(event, payload=None, ticket=None, session_id=None, job=None, ts=N
     }
     check(record, load_schema("journal_event"), name="journal event %r" % event)
     return record
+
+
+def closes_run(event):
+    """Whether what a run counts for itself starts again at this journal record: an end the run reached (`ends_run`), or a
+    run the owner started afresh. A relaunch with `--resume` carries the run on, after a crash too."""
+    return ends_run(event) or (event.get("event") == RUN_STARTED and not (event.get("payload") or {}).get("resume"))
 
 
 def ends_run(event):

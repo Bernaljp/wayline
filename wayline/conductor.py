@@ -182,6 +182,7 @@ worker's own account of its quality: `accepted` comes from a verifier on another
 import argparse
 import functools
 import json
+import math
 import os
 import re
 import shutil
@@ -202,7 +203,7 @@ from wayline.tools import run_tool
 from wayline.ledger import (
     ACCEPTANCE, CONTROL, DIFFICULTY_RAISED, DISCARDED, FEEDBACK, INTEGRATED, PROGRESS, JOB_FAILED, JOB_FINISHED, JOB_RETRIED, JOB_WAITING, PACING, PAUSED, RUN_ENDED, RUN_RETURNED, RUN_STARTED, TICKET_ACCEPTED, UNPAUSED,
     TICKET_BLOCKED, TICKET_CANCELLED, TICKET_DONE, TICKET_FAILED, TICKET_LAUNCHED, TICKET_NEEDS_HUMAN,
-    TICKET_RERUN, TICKET_RESULT, TICKET_RESUMED, TICKET_SESSION, SLOT_SESSION, STALL, WAVE, ConductorBusy, Ledger, conductor_holder, ends_run, now_ts,
+    TICKET_RERUN, TICKET_RESULT, TICKET_RESUMED, TICKET_SESSION, SLOT_SESSION, STALL, WAVE, ConductorBusy, Ledger, conductor_holder, closes_run, ends_run, now_ts,
 )
 from wayline.jsonschema import ValidationError
 from wayline.project import (
@@ -1344,7 +1345,10 @@ class Conductor:
                                  last_wave_at=self.last_wave_at, harness_tag=self.harness_tag)
 
     def _moves(self):
-        """Beat as of now: the wave got this far, so what it does next has the whole of the tick's patience (ticket 145)."""
+        """Beat as of now: the wave got this far, so what it does next has the whole of the tick's patience (ticket 145).
+
+        `_beat` alone writes the heartbeat with the time last taken; this takes the time first, so it is what says the
+        wave moved."""
         self.last_wave_at = now_ts()
         self._beat()
 
@@ -1353,8 +1357,7 @@ class Conductor:
         events, self.offset = self.ledger.read_events(self.offset)
         replay.replay(events, self.view)
         self._heard_pacing(events)
-        self._launched.extend(at for at in (pacing.epoch(event.get("ts")) for event in events
-                                            if event.get("event") in (TICKET_LAUNCHED, TICKET_RESUMED)) if at is not None)
+        self._launched.extend(pacing.launch_times(events))
         return events
 
     def _journal_wave(self, result):
@@ -1534,7 +1537,7 @@ class Conductor:
             self.say("  the objectives owed an answer could not be read: %s" % failure)
             return
         for identifier, by, why, proposal_id in owed:
-            if self._holds_launches() or self._paced_down():
+            if self._holds_sessions():
                 return
             self._answers_tried.add(identifier)
             try:
@@ -1621,14 +1624,14 @@ class Conductor:
 
     def _launch_room(self):
         """How many more launches `policy.per_window_worker_budget` allows now: the `ticket_launched` and `ticket_resumed`
-        events of any five hours, counted from the journal, so a restart counts the same (ticket 144). A very large number
+        events of any five hours, counted from the journal, so a restart counts the same (ticket 144). Infinitely many
         when no cap is set. At the cap a launch waits until the oldest leaves the five hours, and the wave says so once.
 
         The journal is read first, on the wave's thread, so what this wave started already counts: a session's thread
         journals its launch before the wave goes on, and folds nothing itself."""
         cap = pacing.launch_cap(self.policy)
         if cap is None:
-            return 10 ** 9
+            return math.inf
         self._tail()
         now = self.clock()
         used, until = pacing.launch_wait(self._launched, cap, now)
@@ -2074,7 +2077,7 @@ class Conductor:
         """
         owed = self._owed_objective_replans()
         reopened = self._owed_reopen_replans()
-        if (not owed and not reopened) or self._holds_launches() or self._paced_down():
+        if (not owed and not reopened) or self._holds_sessions():
             return
         from wayline import plan
         named = sorted({stopping.frontier_objective(fields.get("origin")) for fields in owed.values()})
@@ -2132,7 +2135,7 @@ class Conductor:
             self.say("  the amendments owed could not be read: %s" % failure)
             return
         for identifier in owed:
-            if self._holds_launches() or self._paced_down():
+            if self._holds_sessions():
                 return
             what = "the spec amendment for %s" % identifier
             may, fall_back = self._planner_falls_back(what)
@@ -3529,7 +3532,7 @@ class Conductor:
             name, payload = event.get("event"), event.get("payload") or {}
             if name == STALL and payload.get("action") == STOP:
                 stalled = payload
-            elif ends_run(event) or (name == RUN_STARTED and not payload.get("resume")):
+            elif closes_run(event):
                 stalled = None
         if stalled is None:
             return None
@@ -3587,7 +3590,7 @@ class Conductor:
             self._render_general_report()  # the gates read the report as the ledger stands now, this wave's work included
             if not run_end.pending(self.project):
                 return False
-        if self._holds_launches() or self._paced_down():
+        if self._holds_sessions():
             return True  # model work waits on the pause, the stop, or pacing; the gates are taken once it allows
         try:
             self._gates_held = self._take_gates(run_end, self._falls_back())
@@ -3804,7 +3807,7 @@ class Conductor:
                 return None
             # The session waits on the pause, the stop, pacing, and the hold on Fable's weekly window while the consent
             # waits, as every launch of the decider does.
-            if self._holds_launches() or self._paced_down():
+            if self._holds_sessions():
                 return waits
             on_fable = decider.decides_on_fable(self.policy) and self._fable_held()
             falls_back = on_fable and self._falls_back()
@@ -3905,7 +3908,7 @@ class Conductor:
         if batch:
             self._say_order(order, "waits on its batch %s: the owner's marks, or wayline mark %s --defaults" % (batch, batch))
             return
-        if self._holds_launches() or self._paced_down():
+        if self._holds_sessions():
             return  # the writer and the gates are model work: they wait on the pause, the stop, or pacing
         from wayline import builds
         try:
@@ -5329,7 +5332,7 @@ class Conductor:
         from wayline import provenance  # the provenance module pulls in the gates and the report
         outcome = numbers.check(findings, numbers.reader(attempt.worktree, self.project), numbers.spec_parameters(self.project),
                                 own_run=goals.run_id(attempt.id, attempt.number), read_run=provenance.run_reader(self.project))
-        if outcome.unmatched and (self._paced_down() or self._holds_launches()):
+        if outcome.unmatched and self._holds_sessions():
             judged = numbers.Judged(outcome, [(sentence, None, "the run holds its verdicts now, so no verifier was launched")
                                               for sentence in outcome.unmatched])
         else:
@@ -6293,7 +6296,7 @@ class Conductor:
             # The ticket's next verdict, in the same slot, unless the run holds it now; then it is queued first.
             following = _Queued(entry.ticket, entry.attempt, entry.asks[1:])
             falls_back = self._falls_back_for(self._verdicts_on_fable(following), "the verdicts on ticket %d" % entry.ticket)
-            if falls_back is None or self._holds_launches() or self._paced_down():
+            if falls_back is None or self._holds_sessions():
                 self.verdicts.insert(0, following)
                 return None
             self._close_slot(slot)
@@ -6349,9 +6352,14 @@ class Conductor:
             return False
         return not ("action" in self._blind and self.action == schedule.CHEAP_ONLY and not self.in_slots)
 
+    def _holds_sessions(self):
+        """Whether no session that pacing cannot step down a rung may start now: launches are held (`_holds_launches`), or
+        pacing holds such a session (`_paced_down`)."""
+        return self._holds_launches() or self._paced_down()
+
     def _may_open_slot(self):
         """Whether a verdict or decider session may start now: the run allows model work, pacing allows it, a slot is free."""
-        return not self._holds_launches() and not self._paced_down() and len(self.in_slots) < self._verdict_slots()
+        return not self._holds_sessions() and len(self.in_slots) < self._verdict_slots()
 
     def _in_verdicts(self):
         """The tickets still in their verdicts: queued, or with one in a slot (ticket 129)."""
@@ -7411,7 +7419,7 @@ class Conductor:
         """The stall's replan: the planner re-cuts every open or blocked ticket but the drawing tickets and the run-end
         gates' scope-downs, from what the journal says failed."""
         stalled = self._owed_replan()
-        if stalled is None or self._holds_launches() or self._paced_down():
+        if stalled is None or self._holds_sessions():
             return
         from wayline import plan
         outcome = self._launch_cut(plan.Cut("replan"), "the planner's replan after the stall")

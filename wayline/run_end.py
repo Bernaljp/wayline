@@ -30,7 +30,7 @@ import hashlib
 from pathlib import Path
 
 from wayline import HARNESS_ROOT, gates, provenance, sections, tickets
-from wayline.ledger import RUN_STARTED, TICKET_CREATED, VERDICT, Ledger, ends_run, ledger_for
+from wayline.ledger import TICKET_CREATED, VERDICT, Ledger, closes_run, ledger_for
 from wayline.project import policy_for
 from wayline.stopping import BUDGET_SPENT, FRONTIER_EMPTY, GOAL_REACHED, OBJECTIVES_CLOSED
 # Whether a ticket is a scope-down a run-end gate filed: one predicate, which the frontier reads too (ticket 137).
@@ -84,7 +84,7 @@ def rounds(events):
     count = 0
     for event in events:
         name, payload = event.get("event"), event.get("payload") or {}
-        if ends_run(event) or (name == RUN_STARTED and not payload.get("resume")):
+        if closes_run(event):
             count = 0
         elif name == VERDICT and payload.get("subject_kind") == REPORT_SUBJECT and payload.get("verdict_type") == gates.KILL_ARGUMENT:
             count += 1
