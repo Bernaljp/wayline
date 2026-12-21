@@ -41,7 +41,7 @@ __all__ = [
     "LOGIN", "LOGIN_STATUSES", "refused_login", "login_pause", "refusal",
     "SESSION_RE", "WEEK_RE", "FABLE_RE",
     "Reading", "Windows", "Usage", "Limit",
-    "action_for", "thresholds", "parse_usage", "parse_reset", "rejected", "hit_limit", "resets_at",
+    "BLIND_TICKS", "blind_ticks", "launch_cap", "launch_wait", "is_blind", "action_for", "thresholds", "parse_usage", "parse_reset", "rejected", "hit_limit", "resets_at",
     "paused_payload", "iso", "epoch",
 ]
 
@@ -210,6 +210,39 @@ def thresholds(*layers):
             if value is not None and 0 <= value <= 1:
                 chosen[key] = value
     return chosen["stop_at"], chosen["cheap_at"]
+
+
+# --- unknown usage (ticket 144) ---
+
+# `policy.pacing.blind_ticks` as decision 14 ships it: the consecutive ticks that read no five-hour or all-models window
+# after which the action is `cheap_only`.
+BLIND_TICKS = 4
+
+
+def blind_ticks(policy):
+    """`policy.pacing.blind_ticks`: a whole number of ticks, 1 or more; the shipped value when the policy gives none."""
+    value = ((policy or {}).get("pacing") or {}).get("blind_ticks")
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 1 else BLIND_TICKS
+
+
+def is_blind(reading):
+    """Whether a `pacing` reading is the blind `cheap_only`: neither window every model draws on is read, and the action is `cheap_only`."""
+    reading = reading or {}
+    return reading.get("action") == CHEAP_ONLY and all(reading.get(name) is None for name in WINDOWS)
+
+
+def launch_cap(policy):
+    """`policy.per_window_worker_budget`: the launches allowed in any five hours, or None for no cap."""
+    value = (policy or {}).get("per_window_worker_budget")
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 1 else None
+
+
+def launch_wait(launched, cap, now):
+    """`(count, until)`: the launches (epochs) in the five hours before `now`, and when the next may start, None under the cap."""
+    recent = sorted(at for at in launched if at is not None and now - WINDOW_S[FIVE_HOUR] < at <= now)
+    if cap is None or len(recent) < cap:
+        return len(recent), None
+    return len(recent), recent[len(recent) - cap] + WINDOW_S[FIVE_HOUR]
 
 
 # --- the readings ----------------------------------------------------------------------------

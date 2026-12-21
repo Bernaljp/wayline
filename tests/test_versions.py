@@ -754,7 +754,7 @@ class PromoteRoleAndPolicyTest(PromoteCase):
         report = self.promote("policy", "pacing")
         before = (self.harness / "policy.json").read_text(encoding="utf-8")
         after = self.show(report["branch"], "policy.json") + "\n"
-        self.assertEqual(json.loads(after)["pacing"], {"stop_at": 0.95, "cheap_at": 0.8})
+        self.assertEqual(json.loads(after)["pacing"], {"stop_at": 0.95, "cheap_at": 0.8, "blind_ticks": 4})
         self.assertEqual(json.loads(after)["poll_seconds"], json.loads(before)["poll_seconds"], "only the named key moves")
         changed = [(old, new) for old, new in zip(before.splitlines(), after.splitlines()) if old != new]
         self.assertEqual(len(changed), 1, changed)
