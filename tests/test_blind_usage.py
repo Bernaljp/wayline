@@ -68,6 +68,19 @@ class BlindTickTest(TickCase):
             self.blind_tick()
         self.assertEqual(self.action(), "normal", "the count began again from the reading")
 
+    def test_a_ticks_own_reading_is_no_reading_since_it_for_the_next_tick(self):
+        # The tick notes its time, asks `/usage`, and journals what it read: the event is some seconds younger than the tick.
+        with mock.patch.object(ledger, "now_ts", lambda: ts(self.now + 20)):
+            self.fake.usage_text = usage_text(24, 23)
+            self.run_tick()
+            self.assertEqual(len(self.pacings()), 1)
+            self.now += 900
+            for _ in range(3):
+                self.blind_tick()
+            self.assertEqual(self.action(), "normal", "three blind ticks since the reading")
+            self.blind_tick()
+            self.assertEqual(self.action(), "cheap_only", "the fourth blind tick since the reading")
+
     def test_a_reading_a_worker_streamed_since_the_last_tick_ends_the_blindness(self):
         for _ in range(3):
             self.blind_tick()

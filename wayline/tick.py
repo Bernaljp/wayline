@@ -1207,7 +1207,9 @@ def read_usage(project, ledger, policy, now, say, text):
     reading = dict(values, action=action, fable_action=fable_action)
     changed = reading != view.pacing
     if changed:
-        ledger.append_event(PACING, reading)
+        event = ledger.append_event(PACING, reading)
+        # The event is younger than the time this tick started at: to the next tick it is this one's reading, no newer one.
+        _keep_blind_count(ledger, blind_count, pacing.epoch(event["ts"]))
     say("  usage: five_hour %s, seven_day %s, fable %s: %s, fable %s%s"
         % (usage.five_hour, usage.seven_day, usage.fable, action, fable_action, "; journaled pacing" if changed else ""))
     return reading
@@ -1241,11 +1243,16 @@ def count_blind_tick(ledger, now, blind):
                 break
             said = payload
     count = before + 1 if blind else 0
+    _keep_blind_count(ledger, count, now)
+    return count
+
+
+def _keep_blind_count(ledger, count, at):
+    """Keep the count for the next tick, which takes a `pacing` event journaled after `at` as a reading since this one."""
     try:
-        ledger.write_json(BLIND_FILE, {"count": count, "at": now})
+        ledger.write_json(BLIND_FILE, {"count": count, "at": at})
     except OSError:
         pass  # without the file the count starts again, which only delays the slowing by a tick
-    return count
 
 
 def go_blind(project, ledger, policy, say, count):
