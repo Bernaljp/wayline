@@ -10,13 +10,13 @@
 
 **Blocked by:** None - can start immediately.
 
-**Status:** ready-for-agent
+**Status:** done
 
 **GitHub:** [#375](https://github.com/Bernaljp/wayline/issues/375) (mirror; the local file is the source)
 
 **Milestone:** after M8 (v1.1.x). **Spec:** Implementation Decisions 4 (tool restriction per role), 17 (project tools and the software decision, ticket 82); the audit of 2026-12-21, `.scratch/wayline/audit-2026-12.md`.
 
-- [ ] The coder's sidecar allows `wayline tools run` and `wayline tools package`, the experimenter's allows `wayline tools package`, and neither allows `wayline tools install`.
-- [ ] `Bash(ruff *)` is gone from the coder's sidecar and from the spec's list.
-- [ ] A test over every role in `roles/` fails when a protocol or an agent file names a `wayline` verb no allow rule of the role matches, and its exceptions each carry a reason.
-- [ ] `python -m unittest` passes.
+- [x] The coder's sidecar allows `wayline tools run` and `wayline tools package`, the experimenter's allows `wayline tools package`, and neither allows `wayline tools install`.
+- [x] `Bash(ruff *)` is gone from the coder's sidecar and from the spec's list.
+- [x] A test over every role in `roles/` fails when a protocol or an agent file names a `wayline` verb no allow rule of the role matches, and its exceptions each carry a reason.
+- [x] `python -m unittest` passes.
