@@ -871,7 +871,8 @@ def _project_of(explicit):
     named = os.environ.get("WAYLINE_PROJECT")
     if named and is_project(named):
         return Path(named).resolve()
-    common = git_command.run(Path.cwd(), "rev-parse", "--path-format=absolute", "--git-common-dir")
+    common = git_command.run(Path.cwd(), "rev-parse", "--path-format=absolute", "--git-common-dir", ok=None, fail=lambda done: DocsError(
+        "which repository this directory belongs to could not be read (%s); name the project with --project" % git_command.said(done)))
     if common.returncode == 0 and common.stdout.strip():
         candidate = Path(common.stdout.strip()).parent
         if is_project(candidate):

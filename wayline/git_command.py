@@ -12,7 +12,7 @@ that lock. `run` is the one place git is started, always as `git -C <cwd>`, with
 - **Each caller keeps its own error.** `fail(done)` makes the exception a failed command raises, in the
   caller's words. A command that never finished always raises it, whatever `ok` accepts: `ok=None` is for a
   caller that reads an answer from git's exit code, and a git that did not finish gave none. Without `fail`
-  nothing is raised.
+  nothing is raised, so only a call whose result nobody reads may leave it out, which a test checks.
 """
 
 import os
@@ -60,8 +60,9 @@ def finished(done):
 
 
 def said(done):
-    """What a command printed about its failure: its stderr, else its stdout."""
-    return (done.stderr or done.stdout or "").strip()
+    """What a command printed about its failure, as text: its stderr, else its stdout."""
+    printed = done.stderr or done.stdout or ""
+    return (printed if isinstance(printed, str) else printed.decode("utf-8", "replace")).strip()
 
 
 def _execute(argv, timeout, text, env):

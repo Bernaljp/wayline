@@ -3427,7 +3427,10 @@ class Conductor:
                 return None
             self._git(self.project, "commit", "-q", "-m", REVERT_MESSAGE % (attempt.id, span))
             # The entries its integration gave the files it changed go with the change (ticket 138).
-            _provenance().drop_reverted_run(self.ledger, span, goals.run_id(attempt.id, attempt.number))
+            try:
+                _provenance().drop_reverted_run(self.ledger, span, goals.run_id(attempt.id, attempt.number))
+            except (ValueError, OSError) as failure:  # as for a manifest that cannot follow an integration: the revert stands
+                self.say("  ticket %d: the manifest could not follow the revert: %s" % (attempt.id, failure))
         self.say("  ticket %d: reverted %s on main; the branch %s keeps the change" % (attempt.id, span, BRANCH % attempt.id))
         return None
 

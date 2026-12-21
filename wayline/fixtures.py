@@ -987,7 +987,8 @@ def _git_init(directory, branch=None):
     if branch:
         steps.append(["checkout", "-q", "-b", branch])
     for arguments in steps:
-        git_command.run(directory, *arguments, identity=identity)
+        git_command.run(directory, *arguments, identity=identity, ok=None, fail=lambda done: FixtureError(
+            "the run's project could not be made a repository: %s" % git_command.said(done)))
 
 
 def _account(run, budget, stored, cached):

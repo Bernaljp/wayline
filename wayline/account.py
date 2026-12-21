@@ -1147,15 +1147,24 @@ def take_edit(project, relative, report, events=None):
 
 
 def commit_edit(project, relative):
-    """Commit `research/<relative>` alone, as the owner left it; returns the commit, or "" when it could not be committed."""
+    """Commit `research/<relative>` alone, as the owner left it; returns the commit, or "" when git refused it.
+
+    A git that never finished raises `AccountError`: the render that asked stops there, so the edit is not written over,
+    and the next render commits it.
+    """
     project = Path(project).resolve()
     target = "research/" + relative
-    identity = () if git_command.run(project, "config", "user.email").stdout.strip() else IDENTITY
-    if git_command.run(project, "add", "--", target).returncode != 0:
+
+    def git(*args, identity=()):
+        return git_command.run(project, *args, identity=identity, ok=None, fail=lambda done: AccountError(
+            "the edit of %s could not be kept: git %s: %s" % (target, args[0], git_command.said(done))))
+
+    identity = () if git("config", "user.email").stdout.strip() else IDENTITY
+    if git("add", "--", target).returncode != 0:
         return ""
-    if git_command.run(project, "commit", "-q", "-m", EDIT_COMMIT % relative, "--", target, identity=identity).returncode != 0:
+    if git("commit", "-q", "-m", EDIT_COMMIT % relative, "--", target, identity=identity).returncode != 0:
         return ""
-    head = git_command.run(project, "rev-parse", "HEAD")
+    head = git("rev-parse", "HEAD")
     return head.stdout.strip() if head.returncode == 0 else ""
 
 
