@@ -1334,3 +1334,24 @@ pre.viewer-code { white-space: pre-wrap; overflow-wrap: anywhere; font-size: var
     transition-duration: 1ms !important;
   }
 }
+
+/* --- why a ticket failed (ticket 150) ---------------------------------------------------------- */
+
+.failure { margin: 0 0 var(--space-4); padding: var(--space-3) var(--space-4); border: 1px solid var(--failed); border-radius: var(--radius-2); min-width: 0; }
+.failure .sub { margin-top: 0; }
+.failure p { margin: var(--space-2) 0; overflow-wrap: anywhere; }
+.failure .failure-reason { font-weight: 650; color: var(--failed); }
+.failure pre {
+  margin: var(--space-2) 0 0;
+  padding: var(--space-2) var(--space-3);
+  max-height: 20em;
+  overflow: auto;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-2);
+  font: var(--text-sm) / 1.5 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.result-words p { overflow-wrap: anywhere; }
+.result-files { overflow-wrap: anywhere; }

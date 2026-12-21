@@ -33,6 +33,16 @@ refuses a project made before it, which keeps its old tag or starts again on the
 project from the old one's materials), every verb that writes to it refuses with the same message, and the dashboard
 lists it read-only, marked with its tag.
 
+- A failed ticket says why, and tickets have addresses (ticket 150; Implementation Decisions 2, 8, 17). `GET
+  /api/projects/<id>/tickets/<id>` carries `last_failure`: the attempt, the reason, what the escalation does next,
+  and, for a failure that followed an acceptance check, the failed command with its exit code and the end of its
+  output. The ticket's page opens with it while that attempt is the ticket's latest and the ticket still waits as
+  failed or on a person, and lists it lower down as an earlier failure once the ticket went on; the latest result is
+  the worker's summary, what it is blocked on, and the files it wrote, in words, not a row to a key. `#/<project>/ticket/<id>`
+  and `#/<project>/log/<kind>/<id>` open a ticket's page and a log's, on a fresh load too; opening either is a step of
+  the history, so Back returns to the board or the graph, and from a log to its ticket. An id that names nothing says
+  so with a link to the board: a session or a job the project never had answers 400 instead of an empty log. A ticket's or a log's address opens with its section at the top of the screen, below the header, and Back finds the board or the graph scrolled as it was left.
+
 - A crashed run says so, and a run that keeps dying asks the owner (ticket 146; Implementation Decisions 2, 5, 7, and 17).
   An exception the run did not handle left a `run_started` with no end and nothing in the project's journal, and the tick
   relaunched the same crash every 15 minutes. The run now journals `run_ended` with `reason: crashed` and the traceback

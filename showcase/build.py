@@ -83,6 +83,13 @@ COVERAGE = {
     "api_action_get": "an action is a POST, and the showcase takes none",
 }
 
+# The page's own addresses (ticket 150) are in the hash, so the host never sees them: the showcase serves them by
+# answering the GETs they make, which the crawl records (each ticket's page) or `replay.js` withholds (a session's log).
+PAGES = {
+    "#/<project>/ticket/<id>": "api_ticket: recorded for every ticket",
+    "#/<project>/log/<kind>/<id>": "api_logs: a job's log recorded, a session's and the tick's withheld with a line saying why",
+}
+
 # What the page polls for the project it shows, after `/api/projects` and beside the journal's tail.
 VIEWS = ("overview", "graph.svg", "tickets", "outputs", "decisions", "changes", "research", "run", "paper", "inherited",
          "marks", "waiting", "chat", "paper/card", "paper/read")
