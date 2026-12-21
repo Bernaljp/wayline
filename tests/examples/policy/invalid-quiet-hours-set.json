@@ -140,7 +140,8 @@
   "acceptance_timeout_s": 600,
   "pacing": {
     "stop_at": 0.9,
-    "cheap_at": 0.8
+    "cheap_at": 0.8,
+    "blind_ticks": 4
   },
   "model_fallback": {
     "wait_under_hours": 12,
@@ -264,5 +265,5 @@
   "quiet_hours": {
     "from": "22:00"
   },
-  "per_window_worker_budget": null
+  "per_window_worker_budget": 60
 }

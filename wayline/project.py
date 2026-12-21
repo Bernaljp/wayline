@@ -33,7 +33,7 @@ from wayline.ledger import (
     ACCEPTANCE, CONTROL, DECISION, PAUSED, SWITCHED, TICKET_LAUNCHED, TICKET_NEEDS_HUMAN, TICKET_RESULT, UNPAUSED, VERDICT, Ledger, atomic_write,
     conductor_holder, now_ts,
 )
-from wayline.pacing import ALWAYS, ASK, AUTO, CONSENTS, FABLE, LOGIN, WAIT, ask_choice, ask_falls_back, ask_hours, epoch, family, iso, thresholds
+from wayline.pacing import ALWAYS, ASK, AUTO, CONSENTS, FABLE, LOGIN, WAIT, ask_choice, ask_falls_back, ask_hours, epoch, family, is_blind, iso, launch_cap, launch_wait, thresholds
 from wayline.resources import (
     LIVE_JOB_STATUSES, ResourceError, render_resources, snapshot as resources_snapshot,
 )
@@ -1153,7 +1153,14 @@ def window_status(events, harness=None, view=None, policy=None):
     view = replay.replay(events) if view is None else view
     stop_at, cheap_at = thresholds(harness.get("pacing"), view.thresholds)
     pause = view.pause or {}
+    cap = launch_cap(policy)
+    launched = [epoch(event.get("ts")) for event in events if event.get("event") in ("ticket_launched", "ticket_resumed")]
+    used, until = launch_wait(launched, cap, time.time())
     return {
+        "blind": is_blind(view.pacing),  # no five-hour or all-models window read by either surface (ticket 144)
+        "launches": used,
+        "launch_cap": cap,
+        "launch_waits_until": None if until is None else iso(until),
         "action": view.pacing["action"],
         "fable_action": view.pacing["fable_action"],
         "stepping_down": stepping_down(view.pacing, policy),
@@ -1494,6 +1501,12 @@ def _render_window(window):
         parts.append("%s %s" % (key, "unknown" if window[key] is None else _number(window[key])))
     if window.get("stepping_down"):
         parts.append(window["stepping_down"])
+    if window.get("blind"):
+        parts.append("blind: no window read, cheap_only until one is")
+    if window.get("launch_cap") is not None:
+        parts.append("launches %d of %d in five hours" % (window["launches"], window["launch_cap"]))
+        if window.get("launch_waits_until"):
+            parts.append("the next launch waits until %s" % window["launch_waits_until"])
     return "   ".join(parts)
 
 

@@ -33,6 +33,15 @@ refuses a project made before it, which keeps its old tag or starts again on the
 project from the old one's materials), every verb that writes to it refuses with the same message, and the dashboard
 lists it read-only, marked with its tag.
 
+- A run that cannot read its usage windows slows down, and no five hours take more launches than a set number (ticket 144; Implementation Decision 5).
+  After `pacing.blind_ticks` (4) consecutive ticks that read neither the five-hour nor the all-models window, from
+  `/usage` or from a worker's stream, the action is `cheap_only`, journaled once as `pacing` with those windows null;
+  the first reading from either surface ends it, a running conductor takes it, and `wayline status` says "blind".
+  Unlike a `cheap_only` a reading set, it still takes the verdicts, the decider, a split, a replan, and the run-end gates
+  one session at a time, so a blind run ends. `per_window_worker_budget` is now 60: the `ticket_launched` and
+  `ticket_resumed` events of any five hours, counted from the journal; at the cap a launch waits, and the wave and
+  `wayline status` say until when.
+
 - A code repository for code that starts outside `code/` (ticket 132; Implementation Decision 17). On the toy's live
   run the owner answered setup's seventh question for a package under `src/`: the private remote was created at once
   with nothing to publish, the cut code tickets writing `src/toy/` were refused by the touch-set rule, and a stall's
