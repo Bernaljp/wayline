@@ -1,6 +1,6 @@
 # Wayline tickets: which model and effort to implement each one
 
-Graded on 2026-09-11 with the harness's own difficulty table (spec, Implementation Decisions 14, the `difficulty` row of `policy.json`, from BRIEF 8.4), so the tickets that build the harness are graded the way the harness will grade its own tickets. Ticket NN is GitHub issue NN+1 in `Bernaljp/wayline` for tickets 01 to 53, and a later ticket names its issue in the Issue column; tickets 54 to 57 were added on 2026-09-13 from the Fable fallback map and graded the same way. Ticket 58, a design pass over the dashboard, was added on 2026-09-16 from the owner's verdict in the M1 demo and graded the same way. Ticket 59, worker slots, was added on 2026-09-17 from the review of ticket 38 and graded the same way. 54 was cut as opus high and regraded fable xhigh the same day, because the hold it builds has to replay. Tickets 60 to 64 were added on 2026-09-17 from the finer tiers map (wayline #129), and the same day every open ticket was regraded under the cap (spec, Implementation Decision 16): see "Regraded under the cap" below. Ticket 65, which moves the roles on Fable to Opus 5.5, was added on 2026-09-27 from research note 04 and graded the same way, and 53 was regraded to `opus high` that day: see "Regraded for Opus 5.5" below. Tickets 66 to 70, the follow-ups after v1.0.0, were added the same day from the M7 and docs-site live runs and research note 04, and graded the same way: see "Follow-ups after v1.0.0" below. Tickets 71 to 123, milestone M8 (the living paper map, wayline #173), were added on 2026-10-18 and graded the same way: see "Milestone M8 (2026-10-18)" below. Each issue also carries a `model:` label with its grade.
+Graded on 2026-09-11 with the harness's own difficulty table (spec, Implementation Decisions 14, the `difficulty` row of `policy.json`, from BRIEF 8.4), so the tickets that build the harness are graded the way the harness will grade its own tickets. Ticket NN is GitHub issue NN+1 in `Bernaljp/wayline` for tickets 01 to 53, and a later ticket names its issue in the Issue column; tickets 54 to 57 were added on 2026-09-13 from the Fable fallback map and graded the same way. Ticket 58, a design pass over the dashboard, was added on 2026-09-16 from the owner's verdict in the M1 demo and graded the same way. Ticket 59, worker slots, was added on 2026-09-17 from the review of ticket 38 and graded the same way. 54 was cut as opus high and regraded fable xhigh the same day, because the hold it builds has to replay. Tickets 60 to 64 were added on 2026-09-17 from the finer tiers map (wayline #129), and the same day every open ticket was regraded under the cap (spec, Implementation Decision 16): see "Regraded under the cap" below. Ticket 65, which moves the roles on Fable to Opus 5.5, was added on 2026-09-27 from research note 04 and graded the same way, and 53 was regraded to `opus high` that day: see "Regraded for Opus 5.5" below. Tickets 66 to 70, the follow-ups after v1.0.0, were added the same day from the M7 and docs-site live runs and research note 04, and graded the same way: see "Follow-ups after v1.0.0" below. Tickets 71 to 123, milestone M8 (the living paper map, wayline #173), were added on 2026-10-18 and graded the same way: see "Milestone M8 (2026-10-18)" below. Tickets 142 to 151, from the external audit of 2026-12-21 (`.scratch/wayline/audit-2026-12.md`), were added that day and graded the same way: see "Follow-ups from the audit (2026-12-21)" below; tickets 125 to 141, the follow-ups after M8, carry their grade on their issues alone. Each issue also carries a `model:` label with its grade.
 
 | Difficulty | Model | Effort | Tickets | Label |
 |---|---|---|---|---|
@@ -63,6 +63,17 @@ Graded under the cap with Opus 5.5 as the top build model, as the follow-ups wer
 - `opus low` also takes 124, the user guide added on 2026-10-18: pages written from the finished code and the changelog, with no design of their own.
 - `sonnet medium` takes 94, which reuses the consultant's L2 chunking for one document.
 - The two live demos, 122 and 123, take `opus high`, as every demo since 15 has.
+
+## Follow-ups from the audit (2026-12-21)
+
+| Grade | Open tickets | Label |
+|---|---|---|
+| sonnet medium | 142, 143, 144, 147, 148, 149, 150 | `model:sonnet-medium` |
+| opus high | 145, 146, 151 | `model:opus-high` |
+
+- `opus high` takes 145, which replaces every git call and lets the tick end a live conductor; 146, whose crash and count replay must read the same way; and 151, a security boundary in the server and in the chat's verbs.
+- `sonnet medium` takes the other seven, whose tickets name the lines to change and the behavior to end with.
+- 145 waits for 142, 146 for 145, 149 for 148, and 150 for 149. 144 shares `tick.py` and `conductor.py` with 142, 145, and 146 without an edge: stack its pull request with theirs.
 
 ## How the grade was chosen
 
@@ -237,6 +248,16 @@ On 2026-10-18 every ticket before 71 is closed and v1.0.1 is tagged; this schedu
 | 122 M8 live demo: the toy overnight | #269 | 13 | 3 | opus | high | A live overnight run across every module, where diagnosing what broke is the work. |
 | 123 M8 live demo: PINF restarted from its own materials, and v1.1.0 | #270 | 14 | 3 | opus | high | A live sitting with the owner on a real start midway, then the release. |
 | 124 The harness's user guide | #282 | 12 | 2 | opus | low | Pages written from the finished code and the changelog, with a test that keeps every quoted verb real. |
+| 142 The unit install refuses a temporary home | #370 | 1 | 2 | sonnet | medium | One guard before the units are written, one more unit file, and one line of the tick's unit. |
+| 143 Harness launches disable auto memory | #371 | 1 | 2 | sonnet | medium | One launch variable set where the others are, and a test that reads a child's environment. |
+| 144 Unknown usage is not normal | #372 | 1 | 2 | sonnet | medium | A count of blind ticks and a cap over two journal events; the care is that a blind run still ends. |
+| 145 One git wrapper with a timeout | #373 | 2 | 3 | opus | high | Every git call in the package moves to one helper, and the tick ends a conductor that holds the ledger lock. |
+| 146 A crashed run is recorded and does not loop | #374 | 3 | 3 | opus | high | A new end of a run that replay, the gates, and the relaunch rule must all read as a run cut off. |
+| 147 A role's protocol names only verbs its allowlist permits | #375 | 1 | 2 | sonnet | medium | Three allow rules, one removed, and a test over every role's protocol. |
+| 148 The graph draws at a readable size | #376 | 1 | 2 | sonnet | medium | An explicit width, two data attributes, and a neutral fill. |
+| 149 The header says what the run is doing | #377 | 2 | 2 | sonnet | medium | A header over state the server already has, and one toggle for two buttons. |
+| 150 A failed ticket says why, and tickets have addresses | #378 | 3 | 2 | sonnet | medium | One field added to a view, and two routes in the pattern of the reading view's. |
+| 151 The dashboard checks Host, and four chat verbs need a card | #379 | 1 | 3 | opus | high | A Host check on every GET and four verbs moved from the chat to its cards; a security boundary. |
 
 ## Working the window
 
@@ -255,4 +276,4 @@ gh api "repos/Bernaljp/wayline/issues?state=open&labels=ready-for-agent&per_page
         | "#\(.number) \(.title)  [\([.labels[].name | select(startswith("model:")) | sub("model:"; "")] | join(","))]"'
 ```
 
-After milestone M8 was cut on 2026-10-18 it prints the nine tickets of its first wave: 71 to 79.
+After milestone M8 was cut on 2026-10-18 it prints the nine tickets of its first wave: 71 to 79. After the audit's follow-ups were cut on 2026-12-21 it prints 123 and the six of them with no blocker: 142, 143, 144, 147, 148, and 151.
