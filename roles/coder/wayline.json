@@ -10,10 +10,11 @@
   "output_schema": "result",
   "allowed_tools": [
     "Read", "Edit", "Write", "Glob", "Grep", "Agent",
-    "Bash(python *)", "Bash(python3 *)", "Bash(pytest*)", "Bash(ruff *)",
+    "Bash(python *)", "Bash(python3 *)", "Bash(pytest*)",
     "Bash(git add *)", "Bash(git commit *)", "Bash(git status*)", "Bash(git diff*)", "Bash(git log*)",
     "Bash(ls *)", "Bash(cat *)",
-    "Bash(wayline accept*)", "Bash(wayline consult *)", "Bash(wayline scout *)"
+    "Bash(wayline accept*)", "Bash(wayline consult *)", "Bash(wayline scout *)",
+    "Bash(wayline tools run *)", "Bash(wayline tools package *)"
   ],
   "disallowed_tools": [
     "WebFetch", "WebSearch", "NotebookEdit",
