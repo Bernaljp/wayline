@@ -37,7 +37,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from wayline import HARNESS_ROOT, pacing, sections
+from wayline import HARNESS_ROOT, git_command, pacing, sections
 from wayline.ledger import ledger_for
 from wayline.tools import ToolsError, Tools, failure_line, run_recorded, run_tool
 
@@ -60,7 +60,6 @@ MATLAB_TOOL = "tree-sitter-matlab"
 MATLAB_PARSER = HARNESS_ROOT / "converters" / "matlab_parse.py"
 TABLES = HARNESS_ROOT / "methods"
 CODE_RULE_FILE = "methods.json"  # beside a ticket attempt's session: the filled parameters and not_methods for its verdict
-GIT_TIMEOUT_S = 120
 PROBE_TIMEOUT_S = 300
 
 PLUMBING_PREFIXES = ("load_", "save_", "read_", "write_", "plot_", "print_", "parse_", "test_")
@@ -205,9 +204,8 @@ def plumbing(path, name):
 
 
 def _git(run, cwd, *args):
-    done = run(["git", "-C", str(cwd), *args], timeout=GIT_TIMEOUT_S)
-    if done.returncode != 0:
-        raise MethodsError("git %s: %s" % (" ".join(args), failure_line(done)))
+    done = git_command.run(cwd, *args, text=False, runner=None if run is run_tool else run,
+                           fail=lambda done: MethodsError("git %s: %s" % (" ".join(args), failure_line(done))))
     return done.stdout.decode("utf-8", errors="replace")
 
 

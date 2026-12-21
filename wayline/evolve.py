@@ -37,7 +37,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from wayline import HARNESS_ROOT, fixtures, pacing, project as projects, registry, worker
+from wayline import HARNESS_ROOT, fixtures, git_command, pacing, project as projects, registry, worker
 from wayline.cli import parse_args
 from wayline.jsonschema import ValidationError, check, load_schema
 from wayline.ledger import K_PREVIOUS, K_TAG, PINNED, TAGGED, Ledger, conductor_holder
@@ -78,12 +78,10 @@ class EvolveError(ValueError):
 # --- git ---------------------------------------------------------------------------------------------
 
 
-def _git(root, *args, ok=0):
-    """`git -C root args`; raises unless it exits `ok` (None accepts any exit)."""
-    done = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True)
-    if ok is not None and done.returncode != ok:
-        raise EvolveError("git %s failed in %s: %s" % (" ".join(args), root, (done.stderr or done.stdout).strip()))
-    return done
+def _git(root, *args, ok=(0,)):
+    """`git -C root args`; raises unless its exit code is in `ok` (None accepts any exit)."""
+    return git_command.run(root, *args, ok=ok, fail=lambda done: EvolveError(
+        "git %s failed in %s: %s" % (" ".join(args), root, git_command.said(done))))
 
 
 def _identity(root):

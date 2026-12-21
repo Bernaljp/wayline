@@ -14,7 +14,7 @@
     "event": {
       "type": "string",
       "enum": [
-        "run_started", "run_ended", "phase", "pacing", "paused", "unpaused",
+        "run_started", "run_ended", "conductor_ended", "phase", "pacing", "paused", "unpaused",
         "ticket_created", "assigned", "ticket_launched", "ticket_session", "ticket_result", "ticket_resumed",
         "acceptance", "integrated", "ticket_done", "ticket_accepted", "ticket_failed", "ticket_blocked",
         "ticket_needs_human", "ticket_cancelled", "ticket_rerun", "difficulty_raised",

@@ -45,7 +45,7 @@ from pathlib import Path
 from typing import Optional
 from urllib.parse import unquote, urlsplit
 
-from wayline import fetch
+from wayline import fetch, git_command
 from wayline.cli import parse_args
 from wayline.code_dossier import python_inventory
 from wayline.jsonschema import ValidationError
@@ -871,8 +871,7 @@ def _project_of(explicit):
     named = os.environ.get("WAYLINE_PROJECT")
     if named and is_project(named):
         return Path(named).resolve()
-    common = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
-                            capture_output=True, text=True, check=False)
+    common = git_command.run(Path.cwd(), "rev-parse", "--path-format=absolute", "--git-common-dir")
     if common.returncode == 0 and common.stdout.strip():
         candidate = Path(common.stdout.strip()).parent
         if is_project(candidate):
