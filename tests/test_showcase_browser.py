@@ -141,6 +141,19 @@ class ShowcaseBrowserTest(unittest.TestCase):
                 self.assertLessEqual(self.page.evaluate("document.documentElement.scrollWidth"), 390)
                 self.shoot("phone-%s" % view)
 
+    def test_a_ticket_and_a_log_open_at_their_addresses_and_an_unknown_id_says_so(self):
+        """Ticket 150: `#/toy/ticket/<id>` and `#/toy/log/session/<id>` on a fresh load, answered over the snapshot."""
+        self.page.screen(1400, 900)
+        self.open("ticket/3")
+        self.page.wait_for("document.querySelector('#ticket-body dl.fields') && !document.getElementById('ticket').hidden")
+        self.assertIn("3", self.page.evaluate("document.querySelector('#ticket-body dl.fields').innerText"))
+        self.open("ticket/9999")
+        self.page.wait_for("document.querySelector('#ticket-body a[href$=\"/run\"]')")
+        self.open("log/session/3/1")
+        self.page.wait_for("!document.getElementById('logs').hidden && document.getElementById('logs-tail').textContent.length > 0")
+        self.shoot("ticket-pages")
+        self.assertEqual(self.page.evaluate("window.showcaseMisses"), [])
+
     def test_the_reading_view_draws_the_toys_paper_light_and_dark_at_a_desk_and_on_a_phone(self):
         """Ticket 141: the toy's main text as prose with its tints, then a sentence's panel, in both themes and widths."""
         # A result sentence on one line: the click lands on the middle of its box, which for a sentence wrapped over two

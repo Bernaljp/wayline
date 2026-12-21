@@ -1033,7 +1033,7 @@ function renderBoard() {
         // pointer move would have a screen reader read out every card it touches.
         el('span', { class: 'card-rel' }),
       ]);
-      card.addEventListener('click', () => openTicket(String(ticket.id)));
+      card.addEventListener('click', () => visit(ticketRoute(state.project, String(ticket.id))));
       return card;
     });
     return el('div', { class: 'column', 'data-column': name }, [
@@ -1125,7 +1125,7 @@ document.getElementById('graph-body').addEventListener('click', (event) => {
   const link = event.target.closest('a[href^="#ticket/"]');
   if (!link) return;
   event.preventDefault();
-  openTicket(ticketIdOf(link));
+  visit(ticketRoute(state.project, ticketIdOf(link)));
 });
 
 // --- the ticket page ------------------------------------------------------------------------------
@@ -1147,7 +1147,30 @@ async function openTicket(id) {
       renderTicket(view);
     }
   } catch (failure) {
-    if (state.ticket === id) replace(body, [errorState(failure)]);
+    if (state.ticket === id) {
+      delete body.dataset.ticket;
+      replace(body, [errorState(failure), boardLink()]);
+    }
+  }
+}
+
+// What a page says when its id names nothing: the words, and the way back to the board.
+function boardLink() {
+  return el('p', {}, [el('a', { href: routeTo(state.project, 'run'), text: 'back to the board' })]);
+}
+
+// Opening a ticket or a log is a visit to its address: a new entry of the history, which Back leaves again, and a
+// `history.state` that marks the entry as this page's own so the "back" buttons may step over it.
+function visit(hash) {
+  history.pushState({ wayline: true }, '', hash);
+  route();
+}
+
+function stepBack(fallback) {
+  if (history.state && history.state.wayline) history.back();
+  else {
+    history.replaceState(null, '', fallback);
+    route();
   }
 }
 
@@ -1159,6 +1182,7 @@ function needsHumanLine(entry) {
 function renderTicket(view) {
   const f = view.fields || {};
   const parts = [
+    ...(view.last_failure && view.last_failure.current ? [failureBlock(view.last_failure, true)] : []),
     fields([
       ['id', f.id],
       ['title', f.title],
@@ -1179,7 +1203,8 @@ function renderTicket(view) {
     subhead('context pack', (view.context_pack || []).length),
     listOrNone(view.context_pack, (path) => el('li', { text: path }), 'no file was packed for this ticket'),
     subhead('latest result'),
-    view.result ? resultFields(view.result) : emptyState('no attempt has returned a result yet'),
+    view.result ? resultInWords(view.result) : emptyState('no attempt has returned a result yet'),
+    ...(view.last_failure && !view.last_failure.current ? [subhead('an earlier failure'), failureBlock(view.last_failure, false)] : []),
     subhead('findings', (view.findings || []).length),
     listOrNone(view.findings, (finding) => el('li', { text: finding.text }), 'no finding is recorded against this ticket'),
     subhead('session logs', (view.sessions || []).length),
@@ -1209,9 +1234,52 @@ function renderTicketDecision() {
   replace(slot, decision ? [el('hr', { class: 'rule' }), subhead('decision'), decisionCard(decision, project)] : []);
 }
 
-// `short` cuts a result's value to what the row holds; the whole of it stays in the field's title.
-function resultFields(result) {
-  return fields(Object.entries(result).map(([key, value]) => [key, short(value), value]));
+// The worker's own words from its latest result: what it summed up, what it said blocks it, and the files it wrote.
+// Never the result's keys one to a row (ticket 150).
+function resultInWords(result) {
+  const parts = [];
+  if (result.summary) parts.push(el('p', { class: 'result-summary', text: String(result.summary) }));
+  if (result.blocked_on) parts.push(el('p', { class: 'result-blocked', text: `It is blocked on: ${result.blocked_on}` }));
+  const written = Array.isArray(result.outputs_written) ? result.outputs_written : [];
+  if (written.length) {
+    parts.push(el('p', { class: 'note', text: `It wrote ${written.length === 1 ? 'this file' : `these ${written.length} files`}:` }));
+    parts.push(el('ul', { class: 'result-files' }, written.map((path) => el('li', { text: String(path) }))));
+  } else {
+    parts.push(el('p', { class: 'note', text: 'It wrote no file.' }));
+  }
+  if (!result.summary && !result.blocked_on && !parts.length) parts.push(emptyState('the worker returned no summary'));
+  return el('div', { class: 'result-words' }, parts);
+}
+
+// What the escalation does after a failure, in the owner's words.
+const NEXT_STEPS = {
+  resume: 'the worker is resumed in its session with this failure',
+  tier_up: 'a fresh attempt goes one rung up the ladder',
+  split: 'the planner is asked to split the ticket',
+  redo: 'a fresh attempt on the same rung, handed what the verdict found',
+  needs_human: 'the ticket waits for you',
+  none: 'no further step: the ticket stays failed',
+};
+
+// Why the ticket's attempt failed: the reason, what happens next, and the command whose check failed with the end of
+// its output. The output is text a worker or a tool wrote, so it is set as text and never as markup.
+function failureBlock(failure, current) {
+  const parts = [
+    el('p', { class: 'failure-reason', text: failure.reason || 'the failure was journaled without a reason' }),
+    el('p', { class: 'note', text: `Attempt ${failure.attempt}. Next: ${NEXT_STEPS[failure.next] || failure.next || 'nothing was journaled'}.` }),
+  ];
+  if (failure.command) {
+    parts.push(el('p', { class: 'note' }, [
+      document.createTextNode('This command failed with exit code '),
+      document.createTextNode(String(failure.command.exit_code)),
+      document.createTextNode(':'),
+    ]));
+    parts.push(el('pre', { class: 'failure-command', text: `$ ${failure.command.cmd}` }));
+    if (failure.command.tail) parts.push(el('pre', { class: 'failure-output', text: failure.command.tail }));
+  }
+  return el('section', { class: `failure${current ? ' current' : ''}`, 'aria-label': current ? 'why it failed' : 'an earlier failure' }, [
+    ...(current ? [subhead('why it failed')] : []), ...parts,
+  ]);
 }
 
 function listOrNone(items, render, empty, className) {
@@ -1221,7 +1289,7 @@ function listOrNone(items, render, empty, className) {
 function logList(entries, kind, label, empty) {
   return listOrNone(entries, (entry) => {
     const button = el('button', { type: 'button', class: 'action', text: label(entry) });
-    button.addEventListener('click', () => openLog(kind, entry.id));
+    button.addEventListener('click', () => visit(logRoute(state.project, kind, entry.id)));
     return el('li', {}, [button]);
   }, empty);
 }
@@ -1242,12 +1310,16 @@ function stopLog() {
   state.log = null;
 }
 
-function openLog(kind, id) {
+function openLog(kind, id, ticket) {
   if (!state.project) return;
   document.getElementById('graph').hidden = true;
   document.getElementById('ticket').hidden = true;
   document.getElementById('logs').hidden = false;
   buildIndex();
+  if (ticket !== undefined) state.ticket = ticket;
+  const missing = document.getElementById('logs-missing');
+  if (missing) missing.remove();
+  stopLog();
   state.log = { kind, id, since: null, written: false };
   document.getElementById('logs-tail').textContent = '';
   noteText('logs-note', `${logName(kind, id)}: reading`);
@@ -1265,7 +1337,16 @@ async function pollLog() {
   try {
     tail = await get(path, `log:${current.kind}:${current.id}`);
   } catch (failure) {
-    noteText('logs-note', String(failure.message || failure), true);
+    if (current !== state.log) return;
+    // An id that names no log: said, with the way back to the board, and no longer polled.
+    const pre = document.getElementById('logs-tail');
+    pre.textContent = '';
+    pre.append(`${logName(current.kind, current.id)}: ${String(failure.message || failure)}`);
+    noteText('logs-note', `no such log: ${logName(current.kind, current.id)}`, true);
+    const missing = boardLink();
+    missing.id = 'logs-missing';
+    pre.after(missing);
+    stopLog();
     return;
   }
   if (!tail || current !== state.log) return;
@@ -1287,8 +1368,11 @@ async function pollLog() {
   noteText('logs-note', `${logName(current.kind, current.id)}: ${tail.exists ? `${tail.size} bytes` : 'nothing written yet'}`);
 }
 
-document.getElementById('ticket-back').addEventListener('click', showGraph);
-document.getElementById('logs-back').addEventListener('click', () => (state.ticket ? openTicket(state.ticket) : showGraph()));
+document.getElementById('ticket-back').addEventListener('click', () => stepBack(routeTo(state.project, 'run')));
+document.getElementById('logs-back').addEventListener('click', () => {
+  if (!state.project || (state.log && state.log.kind === 'tick')) return showGraph();
+  stepBack(state.ticket ? ticketRoute(state.project, state.ticket) : routeTo(state.project, 'run'));
+});
 document.getElementById('tick-log-button').addEventListener('click', () => openLog('tick', 'tick'));
 
 // --- the outputs index (ticket 42) ---------------------------------------------------------------
@@ -2213,6 +2297,15 @@ function routeTo(project, viewOrItem) {
   return `#/${encodeURIComponent(project)}/${encodeURIComponent(viewOrItem)}`;
 }
 
+// A ticket's page and a log's: `#/<project>/ticket/<id>` and `#/<project>/log/<kind>/<id>`, a session's id keeping its slashes.
+function ticketRoute(project, id) {
+  return `#/${encodeURIComponent(project)}/ticket/${encodeURIComponent(id)}`;
+}
+
+function logRoute(project, kind, id) {
+  return `#/${encodeURIComponent(project)}/log/${encodeURIComponent(kind)}/${String(id).split('/').map(encodeURIComponent).join('/')}`;
+}
+
 function parseRoute(hash) {
   const raw = (hash || '').replace(/^#/, '');
   if (!raw.startsWith('/')) return null;
@@ -2226,6 +2319,8 @@ function parseRoute(hash) {
   const [project, rest] = parts;
   if (rest === undefined) return { project, view: 'research' };
   if (rest === 'paper' && parts[2] === 'read') return { project, view: 'reading' }; // the paper's reading view (ticket 141)
+  if (rest === 'ticket' && parts[2] !== undefined) return { project, ticket: parts[2] };
+  if (rest === 'log' && parts[3] !== undefined) return { project, log: { kind: parts[2], id: parts.slice(3).join('/') } };
   if (VIEW_NAMES.includes(rest)) return { project, view: rest };
   if (BATCH_ID.test(rest)) return { project, view: 'marks', batch: rest }; // a batch opens Marks at it, not the viewer
   return { project, item: rest };
@@ -2276,10 +2371,24 @@ function route(event) {
     say('this project has no documents, so it has no Inherited view: hand one over in a conversation or the intake', true);
     return;
   }
+  if (target.ticket !== undefined || target.log) {
+    closeItem();
+    showView('run');
+    if (target.log) {
+      // A session's log is its ticket's: the id opens with the ticket's number, which the log's Back returns to.
+      const owner = target.log.kind === 'session' ? target.log.id.split('/')[0] : null;
+      openLog(target.log.kind, target.log.id, owner && /^\d+$/.test(owner) ? owner : null);
+    } else {
+      openTicket(target.ticket);
+    }
+    return;
+  }
   if (target.view) {
     closeItem();
     if (target.batch) marks.focus = target.batch;
     showView(target.view);
+    // Back from a ticket or a log to Run: the board or the graph as it was left.
+    if (target.view === 'run') showGraph();
     return;
   }
   openItem(target.project, target.item, landed);

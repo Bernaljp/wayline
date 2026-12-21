@@ -559,6 +559,48 @@ class TicketEndpointTest(DashboardTestCase):
         self.assertEqual((view["needs_human"]["reason"], view["needs_human"]["note"]),
                          ("top_rung", "at the ladder's top rung"))
 
+    def test_a_ticket_that_never_failed_has_no_last_failure(self):
+        self.assertIsNone(self.api("/tickets/2").json["last_failure"])
+        self.assertIsNone(self.api("/tickets/1").json["last_failure"])
+
+    def test_a_failure_by_acceptance_carries_the_command_its_exit_code_and_the_end_of_its_output(self):
+        """Ticket 150: the reason, the next step, and the first failed command of the acceptance the failure followed."""
+        self.append("acceptance", {"ticket": 8, "attempt": 2, "where": "worktree", "pass": False, "results": [
+            {"cmd": "test -f ok.txt", "exit_code": 0, "tail": ""},
+            {"cmd": "python check.py", "exit_code": 3, "tail": "Traceback\nAssertionError: 41 != 42\n"}]}, ticket=8)
+        self.append("ticket_failed", {"ticket": 8, "attempt": 2, "reason": "the machine acceptance failed in the worktree",
+                                      "next": "resume"}, ticket=8)
+        failure = self.api("/tickets/8").json["last_failure"]
+        self.assertEqual((failure["attempt"], failure["reason"], failure["next"]),
+                         (2, "the machine acceptance failed in the worktree", "resume"))
+        self.assertEqual(failure["command"], {"cmd": "python check.py", "exit_code": 3,
+                                              "tail": "Traceback\nAssertionError: 41 != 42\n"})
+
+    def test_a_failure_by_a_verdict_or_by_its_worker_names_no_command_even_after_an_older_acceptance_failure(self):
+        self.append("acceptance", {"ticket": 8, "attempt": 1, "where": "worktree", "pass": False, "results": [
+            {"cmd": "make", "exit_code": 2, "tail": "boom"}]}, ticket=8)
+        self.append("ticket_failed", {"ticket": 8, "attempt": 1, "reason": "the machine acceptance failed in the worktree",
+                                      "next": "resume"}, ticket=8)
+        self.append("ticket_failed", {"ticket": 8, "attempt": 1, "reason": "the worker reported a failure: no data",
+                                      "next": "tier_up"}, ticket=8)
+        failure = self.api("/tickets/8").json["last_failure"]
+        self.assertEqual((failure["reason"], failure["next"], failure["command"]),
+                         ("the worker reported a failure: no data", "tier_up", None))
+        self.append("ticket_failed", {"ticket": 8, "attempt": 1, "reason": "the Type-B verdict rejected the result",
+                                      "next": "split"}, ticket=8)
+        failure = self.api("/tickets/8").json["last_failure"]
+        self.assertEqual((failure["reason"], failure["next"], failure["command"]),
+                         ("the Type-B verdict rejected the result", "split", None))
+
+    def test_the_failure_is_current_while_its_attempt_is_the_latest_and_the_ticket_still_failed(self):
+        self.append("ticket_failed", {"ticket": 8, "attempt": 1, "reason": "no", "next": "tier_up"}, ticket=8)
+        self.assertTrue(self.api("/tickets/8").json["last_failure"]["current"])
+        self.append("ticket_launched", {"ticket": 8, "attempt": 2, "role": "analyst", "model": "opus", "effort": "high",
+                                        "skills": [], "worktree": ".worktrees/8", "pid": 1, "context_chars": 1,
+                                        "prompt_sha256": "a" * 64, "difficulty": 3}, ticket=8)
+        self.assertFalse(self.api("/tickets/8").json["last_failure"]["current"])
+        self.assertFalse(self.api("/tickets/2").json["last_failure"] is not None and self.api("/tickets/2").json["last_failure"]["current"])
+
     def test_a_running_tickets_jobs_are_named(self):
         view = self.api("/tickets/3").json
         self.assertEqual([entry["id"] for entry in view["sessions"]], ["3/1"])

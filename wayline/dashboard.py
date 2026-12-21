@@ -79,7 +79,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
 from wayline import HARNESS_ROOT, RESEARCH_VERSION, TAG, dag, dashboard_views, decisions, replay
-from wayline.ledger import TICKET_LAUNCHED, TICKET_NEEDS_HUMAN, TICKET_RESULT, Ledger, atomic_write, conductor_holder, now_ts
+from wayline.ledger import ACCEPTANCE, TICKET_FAILED, TICKET_LAUNCHED, TICKET_NEEDS_HUMAN, TICKET_RESULT, Ledger, atomic_write, conductor_holder, now_ts
 from wayline.project import (
     FINDINGS, HARNESS_JSON, NEEDS_HUMAN_NOTES, RESEARCH, ProjectError, active_path, answer, control, home, is_project, policy_for, rung_label,
     read_active, read_harness, read_jobs, read_projects, set_autonomy, set_ladder_changes, set_model_fallback, set_pacing, set_plotting,
@@ -658,6 +658,7 @@ def ticket_view(project, ticket_id):
         "sessions": _session_logs(project, ticket_id, _launch_labels(project, ticket_id)),
         "jobs": _job_logs(project, ticket_id),
         "needs_human": _needs_human(project, ticket_id, fields),
+        "last_failure": _last_failure(project, ticket_id, fields),
     }
 
 
@@ -683,6 +684,45 @@ def _needs_human(project, ticket_id, fields):
         return None
     return {"question": payload.get("question"), "reason": payload.get("reason"),
             "note": NEEDS_HUMAN_NOTES.get(payload.get("reason"))}
+
+
+def _last_failure(project, ticket_id, fields):
+    """Why the ticket's last failed attempt failed, or None for a ticket that never failed (ticket 150).
+
+    `attempt`, `reason`, and `next` are the last `ticket_failed`'s. `command` is the first failed command of the
+    `acceptance` event that same attempt's failure followed (`cmd`, `exit_code`, and the end of its output as `tail`),
+    and None for a failure by a verdict or by the worker, which no acceptance check ended. `current` is true while
+    that attempt is the ticket's latest and the ticket still waits as failed or on a person; a failure the ticket
+    went on from is history.
+    """
+    try:
+        events, _ = Ledger(project).read_events()
+    except (OSError, ValueError):
+        return None
+    failed = None  # the index of the last `ticket_failed`
+    previous = None  # the index of the `ticket_failed` before it
+    latest_attempt = 0
+    for index, event in enumerate(events):
+        body = event.get("payload") or {}
+        if body.get("ticket") != ticket_id:
+            continue
+        if event.get("event") == TICKET_FAILED:
+            previous, failed = failed, index
+        if event.get("event") in (TICKET_FAILED, TICKET_LAUNCHED) and isinstance(body.get("attempt"), int):
+            latest_attempt = max(latest_attempt, body["attempt"])
+    if failed is None:
+        return None
+    body = events[failed].get("payload") or {}
+    command = None
+    for event in reversed(events[(-1 if previous is None else previous) + 1:failed]):
+        found = event.get("payload") or {}
+        if event.get("event") == ACCEPTANCE and found.get("ticket") == ticket_id and found.get("attempt") == body.get("attempt"):
+            if not found.get("pass"):
+                command = next(({"cmd": result.get("cmd"), "exit_code": result.get("exit_code"), "tail": result.get("tail") or ""}
+                                for result in found.get("results") or () if result.get("exit_code") != 0), None)
+            break
+    return {"attempt": body.get("attempt"), "reason": body.get("reason"), "next": body.get("next"), "command": command,
+            "current": fields.get("status") in ("failed", "needs_human") and body.get("attempt") == latest_attempt}
 
 
 def _ticket_path(project, ticket_id):
