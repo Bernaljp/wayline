@@ -14,7 +14,8 @@ tick itself, `wayline tick`, which relaunches the conductor through `launch_deta
   renders `REPORT.md` offline when the journal moved, and sends the notifications the owner is owed;
   then it journals an answer written into a decision ticket's file, and relaunches the conductor when
   work remains and the window is open, or when a decision ticket was answered since a conductor last
-  ran. `tick()` takes a `Machine`, whose clock, conductor, notifier, and relaunch the tests replace;
+  ran. A run that died `DEATHS` times in a row with no progress between is relaunched no more until the owner
+  answers the ask it opens (`ask_about_deaths`; ticket 146). `tick()` takes a `Machine`, whose clock, conductor, notifier, and relaunch the tests replace;
   `/usage` and `claude auth status` go through the launcher seam.
 
 - **The user units.** `init` writes `wayline-tick.service`, `wayline-tick.timer`, and
@@ -57,8 +58,8 @@ from typing import Callable, Optional
 
 from wayline import HARNESS_ROOT, pacing, replay
 from wayline.ledger import (
-    CONDUCTOR_ENDED, CONTROL, DECISION, DECISION_OPENED, NOTIFIED, PACING, PAUSED, REPORT_RENDERED, RUN_ENDED, RUN_STARTED, TICKET_CREATED,
-    TICKET_NEEDS_HUMAN, UNPAUSED, Ledger, atomic_write, conductor_holder,
+    CONDUCTOR_ENDED, CONTROL, DECISION, DECISION_OPENED, NOTIFIED, PACING, PAUSED, REPORT_RENDERED, RUN_ENDED, RUN_RETURNED, RUN_STARTED,
+    TICKET_CREATED, TICKET_NEEDS_HUMAN, UNPAUSED, WAVE, Ledger, atomic_write, conductor_holder, ends_run,
     holds_heartbeat, read_heartbeat,
 )
 from wayline.project import (
@@ -79,6 +80,7 @@ __all__ = [
     "check_login", "usage_reading", "login_paused", "LoginState", "open_login_ticket", "read_credentials", "login_expiry", "credentials_path", "read_usage", "count_blind_tick", "go_blind", "poll_jobs", "due_checks",
     "render_report", "report_due", "due_notifications", "send_due_notifications", "notify_refused", "journal_answers",
     "HungConductor", "end_hung_conductor", "end_conductor", "owed_verdicts", "work_remaining", "window_closed", "fable_spent", "answered_since", "ended_for_good", "relaunch_decision", "relaunch",
+    "DEATHS", "DEATHS_ORIGIN", "deaths_in_a_row", "ask_about_deaths",
 ]
 
 TICK_SERVICE = "wayline-tick.service"
@@ -639,6 +641,10 @@ REFRESH_EXPIRY, ACCESS_EXPIRY = "refreshTokenExpiresAt", "expiresAt"
 
 # The notification decision 7 calls "goal reached": the `run_ended` whose reason is `goal_reached`.
 GOAL_REACHED = "goal_reached"
+# How many deaths of the run in a row, with no progressing wave between them, the tick relaunches nothing after, and the
+# origin of the decision ticket it then opens, which names the first of them, so one row of deaths asks once (ticket 146).
+DEATHS = 3
+DEATHS_ORIGIN = "tick: the run keeps dying"
 # The notification the tick sends when it wanted to relaunch the conductor and could not, once until a run starts or ends.
 RELAUNCH_REFUSED = "relaunch_refused"
 
@@ -707,8 +713,8 @@ def tick(project=None, machine=None, harness_root=None, out=None):
 
     In order: a hung conductor ended; the login; `/usage`; the heartbeat, stopping while a conductor holds the project and has
     waved within `policy.heartbeat_stale_s`; then, whatever the window says, the jobs, the checks that are
-    due, `REPORT.md`, and the notifications; last, an answer written into a decision ticket's file, and
-    the relaunch. A step that fails is said and kept in `problems`, and the steps after it still run,
+    due, `REPORT.md`, and the notifications; last, an answer written into a decision ticket's file, the ask
+    about a run that keeps dying, and the relaunch. A step that fails is said and kept in `problems`, and the steps after it still run,
     because a report that cannot render must not keep the conductor from its relaunch. A lapsed login
     polls the jobs and ends the tick: everything after that needs the subscription, or a conductor that
     could not run on it. The lock is `tick_command`'s.
@@ -820,6 +826,7 @@ def tick(project=None, machine=None, harness_root=None, out=None):
         ledger.append_event(UNPAUSED, {})
         say("  login: the login works again (/usage read the windows); unpaused the run")
     result.answers = sorted(step("answers", lambda: journal_answers(project, ledger, say)) or {})
+    step("deaths", lambda: ask_about_deaths(project, ledger, machine.notify, say))
     decided = step("relaunch", lambda: relaunch_decision(project, ledger, policy, result.pacing, now))
     if decided is None:
         return end(NOT_RELAUNCHED, "not relaunched: whether to relaunch could not be decided")
@@ -920,12 +927,15 @@ def end_conductor(project, record, grace=None):
 
 
 def run_live(events):
-    """Whether a run is live: a `run_started` the journal has not yet followed with a `run_ended`."""
+    """Whether a run is live: a `run_started` the journal has not yet followed with an end the run reached.
+
+    A run that was killed or crashed is live in this sense: the tick relaunches it, and it goes on (`ledger.ends_run`).
+    """
     live = False
     for event in events:
         if event.get("event") == RUN_STARTED:
             live = True
-        elif event.get("event") == RUN_ENDED:
+        elif ends_run(event):
             live = False
     return live
 
@@ -1392,7 +1402,8 @@ def due_notifications(name, events, graph, view, titles, now):
 
     The events are `decision_opened`, `ticket_needs_human`, a `paused` of the run, and the last
     `run_ended` (`goal_reached` when that was its reason); the login's expiry is its ticket's
-    `decision_opened`. A `notified` for the same event and ticket after it is the notifier's claim, final
+    `decision_opened`. A crash is no end and sends none: the run is relaunched, or its ask is the notice (ticket
+    146). A `notified` for the same event and ticket after it is the notifier's claim, final
     even when no channel delivered, so a failing channel costs one message and not one every tick (ticket
     13). What no longer stands is not sent late: a decision answered since, even before a conductor closed
     it, a ticket that no longer needs a human, a pause that has ended, a run started again. The hold on
@@ -1413,7 +1424,7 @@ def due_notifications(name, events, graph, view, titles, now):
             latest[(PAUSED, None)] = (index, payload)
         elif kind == RUN_STARTED:
             started = index
-        elif kind == RUN_ENDED:
+        elif ends_run(event):
             ended = (index, payload)
     if ended is not None and (started is None or started < ended[0]):
         latest[(GOAL_REACHED if ended[1].get("reason") == GOAL_REACHED else RUN_ENDED, None)] = ended
@@ -1459,7 +1470,7 @@ def notify_refused(project, ledger, machine, reason, failure, say):
     from wayline import notify
     if notify.held_back(project, RELAUNCH_REFUSED, None, events):
         return []
-    boundary = max((index for index, event in enumerate(events) if event.get("event") in (RUN_STARTED, RUN_ENDED)), default=-1)
+    boundary = max((index for index, event in enumerate(events) if event.get("event") == RUN_STARTED or ends_run(event)), default=-1)
     if any(event.get("event") == NOTIFIED and (event.get("payload") or {}).get("event") == RELAUNCH_REFUSED
            for event in events[boundary + 1:]):
         return []
@@ -1556,19 +1567,118 @@ def answered_since(events):
     """Whether the owner answered a decision ticket since a conductor last ran.
 
     That is a `decision` naming a ticket after the last `run_ended` or `paused` (decision 7), or `run_started`
-    or `control stop`. A run killed mid-way writes no end and has taken the answers journaled before it
-    started, and an answer given after a stop is what may undo the stop. A `decision` naming no ticket (the
-    intake's goal, the grill's records) answers nothing a conductor waits on.
+    or `control stop`. A run killed mid-way writes no end, one that crashed reached none (`ledger.ends_run`), and
+    either has taken the answers journaled before it started, and an answer given after a stop is what may undo the
+    stop. A `decision` naming no ticket (the intake's goal, the grill's records) answers nothing a conductor waits on.
     """
     def boundary(event):
         payload = event.get("payload") or {}
-        return event.get("event") in (RUN_STARTED, RUN_ENDED, PAUSED) or (event.get("event") == CONTROL and payload.get("command") == "stop")
+        return event.get("event") in (RUN_STARTED, PAUSED) or ends_run(event) or (event.get("event") == CONTROL and payload.get("command") == "stop")
 
     last = max((index for index, event in enumerate(events) if boundary(event)), default=-1)
     return any(event.get("event") == DECISION
                and isinstance((event.get("payload") or {}).get("ticket", event.get("ticket")), int)
                and not isinstance((event.get("payload") or {}).get("ticket", event.get("ticket")), bool)
                for event in events[last + 1:])
+
+
+@dataclass
+class Death:
+    """One run that died: its number in the journal, when it started, how it died, and what it left to read."""
+
+    run: int
+    started: Optional[str]
+    how: str = "was killed, or its machine went down: it journaled no end"
+    traceback: Optional[str] = None
+
+
+def deaths_in_a_row(events):
+    """The deaths of the run since its last sign of health, oldest first; read while no conductor holds the project.
+
+    A death is a `run_started` whose run neither reached an end (`ledger.ends_run`) nor returned on its own
+    (`run_returned`, a run `--max-waves` stopped): it crashed, it was killed, or the tick ended its conductor. The row
+    starts again at a `wave` that progressed, at an end the run reached, and at an answer to the ask about it. A run
+    that returned is only not counted: it progressed in nothing, so it says nothing of the deaths before it.
+    """
+    row, current, runs, asks = [], None, 0, set()
+    for event in events:
+        name, payload = event.get("event"), event.get("payload") or {}
+        if name == RUN_STARTED:
+            if current is not None:
+                row.append(current)  # the run before this one died and nothing says of what
+            runs += 1
+            current = Death(runs, event.get("ts"))
+        elif ends_run(event):
+            row, current = [], None
+        elif name == RUN_RETURNED:
+            current = None
+        elif name == RUN_ENDED and current is not None:
+            from wayline.account import crash_words  # the account reads every part of the ledger
+            current.how, current.traceback = "crashed: %s" % crash_words(event), payload.get("traceback")
+        elif name == CONDUCTOR_ENDED and current is not None:
+            current.how = "hung, and the tick ended it with %s after %s s of silence" % (payload.get("signal"), payload.get("silent_s"))
+        elif name == WAVE and payload.get("progressed"):
+            row = []
+        elif name == TICKET_CREATED and str(payload.get("origin") or "").startswith(DEATHS_ORIGIN):
+            asks.add(payload.get("ticket", event.get("ticket")))
+        elif name == DECISION and payload.get("ticket", event.get("ticket")) in asks:
+            row, current = [], None
+    return row + ([current] if current is not None else [])
+
+
+def _deaths_origin(deaths):
+    return "%s, from run %d on" % (DEATHS_ORIGIN, deaths[0].run)
+
+
+def _ask_of(project, deaths):
+    """The decision ticket that asks about this row of deaths, or None."""
+    origin = _deaths_origin(deaths)
+    return next((ticket for ticket in read_tickets(project) if ticket["kind"] == DECISION_KIND and ticket.get("origin") == origin), None)
+
+
+def _died(deaths):
+    return "the run died %d times in a row with no progress between them" % len(deaths)
+
+
+def ask_about_deaths(project, ledger, notify, say):
+    """Ask the owner about a run that died `DEATHS` times in a row, once for each row; the ask's ticket id, or None.
+
+    The ticket is `human_only`, holds nothing, and carries the count and the last traceback. Until it is answered
+    `relaunch_decision` relaunches nothing. Its notice goes out under every autonomy (`notify.DEATHS_ORIGIN`).
+    """
+    events, _ = ledger.read_events()
+    deaths = deaths_in_a_row(events)
+    if len(deaths) < DEATHS or _switched_away(project, replay.replay(events)) is not None:
+        return None
+    asked = _ask_of(project, deaths)
+    if asked is not None:
+        return asked["id"]
+    from wayline.decisions import open_decision  # the decisions module imports the notifier and the grill, which no other step needs
+    left = next((death for death in reversed(deaths) if death.traceback), None)
+    evidence = ["run %d, started %s, %s" % (death.run, death.started, death.how) for death in deaths[-DEATHS:]]
+    evidence.append("the tick relaunches nothing until this ticket is answered: no work, no paper order, no owed run-end gate")
+    evidence.append("the last traceback, of run %d, is below, and the journal holds it" % left.run if left is not None else
+                    "no run left a traceback; journalctl --user -u %s holds what a detached run printed" % CONDUCTOR_UNIT)
+
+    def announcement(identifier):
+        shown = left or deaths[-1]
+        return ("%s: %s (run %d %s), and the tick relaunches it no more. Decision ticket %d (human only) says what they left; "
+                "mend the cause, then wayline answer %d \"relaunch\""
+                % (project.name, _died(deaths), shown.run, shown.how, identifier, identifier))
+
+    opened = open_decision(project, "%s: is the cause mended, so that the tick may relaunch it?" % _died(deaths).capitalize(),
+                           options=["relaunch: the cause is mended, or worth another try; the count of deaths starts again"],
+                           evidence=evidence, blocking=None, human_only=True, proposed_by="tick", origin=_deaths_origin(deaths),
+                           title="The run keeps dying", notify=notify, announcement=announcement,
+                           quoted=("The last traceback, of run %d" % left.run, left.traceback) if left is not None else None)
+    say("  %s; opened ticket %d for the owner" % (_died(deaths), opened["ticket"]))
+    return opened["ticket"]
+
+
+def _switched_away(project, view):
+    """The project this one was switched away for, or None while it is still the one to run."""
+    switched = view.switched or {}
+    return switched.get("to") if switched.get("from") == str(project) and switched.get("to") != str(project) else None
 
 
 def relaunch_decision(project, ledger, policy, reading, now):
@@ -1579,12 +1689,19 @@ def relaunch_decision(project, ledger, policy, reading, now):
     (`window_closed`). A project never run is the owner's to start; one switched away from is no longer
     the tick's; and a run that ended for one of `FINAL_ENDS`, or a stop no conductor has taken yet, is
     undone only by an answer, since a relaunched run would otherwise drop the stop unread.
+
+    Before all of these stands the run that keeps dying (ticket 146): after `DEATHS` deaths in a row nothing but the
+    owner's answer to that ask, which starts the count again, relaunches it.
     """
     events, _ = ledger.read_events()
     view = replay.replay(events)
-    switched = view.switched or {}
-    if switched.get("from") == str(project) and switched.get("to") != str(project):
-        return None, "the project was switched away from, to %s" % switched.get("to")
+    switched_to = _switched_away(project, view)
+    if switched_to is not None:
+        return None, "the project was switched away from, to %s" % switched_to
+    deaths = deaths_in_a_row(events)
+    if len(deaths) >= DEATHS:
+        ask = _ask_of(project, deaths)
+        return None, "%s, and %s" % (_died(deaths), "ticket %d asks the owner" % ask["id"] if ask else "the owner has not been asked yet")
     ordered_at = max((index for index, event in enumerate(events) if event.get("event") == "paper_order"
                       and ((event.get("payload") or {}).get("action") == "ordered"
                            or (event.get("payload") or {}).get("choice") == "more")), default=-1)

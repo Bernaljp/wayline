@@ -939,11 +939,13 @@ def waiting_view(project):
 
 def _runs(events):
     """Where the project's run stands (ticket 149): `running` since a `run_started` no `run_ended` closed, else `ended` with
-    its reason, else `not started`; the `pauses` that stand, each `{"kind", "since", "until"}` with `kind` one of `owner`
+    its reason, `crashed` with the line that names the exception when an exception ended it before it reached an end (ticket
+    146), else `not started`; the `pauses` that stand, each `{"kind", "since", "until"}` with `kind` one of `owner`
     (a `control pause` no `control resume` lifted: the replay keeps no time for it, so it is read here), `window` (a
     `paused` on a usage window, until its `resets_at`), and `login` (a `paused` with `reason: login`, until a login works);
     and `workers`, how many attempts still owe their session's result."""
-    from wayline.ledger import CONTROL, RUN_ENDED, RUN_STARTED
+    from wayline.account import crash_words
+    from wayline.ledger import CONTROL, RUN_ENDED, RUN_STARTED, ends_run
     from wayline import replay
     state = {"state": "not started", "since": None, "reason": None}
     owner = window = None
@@ -951,6 +953,9 @@ def _runs(events):
         name, payload = event.get("event"), event.get("payload") or {}
         if name == RUN_STARTED:
             state = {"state": "running", "since": event.get("ts"), "reason": None}
+        elif name == RUN_ENDED and not ends_run(event):
+            if state["state"] == "running":  # a crash after the run reached its end leaves that end standing
+                state = {"state": "crashed", "since": event.get("ts"), "reason": crash_words(event)}
         elif name == RUN_ENDED:
             state = {"state": "ended", "since": event.get("ts"), "reason": payload.get("reason")}
         elif name == CONTROL and payload.get("command") == "pause":

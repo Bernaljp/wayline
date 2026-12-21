@@ -15,8 +15,8 @@ detected, and without one the notifier stops at `notify-send`.
 
 **What the autonomy holds back** (decision 17; ticket 89). After setup, under `interactive`, every notice reaches
 the owner as it arises; under `checkpoints`, a decision ticket notifies as it opens and every other notice waits
-for the next conversation or the end notice; under `autonomous`, only the end notice of a run and the login's
-expiry notify, and, under every autonomy, the notice of a project stuck until the owner acts (`STUCK`), which no
+for the next conversation or the end notice; under `autonomous`, only the end notice of a run, the login's
+expiry, and the ask about a run that keeps dying (ticket 146) notify, and, under every autonomy, the notice of a project stuck until the owner acts (`STUCK`), which no
 end notice would follow, and of a hung conductor the tick ended (`CONDUCTOR_ENDED`). A paper order's end (`PAPER_ENDED`, ticket 121) notifies under `interactive` and
 `checkpoints` alike, and is held under `autonomous`. `holds` is that rule, which the tick applies too; a notice it holds is neither sent nor journaled,
 and the end notice's "M waiting on you" carries it.
@@ -57,9 +57,11 @@ NOTIFY_ENV = "WAYLINE_NOTIFY"
 END_NOTICES = ("run_ended", "goal_reached")
 DECISION_OPENED = "decision_opened"
 LOGIN_ORIGIN = "tick: the login"  # the origin of the tick's login tickets (`tick.LOGIN_ORIGIN`)
+DEATHS_ORIGIN = "tick: the run keeps dying"  # the origin of its ask about a run that keeps dying (`tick.DEATHS_ORIGIN`)
 # The notices of a project stuck until the owner acts, which no end notice would ever follow or carry, so they go out
 # under every autonomy as the login's expiry does: the tick could not relaunch the conductor (`tick.RELAUNCH_REFUSED`),
-# and the code repository refused a push the conductor will not try again (`conductor.CODE_PUSH_REJECTED`).
+# and the code repository refused a push the conductor will not try again (`conductor.CODE_PUSH_REJECTED`). A run that keeps
+# dying asks through a decision ticket instead, whose `decision_opened` is told apart by its origin (`DEATHS_ORIGIN`).
 STUCK = ("relaunch_refused", "code_push_rejected")
 # `conductor_ended`, the tick's notice of a hung conductor it ended (`tick.end_hung_conductor`; ticket 145), goes out under
 # every autonomy too: it is a fault of the run and not one of its questions.
@@ -69,19 +71,19 @@ STUCK = ("relaunch_refused", "code_push_rejected")
 PAPER_ENDED = "paper_order_ended"
 
 
-def holds(event, autonomy, setup_ended, login=False):
+def holds(event, autonomy, setup_ended, stuck=False):
     """Whether the autonomy holds this notice back rather than sending it as it arises (decision 17).
 
     Nothing is held before setup ends, and the end notice never is, nor a notice of a project stuck (`STUCK`)
-    or of a hung conductor the tick ended. `login` says a `decision_opened` is the tick's ticket about the login's
-    expiry, which notifies under every autonomy.
+    or of a hung conductor the tick ended. `stuck` says a `decision_opened` is a ticket the project is stuck on until
+    the owner answers it, which notifies under every autonomy: the tick's about the login, or about a run that keeps dying.
     """
     if not setup_ended or event in END_NOTICES or event in STUCK or event == CONDUCTOR_ENDED:
         return False
     if event == PAPER_ENDED:
         return autonomy == "autonomous"
     if autonomy == "autonomous":
-        return not (event == DECISION_OPENED and login)
+        return not (event == DECISION_OPENED and stuck)
     if autonomy == "checkpoints":
         return event != DECISION_OPENED
     return False
@@ -98,12 +100,12 @@ def held_back(project, event, ticket=None, events=None):
         autonomy = json.loads((Path(project) / HARNESS_JSON).read_text(encoding="utf-8")).get("autonomy")
         if events is None:
             events, _ = Ledger(project).read_events()
-        login = False
+        stuck = False
         if event == DECISION_OPENED and ticket is not None:
             from wayline.tickets import read_tickets
             origin = {fields["id"]: fields for fields in read_tickets(project)}.get(ticket, {}).get("origin")
-            login = str(origin or "").startswith(LOGIN_ORIGIN)
-        return holds(event, autonomy, setup_ended_at(events) is not None, login)
+            stuck = str(origin or "").startswith((LOGIN_ORIGIN, DEATHS_ORIGIN))
+        return holds(event, autonomy, setup_ended_at(events) is not None, stuck)
     except Exception:  # the notifier never raises, and neither does what it asks first
         _log.exception("could not read what holds %r back", event)
         return False

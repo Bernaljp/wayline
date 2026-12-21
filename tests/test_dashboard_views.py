@@ -387,6 +387,22 @@ class ProjectsPageTest(DrawnProjectCase):
         state = self.run_state()
         self.assertEqual((state["state"], state["reason"]), ("ended", "stopped"))
 
+    def test_the_run_state_and_the_standing_line_say_a_run_crashed_and_on_what(self):
+        # Ticket 146: a crash is no end the run reached, and a run that crashed is not running either.
+        crash = {"reason": "crashed", "traceback": "Traceback (most recent call last):\n  File \"x.py\", line 1, in f\nKeyError: 'rung'\n"}
+        self.ledger.append_event("run_started", {"autonomy": "checkpoints"})
+        self.ledger.append_event("run_ended", crash)
+        state = self.run_state()
+        self.assertEqual((state["state"], state["reason"], state["conductor"]), ("crashed", "KeyError: 'rung'", False))
+        self.assertTrue(state["since"])
+        [entry] = self.get("/api/projects").json["projects"]
+        self.assertIn("The last run (run 1) crashed", entry["standing"])
+        self.ledger.append_event("run_started", {"autonomy": "checkpoints"})
+        self.assertEqual(self.run_state()["state"], "running", "the tick relaunched it")
+        self.ledger.append_event("run_ended", {"reason": "stopped"})
+        self.ledger.append_event("run_ended", crash)
+        self.assertEqual((self.run_state()["state"], self.run_state()["reason"]), ("ended", "stopped"), "a crash after the end leaves the end")
+
     def test_the_run_state_counts_the_running_workers_while_a_conductor_holds_the_project(self):
         from unittest import mock
         self.ledger.append_event("run_started", {"autonomy": "checkpoints"})

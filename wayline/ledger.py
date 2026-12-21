@@ -29,7 +29,7 @@ from pathlib import Path
 
 from wayline.jsonschema import check, load_schema
 
-__all__ = ["Ledger", "LedgerError", "ledger_for", "make_event", "now_ts", "atomic_write", "atomic_bytes", "EVENTS", "PAYLOAD_ENUMS", "JOURNAL", "LOCK",
+__all__ = ["Ledger", "LedgerError", "ledger_for", "make_event", "now_ts", "atomic_write", "atomic_bytes", "EVENTS", "PAYLOAD_ENUMS", "JOURNAL", "LOCK", "ends_run",
            "HEARTBEAT", "Heartbeat", "ConductorBusy", "read_heartbeat", "conductor_holder", "holds_heartbeat"]
 
 JOURNAL = "journal.jsonl"
@@ -52,6 +52,7 @@ _LINE_BREAKS = "\n\r\x0b\x0c\x1c\x1d\x1e\x85  "
 
 RUN_STARTED = "run_started"
 RUN_ENDED = "run_ended"
+RUN_RETURNED = "run_returned"  # `--max-waves` stopped the run, which is no end and no death (decision 5; ticket 146)
 CONDUCTOR_ENDED = "conductor_ended"  # the tick ended a conductor that hung (decision 7; ticket 145)
 PHASE = "phase"
 PACING = "pacing"
@@ -314,12 +315,17 @@ K_PUSHED = "pushed"  # `paper_code`: whether the split and its tag reached the c
 K_LAST_WAVE_AT = "last_wave_at"  # `conductor_ended`: the last beat of the heartbeat the conductor left
 K_SILENT_S = "silent_s"  # `conductor_ended`: how long before it was ended that beat was, in seconds
 K_SIGNAL = "signal"  # `conductor_ended`: the signal that ended it
+K_TRACEBACK = "traceback"  # `run_ended` with `reason: crashed`: the exception the run did not handle
+
+# `run_ended`'s reason when an exception the run did not handle ended its process (decision 5; ticket 146).
+_CRASHED = "crashed"
 
 # --- the vocabulary: event -> payload keys, in the spec table's order ------------------------
 
 EVENTS = {
     RUN_STARTED: (K_RESUME, K_HARNESS_TAG, K_AUTONOMY, K_RADIUS, K_PID),
-    RUN_ENDED: (K_REASON,),
+    RUN_ENDED: (K_REASON, K_TRACEBACK),
+    RUN_RETURNED: (K_WAVES,),
     CONDUCTOR_ENDED: (K_PID, K_LAST_WAVE_AT, K_SILENT_S, K_SIGNAL),
     PHASE: (K_FROM, K_TO),
     PACING: (K_FIVE_HOUR, K_SEVEN_DAY, K_FABLE, K_ACTION, K_FABLE_ACTION),
@@ -402,7 +408,7 @@ EVENTS = {
 # The values the spec table enumerates for a payload key; checked when the key is present.
 PAYLOAD_ENUMS = {
     (RUN_ENDED, K_REASON): ("frontier_empty", "goal_reached", "stopped", "stall_strict", "switched", "objectives_closed",
-                            "budget_spent"),
+                            "budget_spent", _CRASHED),
     (CONDUCTOR_ENDED, K_SIGNAL): ("SIGTERM", "SIGKILL"),
     (PACING, K_ACTION): ("normal", "cheap_only", "stop"),
     (PACING, K_FABLE_ACTION): ("normal", "cheap_only", "stop"),
@@ -522,6 +528,16 @@ def make_event(event, payload=None, ticket=None, session_id=None, job=None, ts=N
     }
     check(record, load_schema("journal_event"), name="journal event %r" % event)
     return record
+
+
+def ends_run(event):
+    """Whether a journal record is an end its run reached: a `run_ended` for any reason but `crashed`.
+
+    A crash is recorded so that something says why the run stopped, and it is no end the run reached: the next run owes
+    all that the crashed one owed, as after a conductor that was killed and journaled nothing. Whatever asks where a run
+    ended asks this, and reads a crash as that silence (ticket 146).
+    """
+    return event.get("event") == RUN_ENDED and (event.get("payload") or {}).get(K_REASON) != _CRASHED
 
 
 # --- the per-process lock state --------------------------------------------------------------

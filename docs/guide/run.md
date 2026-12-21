@@ -3,7 +3,10 @@
 Once setup ends and you say yes, the conductor runs waves until the stopping rule, a budget, a strict stall, or your
 stop ends the run. The tick (`wayline-tick.timer`) relaunches work after usage windows, answers, and jobs, and never
 relaunches a run that its rule or a spent budget ended. A conductor that hangs, with no sign of life for 200 minutes
-(`heartbeat_hung_multiple` in the policy), is ended and relaunched by the tick, which tells you once. Say "pause", "resume", or "stop" at any time.
+(`heartbeat_hung_multiple` in the policy), is ended and relaunched by the tick, which tells you once. A run that crashes leaves the traceback in the journal and is
+relaunched; one that died three times in a row with no progress between (crashed, killed, or hung) is not: the tick opens
+a decision ticket with the last traceback, tells you under every autonomy, and relaunches the run once you answer it.
+Say "pause", "resume", or "stop" at any time.
 
 ## The account
 
@@ -34,10 +37,10 @@ you, and names the ticket and the objectives.
 - `checkpoints`: decision tickets notify you as they open and pause only their subgraph; other notices are held for
   your next conversation or the end notice.
 - `autonomous`: the decider answers every decision outside the human-only classes and the irreversible list; you get
-  only the end notice and a notice when the login expires or the service refuses it. Your next conversation opens
-  with "Decided for you" and the recommendation to let them stand. A ticket on the rung ladder's top rung whose verdict
-  named what to mend at a file and a line gets one fresh attempt on that rung, handed what the verdict found, before
-  it waits on you.
+  only the end notice, a notice when the login expires or the service refuses it, and one when the run keeps dying or
+  hung. Your next conversation opens with "Decided for you" and the recommendation to let them stand. A ticket on the
+  rung ladder's top rung whose verdict named what to mend at a file and a line gets one fresh attempt on that rung,
+  handed what the verdict found, before it waits on you.
 
 The decider never changes the stopping rule or raises a budget, never sets the environment or the plotting library,
 and never makes the code repository public.

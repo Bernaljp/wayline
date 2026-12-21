@@ -73,9 +73,9 @@ from wayline import HARNESS_ROOT, decisions, evolve as versions, fixtures, gates
 from wayline.cli import parse_args
 from wayline.jsonschema import ValidationError, check, load_schema
 from wayline.ledger import (
-    CHANGE_RECORD, DIFFICULTY_RAISED, FEEDBACK, K_FIXTURE, K_ID, K_MECHANISM, K_SCOPE_KIND, K_SOURCE, RUN_ENDED, STALL,
+    CHANGE_RECORD, DIFFICULTY_RAISED, FEEDBACK, K_FIXTURE, K_ID, K_MECHANISM, K_SCOPE_KIND, K_SOURCE, STALL,
     TICKET_CANCELLED, TICKET_CREATED, TICKET_DONE, TICKET_FAILED, TICKET_LAUNCHED, TICKET_NEEDS_HUMAN, TICKET_RERUN, TICKET_RESULT,
-    TICKET_RESUMED, VERDICT, Ledger, LedgerError, now_ts,
+    TICKET_RESUMED, VERDICT, Ledger, LedgerError, ends_run, now_ts,
 )
 from wayline.project import ProjectError, find_project, policy_for, read_harness
 from wayline.tickets import (
@@ -995,7 +995,7 @@ def retrospective(project, harness_root=HARNESS_ROOT, events=None, index=None, p
             turns[ticket] = turns.get(ticket, 0) + int(payload.get("turns") or 0)
         elif name == TICKET_DONE:
             closed.add(ticket)
-        elif name == RUN_ENDED:
+        elif ends_run(event):
             retro["ended"] = payload.get("reason")
     retro["rework"] += ["ticket %s took %d attempts" % (ticket, count) for ticket, count in sorted(attempts.items()) if count > 1]
     retro["turns"] = {ticket: turns[ticket] for ticket in sorted(closed) if ticket in turns}
