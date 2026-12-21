@@ -51,7 +51,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Optional, Union
 
-from wayline import HARNESS_ROOT, BackendTouched, pacing, real_backend, registry, tickets
+from wayline import HARNESS_ROOT, BackendTouched, git_command, pacing, real_backend, registry, tickets
 from wayline.frontmatter import FrontmatterError, load_document
 from wayline.jsonschema import SchemaError, check_schema, load_schema, validate
 from wayline.ledger import now_ts
@@ -59,7 +59,7 @@ from wayline.tickets import machine_acceptance
 
 __all__ = [
     "LaunchRequest", "Envelope", "RateLimitEvent", "Window", "Started", "Parsed", "Patch", "LaunchError",
-    "launch", "resume", "pid_alive", "terminate", "usage", "usage_reading", "UsageReading", "login_refused", "auth_status", "simulate_limit", "simulated_limit", "take_answered_refusals", "simulate_failure", "simulated_failure", "StreamTail", "backend", "build_argv", "spelled_argv", "parse_stream", "read_envelope",
+    "launch", "resume", "beating", "pid_alive", "terminate", "usage", "usage_reading", "UsageReading", "login_refused", "auth_status", "simulate_limit", "simulated_limit", "take_answered_refusals", "simulate_failure", "simulated_failure", "StreamTail", "backend", "build_argv", "spelled_argv", "parse_stream", "read_envelope",
     "launches_on", "fall_back", "stderr_tail", "stderr_of",
     "NO_LEGACY_REMAP", "NO_AUTO_MEMORY", "NO_BYTECODE", "IMPORT_PATH_VAR", "MAX_OUTPUT_TOKENS", "OUTPUT_TOKENS", "NOT_SERVED_STATUS", "same_model", "model_ran", "ran_as_asked", "not_served",
     "session_dir", "session_env", "import_path_value", "STAGED", "staged_path", "with_staged", "place_staged", "use_fake", "ClaudeCli", "FakeLauncher", "CLAUDE_CLI", "FAKE",
@@ -2254,11 +2254,9 @@ def _apply_patch(cwd, patch):
 
 
 def _git(cwd, *args, ok=(0,)):
-    command = ["git", "-C", str(cwd), "-c", "user.name=wayline fake worker", "-c", "user.email=fake@wayline.invalid", *args]
-    done = subprocess.run(command, capture_output=True, text=True)
-    if done.returncode not in ok:
-        raise LaunchError("the fake could not run git %s in %s (exit %d): %s" % (args[0], cwd, done.returncode, (done.stderr or done.stdout).strip()))
-    return done
+    identity = ("-c", "user.name=wayline fake worker", "-c", "user.email=fake@wayline.invalid")
+    return git_command.run(cwd, *args, identity=identity, ok=ok, fail=lambda done: LaunchError(
+        "the fake could not run git %s in %s (exit %d): %s" % (args[0], cwd, done.returncode, git_command.said(done))))
 
 
 # --- the seam ------------------------------------------------------------------------------------
@@ -2278,14 +2276,47 @@ def backend():
         raise LaunchError("WAYLINE_LAUNCHER=%s names no backend; the backends are %s" % (name, ", ".join(BACKENDS)))
 
 
+_waiting = threading.local()
+
+
+@contextmanager
+def beating(beat):
+    """Call `beat()` before and after every session this thread waits for inside the block.
+
+    The conductor's wave takes the planner's, the decider's, and code's other sessions one after another on its own
+    thread, each of up to its budget, and a heartbeat as old as several of them would read as a conductor that hung
+    (ticket 145). Only the thread that entered the block beats: a worker's session runs in a thread of its own, which
+    no wave waits for.
+    """
+    previous, _waiting.beat = getattr(_waiting, "beat", None), beat
+    try:
+        yield
+    finally:
+        _waiting.beat = previous
+
+
+@contextmanager
+def _waited_for():
+    beat = getattr(_waiting, "beat", None) or (lambda: None)
+    beat()
+    try:
+        yield
+    finally:
+        beat()
+
+
 def launch(request, on_start=None):
     """Run one session and return its envelope; `on_start(Started)` fires when the process exists."""
-    return _keep_answered_refusals(backend().launch(request, on_start), request)
+    with _waited_for():
+        envelope = backend().launch(request, on_start)
+    return _keep_answered_refusals(envelope, request)
 
 
 def resume(request, session_id, message, on_start=None):
     """Continue a session with `message` and return the envelope of the continuation."""
-    return _keep_answered_refusals(backend().resume(request, session_id, message, on_start), request)
+    with _waited_for():
+        envelope = backend().resume(request, session_id, message, on_start)
+    return _keep_answered_refusals(envelope, request)
 
 
 # --- refusals that rode a session which still answered (decision 15; the M5 overnight run) -----------

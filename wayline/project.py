@@ -20,13 +20,12 @@ import contextvars
 import json
 import os
 import shlex
-import subprocess
 import sys
 import time
 from pathlib import Path
 from string import Template
 
-from wayline import HARNESS_ROOT, POLICY_PATH, RESEARCH_VERSION, TAG, replay, sections
+from wayline import HARNESS_ROOT, POLICY_PATH, RESEARCH_VERSION, TAG, git_command, replay, sections
 from wayline.cli import parse_args
 from wayline.jsonschema import ValidationError, check, load_schema, validate
 from wayline.ledger import (
@@ -907,10 +906,9 @@ def _harness_workflows(harness_root):
 
 
 def _git(project, *args, check_exit=True):
-    done = subprocess.run(["git", "-C", str(project), *args], capture_output=True, text=True)
-    if check_exit and done.returncode != 0:
-        raise ProjectError("git %s failed in %s: %s" % (" ".join(args), project, (done.stderr or done.stdout).strip()))
-    return done
+    """One git command in the project; `check_exit=False` hands back the exit code, unless git never finished."""
+    return git_command.run(project, *args, ok=(0,) if check_exit else None, fail=lambda done: ProjectError(
+        "git %s failed in %s: %s" % (" ".join(args), project, git_command.said(done))))
 
 
 def _toplevel(project):

@@ -60,14 +60,13 @@ conductor died first.
 import argparse
 import hashlib
 import re
-import subprocess
 import sys
 import time
 from collections import namedtuple
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from wayline import batches, grill, pacing, replay, tickets
+from wayline import batches, git_command, grill, pacing, replay, tickets
 from wayline.cli import parse_args
 from wayline.ledger import (
     ABSORBED, DECISION, DECISION_OPENED, DEMOTED, FINDING, PACING, PAPER_ORDER, PAPER_STARTED, PASSAGE, PAUSED,
@@ -1129,15 +1128,12 @@ def commit_edit(project, relative):
     """Commit `research/<relative>` alone, as the owner left it; returns the commit, or "" when it could not be committed."""
     project = Path(project).resolve()
     target = "research/" + relative
-    git = ["git", "-C", str(project)]
-    identity = [] if subprocess.run(git + ["config", "user.email"], capture_output=True, text=True).stdout.strip() else list(IDENTITY)
-    added = subprocess.run(git + ["add", "--", target], capture_output=True, text=True)
-    if added.returncode != 0:
+    identity = () if git_command.run(project, "config", "user.email").stdout.strip() else IDENTITY
+    if git_command.run(project, "add", "--", target).returncode != 0:
         return ""
-    done = subprocess.run(git + identity + ["commit", "-q", "-m", EDIT_COMMIT % relative, "--", target], capture_output=True, text=True)
-    if done.returncode != 0:
+    if git_command.run(project, "commit", "-q", "-m", EDIT_COMMIT % relative, "--", target, identity=identity).returncode != 0:
         return ""
-    head = subprocess.run(git + ["rev-parse", "HEAD"], capture_output=True, text=True)
+    head = git_command.run(project, "rev-parse", "HEAD")
     return head.stdout.strip() if head.returncode == 0 else ""
 
 

@@ -33,6 +33,15 @@ refuses a project made before it, which keeps its old tag or starts again on the
 project from the old one's materials), every verb that writes to it refuses with the same message, and the dashboard
 lists it read-only, marked with its tag.
 
+- No git command can hang the harness, and a conductor that hangs anyway is ended by the tick (ticket 145;
+  Implementation Decisions 2, 5, 7, and 14). `wayline/git_command.py` runs every git command of the package, with a timeout
+  (120 s; 600 s for a clone, a fetch, a push, and a new worktree), `GIT_TERMINAL_PROMPT=0`, and no stdin. At the timeout git gets
+  SIGTERM, on which it removes `.git/index.lock`, and SIGKILL only after a grace period; the command then failed, in its caller's
+  own error and words, and the ledger lock is let go. The tick now reads the heartbeat before any step that takes that lock: past
+  `heartbeat_hung_multiple` (new in `policy.json`, 40) times `heartbeat_stale_s`, it ends the conductor, checked first to be the
+  process holding the heartbeat's lock, journals `conductor_ended`, tells the owner once under every autonomy, and goes on to
+  the relaunch. The conductor beats around each session its wave waits for, so a long wave is never ended.
+
 - The unit install refuses a temporary home, and a failed tick says so (ticket 142; Implementation Decision 7). `install_units`
   raises `UnitsRefused` before it writes a file or calls the manager when `WAYLINE_HOME` is set and `XDG_CONFIG_HOME` is not,
   naming `WAYLINE_UNITS=none` and `XDG_CONFIG_HOME` as the ways on; `wayline init` still lays the project out and says the units

@@ -52,7 +52,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from wayline import real_backend
+from wayline import git_command, real_backend
 from wayline.jsonschema import ValidationError, check, load_schema
 from wayline.ledger import CODE_PUSHED, Ledger
 from wayline.project import ProjectError, control, find_project
@@ -77,7 +77,6 @@ VISIBILITIES = ("private", "public")
 HOWS = ("new", "copy", "owners_own")
 KEY = "code_repository"
 IDENTITY = ("-c", "user.name=wayline", "-c", "user.email=wayline@localhost")
-GIT_TIMEOUT_S = 600
 
 _LICENSE_FILES = ("LICENSE", "LICENSE.md", "LICENSE.txt", "LICENCE", "LICENCE.md", "COPYING", "COPYING.md", "COPYING.txt")
 # The license a file's words name, by SPDX id; the first match wins, so the longer names go first.
@@ -103,11 +102,13 @@ class CodeRepositoryError(ValueError):
 # --- git, through the runner ------------------------------------------------------------------------------
 
 
-def _git(run, cwd, *args, ok=(0,), env=None):
-    done = run(["git", "-C", str(cwd), *args], timeout=GIT_TIMEOUT_S, env=env)
-    if ok is not None and done.returncode not in ok:
-        raise CodeRepositoryError("git %s failed in %s: %s" % (" ".join(args), cwd, failure_line(done)))
-    return done
+def _git(run, cwd, *args, ok=(0,)):
+    """One git command: the longer timeout throughout, since a subtree walks the project's history and a push the network.
+
+    `run` is the tool runner a test records; the harness's own (`run_tool`) stands aside for the shared helper.
+    """
+    return git_command.run(cwd, *args, ok=ok, text=False, timeout=git_command.LONG_TIMEOUT_S, runner=None if run is run_tool else run,
+                           fail=lambda done: CodeRepositoryError("git %s failed in %s: %s" % (" ".join(args), cwd, failure_line(done))))
 
 
 def _out(done):
@@ -419,8 +420,8 @@ def push(project, commit, url, repository, branch=MAIN, main=None, run=run_tool)
     if run is run_tool and not _local(url):
         real_backend("GitHub (the push of the code repository)")
     main = main or main_commit(project, run)
-    # Never a prompt for a password: a run is unattended, and a push without a credential fails and is tried again.
-    done = _git(run, project, "push", url, "%s:refs/heads/%s" % (commit, branch), env={"GIT_TERMINAL_PROMPT": "0"}, ok=None)
+    # Git never prompts for a password (`git_command.NO_PROMPT`): a push without a credential fails and is tried again.
+    done = _git(run, project, "push", url, "%s:refs/heads/%s" % (commit, branch), ok=None)
     if done.returncode != 0:
         said = failure_line(done)
         if _REJECTED.search((done.stderr or b"").decode("utf-8", errors="replace") + said):
@@ -439,7 +440,7 @@ def push_tag(project, commit, url, repository, tag, run=run_tool):
     """
     if run is run_tool and not _local(url):
         real_backend("GitHub (the push of the paper's tag)")
-    done = _git(run, project, "push", url, "%s:refs/tags/%s" % (commit, tag), env={"GIT_TERMINAL_PROMPT": "0"}, ok=None)
+    done = _git(run, project, "push", url, "%s:refs/tags/%s" % (commit, tag), ok=None)
     if done.returncode != 0:
         said = failure_line(done)
         if _REJECTED.search((done.stderr or b"").decode("utf-8", errors="replace") + said) or "already exists" in said:
@@ -1001,7 +1002,7 @@ def _check_takes(run, project, remote, push_url):
     url = push_url(remote)
     if run is run_tool and not _local(url):
         real_backend("GitHub (reading %s before taking it over)" % remote["repository"])
-    fetched = _git(run, project, "fetch", "--quiet", url, "refs/heads/%s" % remote["branch"], env={"GIT_TERMINAL_PROMPT": "0"}, ok=None)
+    fetched = _git(run, project, "fetch", "--quiet", url, "refs/heads/%s" % remote["branch"], ok=None)
     if fetched.returncode != 0:
         said = failure_line(fetched)
         if "couldn't find remote ref" in said.lower() or "couldn't find remote ref" in (fetched.stderr or b"").decode("utf-8", "replace").lower():

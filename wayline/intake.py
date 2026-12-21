@@ -39,7 +39,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
-from wayline import code_repository
+from wayline import code_repository, git_command
 from wayline.cli import is_json_argument, json_text, parse_args
 from wayline.dossier import EPRINT_HEAD, PDF_HEAD
 from wayline.jsonschema import ValidationError, check, load_schema
@@ -433,7 +433,8 @@ def _code_line(path, project, upstream=None):
     shown = _shown(path, project)
 
     def git(*args):
-        done = subprocess.run(["git", "-C", str(path), *args], capture_output=True, text=True)
+        done = git_command.run(path, *args, ok=None, fail=lambda done: IntakeError(
+            "git %s in %s: %s" % (args[0], path, git_command.said(done))))
         return done.stdout.strip() if done.returncode == 0 else None
 
     head = git("rev-parse", "HEAD")

@@ -2,7 +2,8 @@
 
 Once setup ends and you say yes, the conductor runs waves until the stopping rule, a budget, a strict stall, or your
 stop ends the run. The tick (`wayline-tick.timer`) relaunches work after usage windows, answers, and jobs, and never
-relaunches a run that its rule or a spent budget ended. Say "pause", "resume", or "stop" at any time.
+relaunches a run that its rule or a spent budget ended. A conductor that hangs, with no sign of life for 200 minutes
+(`heartbeat_hung_multiple` in the policy), is ended and relaunched by the tick, which tells you once. Say "pause", "resume", or "stop" at any time.
 
 ## The account
 

@@ -4,7 +4,8 @@ Ticket 13 built what the tick runs under and how the conductor leaves the shell;
 tick itself, `wayline tick`, which relaunches the conductor through `launch_detached` here.
 
 - **The tick.** What `wayline-tick.service` runs every fifteen minutes, doing what the owner would
-  otherwise do by hand. Under `flock -n ~/.wayline/tick.lock` it reads the active project, checks the
+  otherwise do by hand. Under `flock -n ~/.wayline/tick.lock` it reads the active project, ends a conductor
+  that hung (`end_hung_conductor`; ticket 145), checks the
   login (a `human_only` decision ticket when it nears its end, or when the service refuses it: the `/usage`
   call, which takes no turn, shows the refusal; ticket 128), reads `/usage` with its Fable line and
   journals `pacing` on a change, retries the flagged references while a run is live (decision 17),
@@ -43,7 +44,9 @@ import getpass
 import json
 import os
 import re
+import select
 import shlex
+import signal
 import subprocess
 import sys
 import time
@@ -54,8 +57,9 @@ from typing import Callable, Optional
 
 from wayline import HARNESS_ROOT, pacing, replay
 from wayline.ledger import (
-    CONTROL, DECISION, DECISION_OPENED, NOTIFIED, PACING, PAUSED, REPORT_RENDERED, RUN_ENDED, RUN_STARTED, TICKET_CREATED,
+    CONDUCTOR_ENDED, CONTROL, DECISION, DECISION_OPENED, NOTIFIED, PACING, PAUSED, REPORT_RENDERED, RUN_ENDED, RUN_STARTED, TICKET_CREATED,
     TICKET_NEEDS_HUMAN, UNPAUSED, Ledger, atomic_write, conductor_holder,
+    holds_heartbeat, read_heartbeat,
 )
 from wayline.project import (
     ProjectError, ask_falls_back_at, consent_for, falls_back_now, home, is_project, journal_written_answers, policy_for, read_active, read_harness,
@@ -74,7 +78,7 @@ __all__ = [
     "TICK_LOCK", "LOGIN_ORIGIN", "FINAL_ENDS", "RELAUNCH_REFUSED", "Machine", "TickResult", "tick", "tick_command", "tick_lock",
     "check_login", "usage_reading", "login_paused", "LoginState", "open_login_ticket", "read_credentials", "login_expiry", "credentials_path", "read_usage", "poll_jobs", "due_checks",
     "render_report", "report_due", "due_notifications", "send_due_notifications", "notify_refused", "journal_answers",
-    "owed_verdicts", "work_remaining", "window_closed", "fable_spent", "answered_since", "ended_for_good", "relaunch_decision", "relaunch",
+    "HungConductor", "end_hung_conductor", "end_conductor", "owed_verdicts", "work_remaining", "window_closed", "fable_spent", "answered_since", "ended_for_good", "relaunch_decision", "relaunch",
 ]
 
 TICK_SERVICE = "wayline-tick.service"
@@ -396,15 +400,24 @@ def _show(unit):
     return fields
 
 
+# How long a unit whose process is gone may take to stop the rest of its cgroup (systemd's `TimeoutStopSec=` is 90 s).
+UNIT_STOP_WAIT_S = 100
+
+
 def launch_detached(project, run_args=()):
     """Start the conductor on `project` as the transient unit; returns the `systemd-run` output.
 
     A unit of that name still running is refused, because a second conductor would only lose the
     heartbeat's lock. A finished one is reset first: without `--collect` a failed conductor stays
-    loaded, and `systemd-run` refuses a loaded name.
+    loaded, and `systemd-run` refuses a loaded name. One still stopping, as after the tick ended a hung
+    conductor, is waited for.
     """
     unit = CONDUCTOR_UNIT + ".service"
     fields = _show(unit)
+    deadline = time.monotonic() + UNIT_STOP_WAIT_S
+    while fields.get("ActiveState") == "deactivating" and time.monotonic() < deadline:
+        time.sleep(1)
+        fields = _show(unit)
     if fields.get("LoadState") not in (None, "", "not-found"):
         if fields.get("ActiveState") in BUSY_STATES:
             raise UnitError("%s is already %s; systemctl --user status %s shows it, and wayline stop ends it"
@@ -596,6 +609,9 @@ CREDENTIALS_FILE = ".credentials.json"
 DAY_S = 24 * 3600
 LOGIN_WARNING_DAYS = 3  # `policy.tick.login_warning_days` as decision 14 ships it
 HEARTBEAT_STALE_S = 300  # `policy.heartbeat_stale_s` as decision 14 ships it
+HEARTBEAT_HUNG_MULTIPLE = 40  # `policy.heartbeat_hung_multiple` as decision 14 ships it: 200 minutes, past the longest session a wave waits for
+# How long a hung conductor has to end after SIGTERM, before SIGKILL, and how long the kernel has after that.
+CONDUCTOR_GRACE_S = 15
 
 # How a tick ended, as `TickResult.ended` names it.
 NO_PROJECT = "no_project"
@@ -635,13 +651,15 @@ class Machine:
     when none does; `credentials` is `~/.claude/.credentials.json` and `environ` is where a setup token
     would show; `poll_jobs`, `checks`, and `render` take the project; `notify(event, text, project,
     ticket)` reaches the owner; and `relaunch(project)` starts the conductor as `wayline-conductor`.
-    `references(project, clock)` retries the project's flagged references (`wayline.dossier.retry_flagged`).
+    `end_conductor(project, heartbeat)` ends the hung conductor that wrote the heartbeat, checked first to be the one
+    holding its lock; `(signal, None)`, or `(None, why not)`. `references(project, clock)` retries the project's flagged references (`wayline.dossier.retry_flagged`).
     `/usage` and `auth status` are not here: they go through the launcher seam (`wayline.worker`),
     whose fake the tests script.
     """
 
     clock: Callable[[], float] = time.time
     conductor: Optional[Callable] = None
+    end_conductor: Optional[Callable] = None
     credentials: Optional[Path] = None
     environ: Optional[dict] = None
     poll_jobs: Optional[Callable] = None
@@ -653,6 +671,7 @@ class Machine:
 
     def __post_init__(self):
         self.conductor = self.conductor or conductor_holder
+        self.end_conductor = self.end_conductor or end_conductor
         self.credentials = credentials_path() if self.credentials is None else Path(self.credentials)
         self.environ = os.environ if self.environ is None else self.environ
         self.poll_jobs = self.poll_jobs or poll_jobs
@@ -670,6 +689,7 @@ class TickResult:
     project: Optional[str] = None
     ended: Optional[str] = None
     why: Optional[str] = None
+    hung: Optional[dict] = None
     login: Optional[dict] = None
     pacing: Optional[dict] = None
     references: Optional[dict] = None
@@ -685,13 +705,17 @@ class TickResult:
 def tick(project=None, machine=None, harness_root=None, out=None):
     """One tick over the active project, or over `project`: the tick contract of decision 7. Returns a `TickResult`.
 
-    In order: the login; `/usage`; the heartbeat, stopping while a conductor holds the project and has
+    In order: a hung conductor ended; the login; `/usage`; the heartbeat, stopping while a conductor holds the project and has
     waved within `policy.heartbeat_stale_s`; then, whatever the window says, the jobs, the checks that are
     due, `REPORT.md`, and the notifications; last, an answer written into a decision ticket's file, and
     the relaunch. A step that fails is said and kept in `problems`, and the steps after it still run,
     because a report that cannot render must not keep the conductor from its relaunch. A lapsed login
     polls the jobs and ends the tick: everything after that needs the subscription, or a conductor that
     could not run on it. The lock is `tick_command`'s.
+
+    A conductor whose heartbeat is older than `policy.heartbeat_hung_multiple` times that is ended before anything
+    else (`end_hung_conductor`): it may hold the ledger's lock, which every later step takes. The rest of the tick
+    then finds no conductor, and goes on to the relaunch. One that outlives SIGKILL ends the tick there, untouched.
 
     The heartbeat's lock says whether a conductor is alive, not the pid in the file (`conductor_holder`):
     after a reboot the pid can name another process, and the lock of a dead conductor is already gone.
@@ -704,13 +728,15 @@ def tick(project=None, machine=None, harness_root=None, out=None):
     def say(message):
         print(message, file=out, flush=True)
 
+    def problem(name, failure):
+        result.problems.append("%s: %s" % (name, failure))
+        say("  %s failed: %s: %s" % (name, type(failure).__name__, failure))
+
     def step(name, action):
         try:
             return action()
         except Exception as failure:  # one broken step must not stop the ones after it
-            result.problems.append("%s: %s" % (name, failure))
-            say("  %s failed: %s: %s" % (name, type(failure).__name__, failure))
-            return None
+            return problem(name, failure)
 
     def end(ended, why):
         result.ended, result.why = ended, why
@@ -727,6 +753,14 @@ def tick(project=None, machine=None, harness_root=None, out=None):
     ledger = Ledger(project)
     policy = step("policy", lambda: policy_for(project, harness_root)) or {}
     days = (policy.get("tick") or {}).get("login_warning_days", LOGIN_WARNING_DAYS)
+
+    try:
+        result.hung = end_hung_conductor(project, ledger, machine, policy, now, say)
+    except HungConductor as stuck:  # it may hold the ledger's lock still, so no step after this one is taken
+        result.problems.append("heartbeat: %s" % stuck)
+        return end(NOT_RELAUNCHED, "not relaunched: %s" % stuck)
+    except Exception as failure:  # as any other step that fails: the steps after it still run
+        problem("heartbeat", failure)
 
     # `/usage` is read once, before the login: it asks the service and takes no turn, so it is also the login's check.
     reading = step("usage", lambda: usage_reading(say))
@@ -746,10 +780,9 @@ def tick(project=None, machine=None, harness_root=None, out=None):
     record = step("heartbeat", lambda: machine.conductor(project))
     alive = isinstance(record, dict)
     pid = record.get("pid") if alive else None
-    beat = pacing.epoch(record.get("last_wave_at") or record.get("started_at")) if alive else None
-    age = None if beat is None else now - beat
+    age = _silent_for(record, now)
     stale_s = policy.get("heartbeat_stale_s", HEARTBEAT_STALE_S)
-    holder = "the conductor%s" % ("" if pid is None else " (pid %s)" % pid)
+    holder = _named(pid)
     if alive and (age is None or age < stale_s):
         stale_login = ""
         if result.pacing is not None and step("heartbeat", lambda: login_paused(ledger)):
@@ -801,6 +834,89 @@ def tick(project=None, machine=None, harness_root=None, out=None):
         return end(NOT_RELAUNCHED, "not relaunched although %s: %s" % (reason, failure))
     result.relaunched = True
     return end(RELAUNCHED, "relaunched %s: %s%s" % (CONDUCTOR_UNIT, reason, "  (%s)" % said if said else ""))
+
+
+# --- the hung conductor (ticket 145) ---
+
+
+class HungConductor(RuntimeError):
+    """A hung conductor that neither SIGTERM nor SIGKILL ended, as a process stuck on a dead mount is."""
+
+
+def _silent_for(record, now):
+    """How long ago the conductor of a heartbeat last beat, in seconds; None when the heartbeat does not say."""
+    beat = pacing.epoch(record.get("last_wave_at") or record.get("started_at")) if isinstance(record, dict) else None
+    return None if beat is None else now - beat
+
+
+def _named(pid):
+    return "the conductor%s" % ("" if pid is None else " (pid %s)" % pid)
+
+
+def end_hung_conductor(project, ledger, machine, policy, now, say):
+    """End the conductor that holds the project and has not beaten for `policy.heartbeat_hung_multiple` times
+    `policy.heartbeat_stale_s`; journal `conductor_ended` and notify the owner, once, since the next tick finds it gone.
+
+    A wave beats around each session it waits for, so a heartbeat this old is no long wave. Nothing here takes the
+    ledger's lock until the conductor, which may hold it, is gone. Returns the event's payload; None when there is no
+    such conductor, or when it is left alone: a lock held under a heartbeat that names no pid, or a pid that is not
+    the one holding the lock (said). Raises `HungConductor` when it could not be ended.
+    """
+    record = machine.conductor(project)
+    age = _silent_for(record, now)
+    stale_s = policy.get("heartbeat_stale_s", HEARTBEAT_STALE_S)
+    multiple = policy.get("heartbeat_hung_multiple", HEARTBEAT_HUNG_MULTIPLE)
+    if age is None or age <= stale_s * multiple:
+        return None
+    pid = record.get("pid")
+    sent, why = machine.end_conductor(project, record)
+    if sent is None:
+        say("  %s holds the project and has not waved for %ds, and is left alone: %s" % (_named(pid), age, why))
+        return None
+    ended = {"pid": pid, "last_wave_at": record.get("last_wave_at") or record.get("started_at"), "silent_s": int(age), "signal": sent}
+    say("  %s hung: it had not waved for %ds (heartbeat_stale_s %s, %s times over); ended it with %s"
+        % (_named(pid), age, stale_s, multiple, sent))
+    ledger.append_event(CONDUCTOR_ENDED, ended)
+    machine.notify(CONDUCTOR_ENDED, "%s: %s hung, with no wave for %d minutes, and the tick ended it; it is relaunched if work remains, "
+                   "and takes up the workers it left" % (project.name, _named(pid), age // 60), project, None)
+    return ended
+
+
+def end_conductor(project, record, grace=None):
+    """End the conductor that wrote the heartbeat `record`: SIGTERM, then SIGKILL once `grace` seconds have passed.
+
+    Returns `(signal name, None)` once it is gone, or `(None, why)` when nothing was signaled. A pid from a file is
+    not a process: this one is held by a descriptor (`pidfd_open`), which no later process of the same number can
+    take over, and only then checked to hold the heartbeat's lock (`ledger.holds_heartbeat`) with no beat since.
+    """
+    grace = CONDUCTOR_GRACE_S if grace is None else grace
+    pid = record.get("pid")
+    if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 1:
+        return None, "its heartbeat names no pid"
+    if pid == os.getpid():
+        return None, "it is this process"
+    try:
+        process = os.pidfd_open(pid)
+    except OSError as failure:
+        return None, "pid %d, which its heartbeat names, cannot be reached (%s)" % (pid, failure.strerror or failure)
+    try:
+        if not holds_heartbeat(project, pid):
+            return None, "pid %d, which its heartbeat names, does not hold the heartbeat's lock" % pid
+        if (read_heartbeat(project) or {}).get("last_wave_at") != record.get("last_wave_at"):
+            return None, "it waved meanwhile"
+        gone = select.poll()
+        gone.register(process, select.POLLIN)
+        for number in (signal.SIGTERM, signal.SIGKILL):
+            try:
+                signal.pidfd_send_signal(process, number)
+            except ProcessLookupError:
+                pass  # it ended by itself in between
+            if gone.poll(grace * 1000):
+                return number.name, None
+    finally:
+        os.close(process)
+    raise HungConductor("the conductor (pid %d) hung, and neither SIGTERM nor SIGKILL ended it; nothing is written while it "
+                        "may hold the ledger's lock" % pid)
 
 
 def run_live(events):

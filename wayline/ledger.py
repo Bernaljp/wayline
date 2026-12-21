@@ -30,7 +30,7 @@ from pathlib import Path
 from wayline.jsonschema import check, load_schema
 
 __all__ = ["Ledger", "LedgerError", "ledger_for", "make_event", "now_ts", "atomic_write", "atomic_bytes", "EVENTS", "PAYLOAD_ENUMS", "JOURNAL", "LOCK",
-           "HEARTBEAT", "Heartbeat", "ConductorBusy", "read_heartbeat", "conductor_holder"]
+           "HEARTBEAT", "Heartbeat", "ConductorBusy", "read_heartbeat", "conductor_holder", "holds_heartbeat"]
 
 JOURNAL = "journal.jsonl"
 LOCK = ".lock"
@@ -52,6 +52,7 @@ _LINE_BREAKS = "\n\r\x0b\x0c\x1c\x1d\x1e\x85  "
 
 RUN_STARTED = "run_started"
 RUN_ENDED = "run_ended"
+CONDUCTOR_ENDED = "conductor_ended"  # the tick ended a conductor that hung (decision 7; ticket 145)
 PHASE = "phase"
 PACING = "pacing"
 PAUSED = "paused"
@@ -310,12 +311,16 @@ K_OPENALEX = "openalex"  # `scout_searched`: the OpenAlex requests it made, whic
 K_STEP = "step"  # `paper_code`: which of code's steps at the order, tagged, rerun_launched, rerun, or done
 K_SPLIT = "split"  # `paper_code`: the code repository's split commit the tag `paper-N` was pushed at
 K_PUSHED = "pushed"  # `paper_code`: whether the split and its tag reached the code repository's remote
+K_LAST_WAVE_AT = "last_wave_at"  # `conductor_ended`: the last beat of the heartbeat the conductor left
+K_SILENT_S = "silent_s"  # `conductor_ended`: how long before it was ended that beat was, in seconds
+K_SIGNAL = "signal"  # `conductor_ended`: the signal that ended it
 
 # --- the vocabulary: event -> payload keys, in the spec table's order ------------------------
 
 EVENTS = {
     RUN_STARTED: (K_RESUME, K_HARNESS_TAG, K_AUTONOMY, K_RADIUS, K_PID),
     RUN_ENDED: (K_REASON,),
+    CONDUCTOR_ENDED: (K_PID, K_LAST_WAVE_AT, K_SILENT_S, K_SIGNAL),
     PHASE: (K_FROM, K_TO),
     PACING: (K_FIVE_HOUR, K_SEVEN_DAY, K_FABLE, K_ACTION, K_FABLE_ACTION),
     PAUSED: (K_RESETS_AT, K_WINDOW, K_UTILIZATION, K_MODEL, K_REASON),
@@ -398,6 +403,7 @@ EVENTS = {
 PAYLOAD_ENUMS = {
     (RUN_ENDED, K_REASON): ("frontier_empty", "goal_reached", "stopped", "stall_strict", "switched", "objectives_closed",
                             "budget_spent"),
+    (CONDUCTOR_ENDED, K_SIGNAL): ("SIGTERM", "SIGKILL"),
     (PACING, K_ACTION): ("normal", "cheap_only", "stop"),
     (PACING, K_FABLE_ACTION): ("normal", "cheap_only", "stop"),
     (PAUSED, K_WINDOW): ("five_hour", "seven_day", "unknown"),
@@ -880,6 +886,32 @@ def conductor_holder(project):
         return None
     finally:
         os.close(fd)
+
+
+def holds_heartbeat(project, pid):
+    """Whether the process `pid` is the conductor holding the heartbeat's lock, as the kernel has it.
+
+    `/proc/<pid>/fdinfo` lists the locks held on each file a process has open, with the pid that took them. A pid
+    read from a heartbeat proves nothing by itself: the conductor that wrote it may be gone and its number given to
+    another process, and a conductor that has just started holds the lock over its predecessor's heartbeat. False
+    whenever the kernel does not say.
+    """
+    try:
+        held = os.stat(ledger_for(project).research / HEARTBEAT)
+        descriptors = os.listdir("/proc/%d/fd" % pid)
+    except OSError:
+        return False
+    for number in descriptors:
+        try:
+            if not os.path.samestat(os.stat("/proc/%d/fd/%s" % (pid, number)), held):
+                continue
+            lines = Path("/proc/%d/fdinfo/%s" % (pid, number)).read_text(encoding="utf-8").splitlines()
+        except OSError:  # closed meanwhile
+            continue
+        for fields in (line.split() for line in lines if line.startswith("lock:")):
+            if {"FLOCK", "WRITE", str(pid)} <= set(fields):
+                return True
+    return False
 
 
 def ledger_for(project_or_ledger):

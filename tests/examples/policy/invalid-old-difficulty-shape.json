@@ -157,6 +157,7 @@
   "max_parallel_verdicts": 2,
   "poll_seconds": 60,
   "heartbeat_stale_s": 300,
+  "heartbeat_hung_multiple": 40,
   "acceptance_timeout_s": 600,
   "pacing": {
     "stop_at": 0.9,
