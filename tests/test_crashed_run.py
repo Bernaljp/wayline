@@ -21,7 +21,7 @@ from tests.test_run_end import GatesRunCase, KillStandsOnce, narrowed
 from tests.test_tick import HOUR, TickCase, usage_text
 from wayline import account, changes, decisions, ledger, notify, paper_judge, project, replay, run_end, tick, tickets, worker
 from wayline.conductor import Conductor, ConductorError
-from wayline.ledger import conductor_holder
+from wayline.ledger import Ledger, conductor_holder
 
 TRACE = "Traceback (most recent call last):\n  File \"conductor.py\", line 1, in wave\nKeyError: 'rung'\n"
 
@@ -29,7 +29,7 @@ TRACE = "Traceback (most recent call last):\n  File \"conductor.py\", line 1, in
 class CrashedRunTest(ConductorCase):
     """What the run leaves when an exception it does not handle ends it."""
 
-    def crash(self, failure, verb=True):
+    def crash(self, failure):
         """`wayline run` over the project, its first wave raising `failure`; the exit code, or the exception it let out."""
         with worker.use_fake(), mock.patch.object(Conductor, "_apply_controls", side_effect=failure), \
                 redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as self.err:
@@ -50,10 +50,10 @@ class CrashedRunTest(ConductorCase):
         code = ("import sys\nfrom unittest import mock\nfrom wayline import cli, conductor\n"
                 "mock.patch.object(conductor.Conductor, '_apply_controls', side_effect=KeyError('rung')).start()\n"
                 "sys.exit(cli.main(['run', '--project', sys.argv[1]]))\n")
-        done_ = subprocess.run([sys.executable, "-c", code, str(self.project)], cwd=HARNESS_ROOT, capture_output=True, text=True,
+        ran = subprocess.run([sys.executable, "-c", code, str(self.project)], cwd=HARNESS_ROOT, capture_output=True, text=True,
                                env=dict(os.environ, WAYLINE_LAUNCHER="fake"))
-        self.assertEqual(done_.returncode, 1, done_.stderr)
-        self.assertIn("KeyError: 'rung'", done_.stderr)
+        self.assertEqual(ran.returncode, 1, ran.stderr)
+        self.assertIn("KeyError: 'rung'", ran.stderr)
         self.assertEqual(self.payload("run_ended")["reason"], "crashed")
         self.assertIsNone(conductor_holder(self.project))
 
@@ -73,13 +73,13 @@ class CrashedRunTest(ConductorCase):
         self.assertEqual(self.events("run_started") + self.events("run_ended"), [])
 
     def test_a_journal_that_cannot_be_written_leaves_the_traceback_on_stderr(self):
-        append = ledger.Ledger.append_event
+        append = Ledger.append_event
 
         def full(book, event, *args, **kwargs):
             if event == "run_ended":
                 raise OSError("no space left on device")
             return append(book, event, *args, **kwargs)
-        with mock.patch.object(ledger.Ledger, "append_event", full):
+        with mock.patch.object(Ledger, "append_event", full):
             self.assertEqual(self.crash(ConductorError("the ledger commit timed out")), 1)
         self.assertEqual(self.events("run_ended"), [])
         self.assertIn("Traceback (most recent call last)", self.err.getvalue())
@@ -323,6 +323,25 @@ class DeathsTest(TickCase):
         self.run_tick()
         [ask] = self.asks()
         tickets.write_ticket(self.ledger, ask, tickets.with_answer(self.body(ask), "relaunch"))
+        self.assertTrue(self.run_tick().relaunched)
+
+    def test_an_ask_a_tick_left_half_opened_is_completed(self):
+        for _ in range(3):
+            self.dies()
+        append = Ledger.append_event
+
+        def dies_first(book, event, *args, **kwargs):
+            if event == "ticket_created":
+                raise OSError("the tick died here")
+            return append(book, event, *args, **kwargs)
+        with mock.patch.object(Ledger, "append_event", dies_first):
+            result = self.run_tick()
+        self.assertEqual((result.relaunched, len(result.problems), self.sent), (False, 1, []))
+        self.run_tick(), self.run_tick()
+        [ask] = self.asks()
+        self.assertEqual([event["ticket"] for event in self.events("decision_opened")], [ask["id"]])
+        self.assertEqual([event for event, _, _ in self.sent], ["decision_opened"])
+        self.answered(ask["id"])
         self.assertTrue(self.run_tick().relaunched)
 
     def test_an_ask_left_open_over_a_run_that_progressed_does_not_silence_the_next_deaths(self):

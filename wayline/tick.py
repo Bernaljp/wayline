@@ -15,7 +15,8 @@ tick itself, `wayline tick`, which relaunches the conductor through `launch_deta
   then it journals an answer written into a decision ticket's file, and relaunches the conductor when
   work remains and the window is open, or when a decision ticket was answered since a conductor last
   ran. A run that died `DEATHS` times in a row with no progress between is relaunched no more until the owner
-  answers the ask it opens (`ask_about_deaths`; ticket 146). `tick()` takes a `Machine`, whose clock, conductor, notifier, and relaunch the tests replace;
+  answers the ask it opens (`ask_about_deaths`; ticket 146). `tick()` takes a `Machine`, whose clock, conductor,
+  notifier, and relaunch the tests replace;
   `/usage` and `claude auth status` go through the launcher seam.
 
 - **The user units.** `init` writes `wayline-tick.service`, `wayline-tick.timer`, and
@@ -714,7 +715,8 @@ def tick(project=None, machine=None, harness_root=None, out=None):
     In order: a hung conductor ended; the login; `/usage`; the heartbeat, stopping while a conductor holds the project and has
     waved within `policy.heartbeat_stale_s`; then, whatever the window says, the jobs, the checks that are
     due, `REPORT.md`, and the notifications; last, an answer written into a decision ticket's file, the ask
-    about a run that keeps dying, and the relaunch. A step that fails is said and kept in `problems`, and the steps after it still run,
+    about a run that keeps dying, and the relaunch.
+    A step that fails is said and kept in `problems`, and the steps after it still run,
     because a report that cannot render must not keep the conductor from its relaunch. A lapsed login
     polls the jobs and ends the tick: everything after that needs the subscription, or a conductor that
     could not run on it. The lock is `tick_command`'s.
@@ -1643,6 +1645,9 @@ def _died(deaths):
 def ask_about_deaths(project, ledger, notify, say):
     """Ask the owner about a run that died `DEATHS` times in a row, once for each row; the ask's ticket id, or None.
 
+    `open_decision` finds the ask by its origin, so a later tick opens no second one, and completes one a tick that died
+    left half opened.
+
     The ticket is `human_only`, holds nothing, and carries the count and the last traceback. Until it is answered
     `relaunch_decision` relaunches nothing. Its notice goes out under every autonomy (`notify.DEATHS_ORIGIN`).
     """
@@ -1650,9 +1655,6 @@ def ask_about_deaths(project, ledger, notify, say):
     deaths = deaths_in_a_row(events)
     if len(deaths) < DEATHS or _switched_away(project, replay.replay(events)) is not None:
         return None
-    asked = _ask_of(project, deaths)
-    if asked is not None:
-        return asked["id"]
     from wayline.decisions import open_decision  # the decisions module imports the notifier and the grill, which no other step needs
     left = next((death for death in reversed(deaths) if death.traceback), None)
     evidence = ["run %d, started %s, %s" % (death.run, death.started, death.how) for death in deaths[-DEATHS:]]
@@ -1671,7 +1673,8 @@ def ask_about_deaths(project, ledger, notify, say):
                            evidence=evidence, blocking=None, human_only=True, proposed_by="tick", origin=_deaths_origin(deaths),
                            title="The run keeps dying", notify=notify, announcement=announcement,
                            quoted=("The last traceback, of run %d" % left.run, left.traceback) if left is not None else None)
-    say("  %s; opened ticket %d for the owner" % (_died(deaths), opened["ticket"]))
+    if opened["opened"]:
+        say("  %s; opened ticket %d for the owner" % (_died(deaths), opened["ticket"]))
     return opened["ticket"]
 
 
