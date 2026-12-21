@@ -70,7 +70,8 @@ the viewer. A "Waiting on you" strip on every view mirrors the account, and its 
 
 The dashboard's actions call the same functions as the verbs and need the token: answer, autonomy, pause, resume,
 cancel, rerun, the fallback and ladder consents, feedback, mark, edit, run, the stopping rule, a budget, consolidate,
-the paper order, compile, plotting, reference, choose, and making the code repository public.
+the paper order, compile, plotting, reference, choose, making the code repository public or taking over your own public
+one, and, from a card of the chat, adding a ticket, installing software, and applying a change of the harness.
 
 ## Verbs the session runs
 

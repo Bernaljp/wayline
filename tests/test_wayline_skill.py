@@ -151,7 +151,10 @@ class RoutingTest(unittest.TestCase):
         for row in self.rows:
             for command in row["commands"]:
                 rules.setdefault(command, set()).add(row["rule"])
-        self.assertIn("record", rules["ticket add"])
+        for command in ("ticket add", "tools install", "switch --autonomy", "evolve --apply"):
+            self.assertEqual(rules[command], {"confirm"}, "%s does more than record (ticket 151)" % command)
+        self.assertEqual(rules["evolve"], {"record"})
+        self.assertEqual(rules["switch --fallback"], {"record"})
         self.assertEqual(rules["consolidate"], {"confirm"})
         self.assertIn("confirm", rules["paper --yes"])
         self.assertIn("confirm", rules["paper"])
@@ -174,8 +177,10 @@ class RulesTest(unittest.TestCase):
         self.assertIn("## Record without asking", text(SKILL / "SKILL.md"))
         for words in ("materials", "references", "documents", "objectives and goals", "the owner's passages",
                       "answers to waiting decision tickets", "the owner's words as the rationale", "merges and renames of results",
-                      "a reference handed over", "harness feedback", "requests for work"):
+                      "a reference handed over", "harness feedback"):
             self.assertIn(words, self.body)
+        listed = self.body.split("## Record without asking", 1)[1].split("## Ask one line", 1)[0]
+        self.assertNotIn("requests for work", listed, "a ticket is confirmed first (ticket 151)")
         self.assertIn("one line with its id", self.body)
 
     def test_asks_one_line_only_when_unclear(self):
@@ -189,6 +194,29 @@ class RulesTest(unittest.TestCase):
         for words in ("what will happen and what it costs", "paper order", "consolidation", "irreversible list",
                       "A human-only class the owner states needs no confirmation"):
             self.assertIn(words, self.body)
+        confirmed = self.body.split("## Confirm first", 1)[1].split("## Batches", 1)[0]
+        for command in ("wayline ticket add", "wayline tools install", "wayline switch --autonomy", "wayline evolve --apply"):
+            self.assertIn("`%s`" % command, confirmed)
+
+    def test_the_references_say_where_the_yes_of_each_of_the_four_comes_from(self):
+        """Ticket 151: in a terminal a confirm row is the owner's yes, which setup's own question may already hold."""
+        setup, evolve = flat(SKILL / "setup.md"), flat(SKILL / "evolve.md")
+        self.assertIn("The answer to this question is the yes for every tool it names", setup)
+        self.assertIn("for which those words are the yes", setup)
+        self.assertIn("Their answer to this question is the yes the setting needs", setup)
+        self.assertIn("The yes is their answer to that", evolve)
+        for body in (setup, evolve):
+            self.assertIn("In the dashboard's chat", body)
+
+    def test_the_user_guide_names_every_request_that_comes_back_as_a_card(self):
+        guide = flat(HARNESS_ROOT / "docs" / "guide" / "talking.md")
+        cards = guide.split("These requests come back as a card:", 1)[1].split("In a Claude Code session there is no card", 1)[0]
+        for words in ("starting the run", "the paper order", "compilation for another venue", "consolidation", "the stopping rule or a budget",
+                      "code repository public", "your own public one", "a ticket for work", "installing software", "the autonomy",
+                      "wayline evolve --apply", "its title, its touch set, and its acceptance commands"):
+            self.assertIn(words, cards)
+        records = guide.split("**Records without asking**", 1)[1].split("**Asks one line**", 1)[0]
+        self.assertNotIn("requests for work", records)
 
     def test_never_does_the_research_and_nothing_lives_only_in_the_conversation(self):
         for words in ("never does the research", "digests code renders", "one ticket", "`wayline ticket add`",

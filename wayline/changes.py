@@ -86,7 +86,7 @@ __all__ = [
     "ChangeError", "Proof", "EVOLVER", "LIST_SCHEMA", "CHANGE_SCHEMA", "FEEDBACK_DIR", "CHANGES_DIR", "EVOLVE_JSON", "SOURCES",
     "RETROSPECTIVE", "FIGURE", "file_from_figure", "HARNESS_KIND", "LADDER_KEYS", "STATUSES", "file_feedback", "take_dropped", "pending_feedback", "read_state",
     "mark_read", "claim", "release", "evolver_tier", "evolves_on_fable", "is_ladder_change", "target_problem", "check_list", "touches_for",
-    "read_changes", "read_change", "change_of", "global_change", "file_changes", "apply_proposal", "ladder_answered", "approves",
+    "read_changes", "read_change", "change_of", "global_change", "file_changes", "proposed_change", "apply_proposal", "ladder_answered", "approves",
     "evolve_prompt", "evolve", "retrospective", "render_retrospective", "notable", "file_retrospective", "after_run",
     "proposal_lines", "prove", "global_worktree", "add_global_worktree", "remove_global_worktree", "check_global", "settle_global",
     "set_status", "changes_view", "render_report", "feedback_command", "evolve_command",
@@ -652,16 +652,22 @@ def file_changes(project, answer, *, harness_root=HARNESS_ROOT, autonomy=None, n
     return kept
 
 
+def proposed_change(project, identifier):
+    """The change record the owner may apply: a global one that was only proposed. Raises `ChangeError` for any other."""
+    record = read_change(project, identifier)
+    if record is None:
+        raise ChangeError("%s holds no change record %s" % (project, identifier))
+    if record["status"] != PROPOSED:
+        raise ChangeError("change record %s is %s, not proposed; there is nothing to apply" % (identifier, record["status"]))
+    return record
+
+
 def apply_proposal(project, identifier, *, harness_root=HARNESS_ROOT, notify=None, pre_check=True):
     """`wayline evolve --apply <id>`: the owner's word on a proposed global change; its harness ticket is filed now."""
     project = Path(project).resolve()
     ledger = Ledger(project)
     with ledger.lock():
-        record = read_change(project, identifier)
-        if record is None:
-            raise ChangeError("%s holds no change record %s" % (project, identifier))
-        if record["status"] != PROPOSED:
-            raise ChangeError("change record %s is %s, not proposed; there is nothing to apply" % (identifier, record["status"]))
+        record = proposed_change(project, identifier)
         index = registry.build(project, harness_root, pre_check=pre_check)
         record = _file_ticket(project, ledger, record, index, notify)
         refresh_graph(project, ledger=ledger, events=ledger.read_events()[0], force=True)

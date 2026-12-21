@@ -10,7 +10,8 @@ registry, code numbers it from the next free id and writes `research/tickets/NN-
 `ticket_created` with `proposed_by: human` (the owner asked for it) and `assigned`, and regenerates `graph.json`.
 Nothing is written when any check fails, and every failure is named at once.
 
-A drafted ticket takes nothing back and asks for no confirmation: the owner's request is the word. A new line of work
+A drafted ticket puts work in the graph with acceptance commands the harness runs, so the routing table confirms it first
+(ticket 151): the owner's yes in a terminal's conversation, a card in the dashboard's chat. It takes nothing back. A new line of work
 that needs a claim is not a drafted ticket; it is an objective, and goes through `wayline specify --amend`.
 """
 
@@ -24,7 +25,7 @@ from wayline.cli import json_text, parse_args
 from wayline.ledger import Ledger, LedgerError
 from wayline.project import ProjectError, find_project
 
-__all__ = ["DraftError", "KEY", "add_drafted", "ticket_command"]
+__all__ = ["DraftError", "KEY", "as_plan", "add_drafted", "ticket_command"]
 
 KEY = "T1"  # the draft's key inside the one-ticket plan it is checked as, when the session gave none
 
@@ -37,6 +38,13 @@ class DraftError(ValueError):
         self.failures = list(failures)
 
 
+def as_plan(draft):
+    """The one-ticket plan a draft is checked as; raises `DraftError` for a draft that is no object."""
+    if not isinstance(draft, dict):
+        raise DraftError("a drafted ticket is one JSON object in the shape the planner returns a ticket in")
+    return {"tickets": [dict({"key": KEY}, **draft)], "decisions": [], "notes": []}
+
+
 def add_drafted(project, draft, *, harness_root=HARNESS_ROOT, timeout_s=None):
     """Check one drafted ticket as the planner's are, then write it and place it in the graph; returns what was written.
 
@@ -44,11 +52,7 @@ def add_drafted(project, draft, *, harness_root=HARNESS_ROOT, timeout_s=None):
     check refuses it, and `plan.PlanError` when the project changed under it between the check and the write.
     """
     project = Path(project).resolve()
-    if not isinstance(draft, dict):
-        raise DraftError("a drafted ticket is one JSON object in the shape the planner returns a ticket in")
-    item = dict(draft)
-    item.setdefault("key", KEY)
-    record = {"tickets": [item], "decisions": [], "notes": []}
+    record = as_plan(draft)
     ledger = Ledger(project)
     events, _ = ledger.read_events()
     index = registry.build(project, harness_root=harness_root, events=events, pre_check=False)

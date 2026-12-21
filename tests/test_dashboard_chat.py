@@ -9,11 +9,15 @@ dashboard's `ACTIONS` whitelist. Nothing sleeps: a test waits on the server's ow
 import http.client
 import json
 import time
+from unittest import mock
 
 from tests.projects import ProjectTestCase
 from tests.test_dashboard_views import Answer, Serving
-from wayline import chat, worker
+from wayline import chat, software, worker
 from wayline.dashboard import ACTIONS, TOKEN_HEADER
+from wayline.ledger import Ledger
+from wayline.tickets import read_tickets
+from wayline.tools import ToolsError
 from wayline.worker import Envelope
 
 TOKEN = "a-token-the-chat-acts-with"
@@ -220,3 +224,129 @@ class CardTest(ChatServedCase):
         sent = self.send("add an objective")
         self.answered(sent["id"])
         self.assertEqual(self.post("/chat/%d/card" % sent["id"], {"choice": "confirm"}).status, 400)
+
+
+class FourVerbsCardTest(ChatServedCase):
+    """The four verbs that do more than record (ticket 151): each comes back as a card, runs on Confirm through `ACTIONS` as
+    its verb would, does nothing on Not now, and says on the card what its verb refused."""
+
+    CHANGE = {"id": "001-smaller-tickets", "title": "Tell the planner to cut smaller tickets", "feedback": None,
+              "observed": {"text": "The tickets were too big.", "journal_events": []}, "desired": "Tickets one session can finish.",
+              "mechanism": "prompt", "scope_kind": "global", "risk": "medium", "target": "prompts/roles/planner.md", "keys": [],
+              "fixture": "role/planner-small-tickets", "status": "proposed", "ticket": None, "decision": None, "branch": None,
+              "worktree": None, "difficulty": 2, "acceptance": ["grep -qi smaller prompts/roles/planner.md"]}
+
+    def setUp(self):
+        super().setUp()
+        self.ledger = Ledger(self.project)
+        self.ledger.write_json("changes/001-smaller-tickets.json", self.CHANGE, schema="change")
+
+    def draft(self, **changed):
+        return dict({"title": "Add the CSV export", "kind": "code", "difficulty": 2, "blocked_by": [], "touches": ["src/export.py"],
+                     "acceptance": {"machine": ["test -f src/export.py"]}, "objectives": [], "context_pack": ["research/OBJECTIVES.md"],
+                     "origin": "the owner asked for a CSV", "demo": "src/export.py writes results.csv"}, **changed)
+
+    def offered(self, action, args):
+        self.fake.script(reply("Yours to confirm.", card={"action": action, "args": args, "what": "x", "cost": "none"}), role=chat.ROLE)
+        message = self.answered(self.send("do it")["id"])
+        self.assertIsNotNone(message["card"], message["reply"])
+        self.assertEqual(message["card"]["state"], "open")
+        return message["id"]
+
+    def settle(self, number, choice):
+        return self.post("/chat/%d/card" % number, {"choice": choice})
+
+    def confirmed(self, action, args):
+        answer = self.settle(self.offered(action, args), "confirm")
+        self.assertEqual(answer.status, 200, answer.body)
+        self.assertEqual(answer.json["message"]["card"]["state"], "confirmed")
+        return answer.json["outcome"]["report"]
+
+    def held(self):
+        """What any of the four would change: the settings, the tickets, the change record, and the journal but for the
+        account a chat session reads first."""
+        events = [event for event in self.ledger.read_events()[0] if event["event"] != "report_rendered"]
+        return (self.harness(), [ticket["id"] for ticket in read_tickets(self.project)], self.change()["status"], len(events))
+
+    def harness(self):
+        return json.loads((self.project / "harness.json").read_text(encoding="utf-8"))
+
+    def change(self):
+        return json.loads((self.project / "research" / "changes" / "001-smaller-tickets.json").read_text(encoding="utf-8"))
+
+    def installing(self, **options):
+        return self.enterContext(mock.patch.object(software, "install_project_tool", **options))
+
+    def test_not_now_does_nothing_and_neither_does_offering_the_card(self):
+        install = self.installing()
+        for action, args in (("ticket_add", {"ticket": self.draft()}), ("tools_install", {"name": "octave"}),
+                             ("autonomy", {"autonomy": "interactive"}), ("evolve_apply", {"change": self.CHANGE["id"]})):
+            with self.subTest(action=action):
+                held = self.held()
+                number = self.offered(action, args)
+                self.assertEqual(self.held(), held)
+                answer = self.settle(number, "not now")
+                self.assertEqual((answer.status, answer.json["message"]["card"]["state"]), (200, "not now"))
+                self.assertEqual(self.settle(number, "confirm").status, 400, "set aside is settled")
+                self.assertEqual(self.held(), held)
+        install.assert_not_called()
+
+    def test_confirming_a_ticket_places_it_in_the_graph(self):
+        report = self.confirmed("ticket_add", {"ticket": self.draft()})
+        [ticket] = [ticket for ticket in read_tickets(self.project) if ticket["id"] == report["ticket"]]
+        self.assertEqual((ticket["title"], ticket["acceptance"]["machine"], ticket["proposed_by"]),
+                         ("Add the CSV export", ["test -f src/export.py"], "human"))
+
+    def test_confirming_an_install_installs_that_tool_and_journals_it(self):
+        install = self.installing(return_value={"executable": "/x/octave", "version": "9.2"})
+        with mock.patch("wayline.real_backend"):
+            self.assertEqual(self.confirmed("tools_install", {"name": "octave"})["version"], "9.2")
+        self.assertEqual(install.call_args.args, ("octave",))
+        self.assertFalse(install.call_args.kwargs["change"], "a card never changes an installed tool")
+        [event] = [event for event in self.ledger.read_events()[0] if event["event"] == "tool_installed"]
+        self.assertEqual((event["payload"]["name"], event["payload"]["outcome"]), ("octave", "installed"))
+
+    def test_confirming_the_autonomy_sets_it(self):
+        self.confirmed("autonomy", {"autonomy": "interactive"})
+        self.assertEqual(self.harness()["autonomy"], "interactive")
+
+    def test_confirming_a_change_files_its_harness_ticket(self):
+        report = self.confirmed("evolve_apply", {"change": self.CHANGE["id"]})
+        self.assertEqual((self.change()["status"], self.change()["ticket"]), ("open", report["ticket"]))
+        [ticket] = [ticket for ticket in read_tickets(self.project) if ticket["id"] == report["ticket"]]
+        self.assertEqual(ticket["kind"], "harness")
+
+    def test_what_a_verb_refuses_stays_on_the_open_card_saying_why(self):
+        self.installing(side_effect=ToolsError("conda-forge did not answer"))
+        self.enterContext(mock.patch("wayline.real_backend"))
+        apply = self.offered("evolve_apply", {"change": self.CHANGE["id"]})
+        self.ledger.write_json("changes/001-smaller-tickets.json", dict(self.CHANGE, status="applied"), schema="change")
+        for number, why in (
+                (self.offered("ticket_add", {"ticket": self.draft(touches=["research/OBJECTIVES.md"])}), "research/"),
+                (self.offered("ticket_add", {"ticket": self.draft(acceptance={"machine": ["true"]})}), "passes at the base commit"),
+                (self.offered("tools_install", {"name": "octave"}), "conda-forge did not answer"),
+                (self.offered("autonomy", {"autonomy": "autonomous"}), "no objective is open"),
+                (apply, "not proposed")):
+            with self.subTest(why=why):
+                if why == "no objective is open":
+                    self.enterContext(mock.patch("wayline.objectives.open_objectives", return_value=[]))
+                answer = self.settle(number, "confirm")
+                self.assertEqual(answer.status, 400, answer.body)
+                self.assertIn(why, answer.json["error"])
+                [card] = [message["card"] for message in self.thread()["messages"] if message["id"] == number]
+                self.assertEqual(card["state"], "open")
+                self.assertIn(why, card["error"])
+
+    def test_the_three_new_actions_need_the_token_and_refuse_a_body_they_do_not_take(self):
+        install = self.installing()
+        held = self.held()
+        for action, args in (("ticket_add", {"ticket": self.draft()}), ("tools_install", {"name": "octave"}),
+                             ("evolve_apply", {"change": self.CHANGE["id"]})):
+            with self.subTest(action=action):
+                self.assertEqual(self.post("/actions/" + action, args, token=None).status, 403)
+                self.assertEqual(self.post("/actions/" + action, dict(args, yes=True)).status, 400)
+                self.assertEqual(self.post("/actions/" + action, {}).status, 400)
+        self.assertEqual(self.post("/actions/tools_install", {"name": "curl"}).status, 400)
+        self.assertEqual(self.post("/actions/tools_install", {"name": "matlab", "at": "matlab"}).status, 400)
+        self.assertEqual(self.held(), held)
+        install.assert_not_called()

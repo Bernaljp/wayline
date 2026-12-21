@@ -36,7 +36,9 @@ the human-only classes) and the settings in `harness.json`. It takes information
 `wayline objective add`'s, and a spec carrying `goal` is refused. Ask, in one round with a recommendation each,
 what the owner did not say and the material does not answer:
 
-- **Autonomy**: `interactive`, `checkpoints` (the default), or `autonomous`.
+- **Autonomy**: `interactive`, `checkpoints` (the default), or `autonomous`. Their answer to this question is the yes
+  the setting needs, so the intake records it. In the dashboard's chat the intake never raises it: leave `autonomy` out
+  there, and return the autonomy's card once an objective is recorded.
 - **Radius**: `strict`, `moderate` (the default), or `exploratory`.
 - **The fallback consent** `model_fallback`, what becomes of Fable work while Fable's weekly window is spent: `auto`
   falls back to Opus without asking, `ask` waits for the owner's answer, `wait` waits for the reset. Not said, pass
@@ -171,10 +173,10 @@ Q1` for a prerequisite, `--human-only` for a class `harness.json` lists, `--irre
 be taken back), ask each tier `wayline grill --project .` prints in one message, record each answer with
 `wayline grill answer <Q> "<answer>" --rationale "<their reason>" --project .`, and settle each term with
 `wayline grill term "<term>" "<definition>" --project .` before the next tier. Under `autonomous`, or once the
-owner says to decide the rest (`wayline switch --autonomy autonomous --project .` first), the decider takes every
-question that is not human-only or irreversible: `wayline grill --decide-rest --project .`, given the longest
-timeout your shell allows. Never answer a question for the decider: an answer you record is recorded as the
-owner's.
+owner says to decide the rest (`wayline switch --autonomy autonomous --project .` first, for which those words are the
+yes; in the dashboard's chat it is a card), the decider takes every question that is not human-only or irreversible:
+`wayline grill --decide-rest --project .`, given the longest timeout your shell allows. Never answer a question for the
+decider: an answer you record is recorded as the owner's.
 
 ## Setup 5/10: the stopping rule and budgets
 
@@ -215,8 +217,8 @@ back: how many tickets, which run first, which decision tickets wait.
 
 Run `wayline tools needs --project .`. When the planned work needs software this machine lacks, it prints one
 question: every free tool with its route and sizes, and any licensed software the owner installs. Ask it in one
-question, and on the owner's yes install each one they did not leave: `wayline tools install <name> --yes
---project .`. Licensed software is where the owner says it is: `wayline tools install matlab --at <path>`. When
+question, and install each one they did not leave: `wayline tools install <name> --yes --project .`. The answer to this
+question is the yes for every tool it names, and for no other; in the dashboard's chat each install is a card. Licensed software is where the owner says it is: `wayline tools install matlab --at <path>`. When
 nothing is needed, say so in one line.
 
 ## Setup 7/10: the code repository
@@ -299,4 +301,5 @@ with `wayline plan confirm --project .` or `wayline plan revise "<what to change
 moves the phase to P5; on the owner's yes, start the run with `wayline run --detach --project .`.
 
 Never lower autonomy on your own. When the owner wants it lowered, tell them how: stop the conductor
-(`wayline stop --project .`), then `wayline switch --autonomy checkpoints --project .` once it has ended.
+(`wayline stop --project .`), then `wayline switch --autonomy checkpoints --project .` once it has ended, their word for
+it being the yes.

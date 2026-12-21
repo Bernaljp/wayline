@@ -54,7 +54,10 @@ ssh -o ServerAliveInterval=30 -o ExitOnForwardFailure=yes -N -L 8765:127.0.0.1:8
 
 Then open the printed URL in the laptop's browser. Every action needs the token the URL carries, kept in
 `~/.wayline/dashboard.json`; when the service writes to the user journal the URL is printed without it, so read the
-token from that file. Binding wider (`wayline serve --bind 0.0.0.0`) makes every request need the token. The
-dashboard spends no tokens of your subscription except through its chat.
+token from that file. The dashboard answers only at its own address, `127.0.0.1` or `localhost` with its own port, so
+that a web page you have open cannot read it through a domain of its own: forward the same port at both ends, as the
+line above does. A tunnel from another local port is refused, and the refusal prints the line that works. Binding wider
+(`wayline serve --bind 0.0.0.0`) makes every request need the token, at any address. The dashboard spends no tokens of
+your subscription except through its chat.
 
 Nothing here differs between the autonomies.
