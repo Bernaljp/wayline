@@ -23,6 +23,8 @@ import time
 from pathlib import Path
 
 DEADLINE_S = 30
+# What a browser is given to answer at all: on a runner that never started it before, its first start has taken over 30 s.
+START_S = 120
 # What Chromium answers an evaluation whose page navigated away while it ran: the page, and the promise with it, is gone.
 NAVIGATED = re.compile(r"Inspected target navigated or closed|Execution context was destroyed|Cannot find context with specified id")
 
@@ -93,6 +95,11 @@ class Browser:
         self._lock = threading.Condition()
         self._reader = threading.Thread(target=self._read, daemon=True)
         self._reader.start()
+        try:
+            self.send("Browser.getVersion", wait_s=START_S)
+        except BrowserError:
+            self.process.kill()
+            raise
 
     def _read(self):
         buffer = b""
