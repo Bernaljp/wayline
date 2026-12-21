@@ -1082,7 +1082,8 @@ def _paced_out(project, policy):
     if view.pause is not None:
         return "the run ended paused on a usage window until %s" % view.pause.get("resets_at")
     action = view.pacing.get("fable_action" if evolves_on_fable(policy) else "action") or "normal"
-    if action != "normal":
+    # A blind `cheap_only` (ticket 144) holds nothing here: a run that read no window must still be able to end its work.
+    if action != "normal" and not pacing.is_blind(view.pacing):
         return "pacing is `%s`, which holds a max-effort session" % action
     return None
 
