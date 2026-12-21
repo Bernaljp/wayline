@@ -27,7 +27,7 @@ from pathlib import Path
 
 from tests.paths import HARNESS_ROOT
 from tests.projects import ProjectTestCase
-from wayline import TAG, dag
+from wayline import TAG, dag, tickets
 from wayline.dashboard import (
     DashboardError, DashboardHandler, IDLE_TIMEOUT_S, LOOPBACK, READINGS_TTL_S, SSE_RETRY_MS,
     TOKEN_COOKIE, TOKEN_HEADER, TAIL_LINES_MAX,
@@ -591,6 +591,21 @@ class TicketEndpointTest(DashboardTestCase):
         failure = self.api("/tickets/8").json["last_failure"]
         self.assertEqual((failure["reason"], failure["next"], failure["command"]),
                          ("the Type-B verdict rejected the result", "split", None))
+
+    def test_the_failure_is_current_while_the_ticket_waits_for_its_next_step_and_until_a_session_starts(self):
+        """The ticket's rule: nothing was launched or resumed since, and the ticket is not done. One that waits for its tier up
+        or its redo is `open` again, and one the planner split is `parked`."""
+        self.append("ticket_failed", {"ticket": 8, "attempt": 1, "reason": "no", "next": "tier_up"}, ticket=8)
+        current = lambda: self.api("/tickets/8").json["last_failure"]["current"]
+        [path] = tickets.tickets_dir(self.project).glob("08-*.md")
+        fields, body = tickets.read_ticket(path)
+        for status, expected in (("failed", True), ("open", True), ("parked", True), ("needs_human", True), ("done", False), ("accepted", False)):
+            with self.subTest(status=status):
+                tickets.write_ticket(self.ledger, dict(fields, status=status), body)
+                self.assertEqual(current(), expected)
+        tickets.write_ticket(self.ledger, dict(fields, status="running"), body)
+        self.append("ticket_resumed", {"ticket": 8, "attempt": 1, "session_id": "s", "reason": "acceptance_failed"}, ticket=8)
+        self.assertFalse(current(), "its session was resumed")
 
     def test_the_failure_is_current_while_its_attempt_is_the_latest_and_the_ticket_still_failed(self):
         self.append("ticket_failed", {"ticket": 8, "attempt": 1, "reason": "no", "next": "tier_up"}, ticket=8)

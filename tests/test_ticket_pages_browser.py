@@ -136,6 +136,32 @@ class TicketPagesTest(BrowserCase, DrawnProjectCase):
                     self.assertIn("no such log", self.page.evaluate("document.getElementById('logs-note').textContent"))
                     self.assertNotIn("nothing has been written", self.page.evaluate("document.getElementById('logs-tail').textContent"))
 
+    def test_a_dropped_connection_is_said_and_the_log_is_read_on(self):
+        number = self.fail("acceptance")
+        self.land("log/session/%d/1" % number)
+        tail, note = "document.getElementById('logs-tail').textContent", "document.getElementById('logs-note').textContent"
+        self.page.wait_for(tail + ".includes('result')")
+        self.page.evaluate("window.asIs = window.fetch; window.fetch = (path, ...rest) => String(path).includes('/logs/')"
+                           " ? Promise.reject(new TypeError('Failed to fetch')) : window.asIs(path, ...rest); void 0")
+        self.page.wait_for(note + ".includes('Failed to fetch')")
+        self.assertIn("result", self.page.evaluate(tail), "what was read stays")
+        self.assertFalse(self.page.evaluate("Boolean(document.getElementById('logs-missing'))"))
+        with (self.project / "research" / "sessions" / str(number) / "1" / "stream.jsonl").open("a") as stream:
+            stream.write('{"type": "later"}\n')
+        self.page.evaluate("window.fetch = window.asIs; void 0")
+        self.page.wait_for(tail + ".includes('later') && " + note + ".includes('bytes')")
+
+    def test_the_words_of_a_dropped_connection_go_when_the_log_is_read_again_though_nothing_was_added_to_it(self):
+        number = self.fail("acceptance")
+        self.land("log/session/%d/1" % number)
+        note = "document.getElementById('logs-note').textContent"
+        self.page.wait_for(note + ".includes('bytes') && Object.keys(state.tags).some((key) => key.startsWith('log:'))")
+        self.page.evaluate("pollLog()")  # read to its end, so the next read is answered 304
+        self.page.evaluate("window.asIs = window.fetch; window.fetch = () => Promise.reject(new TypeError('Failed to fetch')); void 0")
+        self.page.wait_for(note + ".includes('Failed to fetch')")
+        self.page.evaluate("window.fetch = window.asIs; void 0")
+        self.page.wait_for(note + ".includes('bytes')")
+
     def test_a_ticket_that_has_launched_and_written_nothing_yet_keeps_the_words_of_an_empty_log(self):
         number = self.fail("worker")
         self.ledger.append_event("ticket_launched", {"ticket": number, "attempt": 2, "role": "plotter", "model": "opus", "effort": "medium",
@@ -149,7 +175,7 @@ class TicketPagesTest(BrowserCase, DrawnProjectCase):
         for banner in (False, True):
             if banner:
                 self.ledger.append_event("run_started", {"autonomy": "checkpoints"})
-                self.ledger.append_event("paused", {"window": "seven_day", "resets_at": "2026-12-24T09:30:00Z", "utilization": 1.0})
+                self.ledger.append_event("paused", {"window": "seven_day", "resets_at": "2099-12-24T09:30:00Z", "utilization": 1.0})
             for width, height, mobile in ((1400, 900, False), (390, 844, True)):
                 for route in ("ticket/%d" % number, "log/session/%d/1" % number):
                     with self.subTest(banner=banner, width=width, route=route):

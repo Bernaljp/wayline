@@ -66,7 +66,7 @@ async function get(path, key) {
   if (tag) headers['If-None-Match'] = tag;
   const response = await fetch(path, { cache: 'no-store', headers });
   if (response.status === 304) return null;
-  if (!response.ok) throw new Error(`${path}: ${response.status} ${await response.text()}`);
+  if (!response.ok) throw Object.assign(new Error(`${path}: ${response.status} ${await response.text()}`), { status: response.status });
   const etag = response.headers.get('ETag');
   if (etag) state.tags[cache] = etag;
   return response.json();
@@ -1374,12 +1374,20 @@ async function pollLog() {
   // Not `encodeURIComponent`: a session id like `3/1/resume-1` must reach the route with its
   // slashes literal, since the server matches the path itself rather than a decoded one.
   const path = `/api/projects/${encodeURIComponent(state.project)}/logs/${current.kind}/${current.id}?since=${since}`;
+  const cache = `log:${current.kind}:${current.id}`;
   let tail;
   try {
-    tail = await get(path, `log:${current.kind}:${current.id}`);
+    tail = await get(path, cache);
   } catch (failure) {
     if (current !== state.log) return;
-    // An id that names no log: said, with the way back to the board, and no longer polled.
+    if (failure.status !== 400 && failure.status !== 404) {
+      // A dropped connection, or a server that broke: said, and read again at the next poll, whose answer then replaces
+      // these words even when the log did not grow.
+      delete state.tags[cache];
+      noteText('logs-note', String(failure.message || failure), true);
+      return;
+    }
+    // The server's own word that the address names no log: said, with the way back to the board, and no longer polled.
     const pre = document.getElementById('logs-tail');
     pre.textContent = '';
     pre.append(`${logName(current.kind, current.id)}: ${String(failure.message || failure)}`);
