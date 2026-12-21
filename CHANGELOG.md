@@ -85,7 +85,8 @@ lists it read-only, marked with its tag.
   characters shown as escapes: a ticket's title, touch set, and acceptance commands as they will run. The command's own
   guard now reads a flag cut short as argparse does (`evolve --app` is `evolve --apply`), for every confirmed verb, and
   `tools package python needs` is no longer taken for `tools needs`. An intake run by the chat refuses to raise the
-  autonomy, as it refuses a budget. In a terminal's conversation a `confirm` row is the owner's yes, and `setup.md` and
+  autonomy, as it refuses a budget, and `wayline evolve` run by the chat keeps a global change as a proposal, as under
+  `autonomous`, which the `evolve_apply` card then files. In a terminal's conversation a `confirm` row is the owner's yes, and `setup.md` and
   `evolve.md` say where it comes from: the answer to the question setup just asked is one.
 
 - A run that cannot read its usage windows slows down, and no five hours take more launches than a set number (ticket 144; Implementation Decision 5).
