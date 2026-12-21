@@ -53,11 +53,12 @@
     "acceptance_timeout_s": {"type": "number", "minimum": 1},
     "pacing": {
       "type": "object",
-      "required": ["stop_at", "cheap_at"],
+      "required": ["stop_at", "cheap_at", "blind_ticks"],
       "additionalProperties": false,
       "properties": {
         "stop_at": {"type": "number", "minimum": 0, "maximum": 1},
-        "cheap_at": {"type": "number", "minimum": 0, "maximum": 1}
+        "cheap_at": {"type": "number", "minimum": 0, "maximum": 1},
+        "blind_ticks": {"type": "integer", "minimum": 1, "description": "the consecutive ticks that read no five-hour or all-models window, from /usage or from a worker's stream, after which the action is cheap_only until a reading comes (Implementation Decisions 5; ticket 144)"}
       }
     },
     "model_fallback": {
@@ -309,7 +310,7 @@
       }
     },
     "quiet_hours": {"type": "null", "description": "none until a night is measured (Implementation Decisions 14)"},
-    "per_window_worker_budget": {"type": "null", "description": "none until a night is measured (Implementation Decisions 14)"}
+    "per_window_worker_budget": {"type": ["integer", "null"], "minimum": 1, "description": "the ticket_launched and ticket_resumed events the conductor may journal in any five hours, counted from the journal; null sets no cap (Implementation Decisions 14; ticket 144)"}
   },
   "$defs": {
     "model": {"type": "string", "enum": ["haiku", "sonnet", "opus", "fable"]},

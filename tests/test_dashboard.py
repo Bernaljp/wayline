@@ -868,7 +868,7 @@ class ServerSentEventsTest(DashboardTestCase):
         """Open the stream and return the socket with its headers already read."""
         client = socket.create_connection((self.host, self.port), timeout=timeout)
         self.addCleanup(client.close)
-        request = "GET /api/projects/%s/journal?transport=sse&since=%d HTTP/1.1\r\nHost: %s\r\n" % (self.project_id, since, self.host)
+        request = "GET /api/projects/%s/journal?transport=sse&since=%d HTTP/1.1\r\nHost: %s:%d\r\n" % (self.project_id, since, self.host, self.port)
         if last_event_id is not None:
             request += "Last-Event-ID: %s\r\n" % last_event_id
         client.sendall((request + "\r\n").encode("ascii"))
@@ -1094,6 +1094,9 @@ class PageDesignTest(unittest.TestCase):
             with self.subTest(status=status):
                 self.assertIn('rect[fill="%s"]' % fill, sheet)
                 self.assertIn('fill="%s"' % fill, drawn)
+        # The fill of a status the table lacks has its rule too, in the light palette and the dark one.
+        self.assertIn('rect[fill="%s"]' % dag.NEUTRAL_FILL, sheet)
+        self.assertEqual(sheet.count("--node-unknown:"), 3, "light, and the dark of both its blocks")
 
     def test_the_stylesheet_holds_one_scale_of_each_kind(self):
         sheet = self.SHEET.read_text(encoding="utf-8")
@@ -1182,6 +1185,85 @@ class TokenRuleTest(DashboardTestCase):
         self.assertEqual(DashboardHandler.timeout, IDLE_TIMEOUT_S)
         self.assertGreater(IDLE_TIMEOUT_S, 5)
         self.assertLessEqual(IDLE_TIMEOUT_S, 60)
+
+
+class HostHeaderTest(DashboardTestCase):
+    """On the loopback bind no view needs the token, so the `Host` header decides (ticket 151): a page on another site can
+    point its own domain at 127.0.0.1 (DNS rebinding), and its browser then names that domain in every request."""
+
+    token = "a-token-no-refusal-may-print"
+
+    def paths(self):
+        """One path of every kind a GET answers: the static files, the views, the logs, the downloads, and the stream."""
+        base = "/api/projects/%s" % self.project_id
+        return ("/", "/app.js", "/style.css", "/api/projects", base + "/overview", base + "/journal?since=0", base + "/tickets",
+                base + "/graph.svg", base + "/chat", base + "/download/research/journal.jsonl")
+
+    def ask(self, path, *hosts, method="GET"):
+        """A request naming `hosts`, one `Host` header each; none sends no `Host` at all."""
+        connection = http.client.HTTPConnection(self.host, self.port, timeout=10)
+        try:
+            connection.putrequest(method, path, skip_host=True)
+            for host in hosts:
+                connection.putheader("Host", host)
+            connection.endheaders()
+            return Response(connection.getresponse())
+        finally:
+            connection.close()
+
+    def test_the_servers_own_address_is_answered_by_number_and_by_name(self):
+        for host in ("127.0.0.1:%d" % self.port, "localhost:%d" % self.port, "LocalHost:%d" % self.port):
+            for path in self.paths():
+                with self.subTest(host=host, path=path):
+                    self.assertEqual(self.ask(path, host).status, 200)
+
+    def test_any_other_host_is_refused_on_every_path(self):
+        own, other = self.port, self.port % 65535 + 1
+        for host in ("evil.example", "evil.example:%d" % own, "EVIL.EXAMPLE:%d" % own, "127.0.0.1", "localhost", "127.0.0.1:", "localhost:%d" % other,
+                     "127.0.0.1:%d" % other, "127.0.0.1:%d.evil.example" % own, "127.0.0.1.evil.example:%d" % own, "localhost.:%d" % own,
+                     "evil.example@127.0.0.1:%d" % own, "127.0.0.1:0%d" % own, "127.1:%d" % own, "0.0.0.0:%d" % own, "[::1]:%d" % own, "",
+                     "127.0.0.1:%d, evil.example" % own):
+            for path in self.paths():
+                with self.subTest(host=host, path=path):
+                    self.assertEqual(self.ask(path, host).status, 403)
+
+    def test_no_host_or_two_of_them_are_refused(self):
+        own = "127.0.0.1:%d" % self.port
+        for path in self.paths():
+            with self.subTest(path=path):
+                self.assertEqual(self.ask(path).status, 403)
+                self.assertEqual(self.ask(path, own, "evil.example").status, 403)
+                self.assertEqual(self.ask(path, "evil.example", own).status, 403)
+
+    def test_the_token_in_the_url_or_the_cookie_does_not_stand_in_for_the_host(self):
+        self.assertEqual(self.ask("/api/projects?token=" + self.token, "evil.example:%d" % self.port).status, 403)
+
+    def test_the_refusal_names_the_address_and_the_tunnel_that_work_and_nothing_of_the_ledger(self):
+        refused = self.ask("/api/projects", "evil.example:9")
+        self.assertIn("http://127.0.0.1:%d/" % self.port, refused.text)
+        self.assertIn(tunnel_line(self.port), refused.text, "a tunnel from another local port is told the line that works")
+        for kept in (self.token, self.project_id, str(self.project), "evil.example"):
+            self.assertNotIn(kept, refused.text)
+        self.assertNotIn("set-cookie", refused.headers)
+
+    def test_a_head_request_is_answered_with_nothing_whatever_its_host(self):
+        for host in ("127.0.0.1:%d" % self.port, "evil.example:%d" % self.port):
+            answer = self.ask("/api/projects", host, method="HEAD")
+            self.assertEqual((answer.status, answer.body), (501, b""))
+
+
+class HostOnAWideBindTest(DashboardTestCase):
+    """A dashboard bound wider is reached by any name the machine has, and the token decides on every request."""
+
+    require_token = True
+    token = "a-token-with-enough-entropy-to-stand-in"
+
+    def test_the_token_decides_and_the_host_does_not(self):
+        for host in ("workstation.example:%d" % self.port, "127.0.0.1:%d" % self.port):
+            for path in ("/", "/app.js", "/api/projects"):
+                with self.subTest(host=host, path=path):
+                    self.assertEqual(self.get(path, {"Host": host}).status, 403)
+                    self.assertEqual(self.get(path, {"Host": host, TOKEN_HEADER: self.token}).status, 200)
 
 
 class IdleConnectionTest(DashboardTestCase):

@@ -106,7 +106,7 @@ class PolicyTest(unittest.TestCase):
         self.assertEqual(policy["heartbeat_hung_multiple"], 40)
         self.assertGreater(300 * 40, max(budget["max_minutes"] for budget in policy["budget"].values()) * 60,
                            "a wave waits for a session of any budget without beating, and is not hung")
-        self.assertEqual(policy["pacing"], {"stop_at": 0.90, "cheap_at": 0.80})
+        self.assertEqual(policy["pacing"], {"stop_at": 0.90, "cheap_at": 0.80, "blind_ticks": 4})
         self.assertEqual(policy["context_pack"]["max_chars"], {"sonnet": 120000, "opus": 200000, "fable": 300000})
         self.assertEqual(policy["escalation"]["raise_after_failures"], 2)
         self.assertEqual(policy["stall"]["waves"], 2)
@@ -131,7 +131,7 @@ class PolicyTest(unittest.TestCase):
         self.assertEqual(policy["drawings"], {"budget": "small", "step_down": {"model": "sonnet", "effort": "medium"},
                                               "max_plots": 20, "max_tables": 4, "max_headline": 4})
         self.assertIsNone(policy["quiet_hours"])
-        self.assertIsNone(policy["per_window_worker_budget"])
+        self.assertEqual(policy["per_window_worker_budget"], 60)
 
     def test_every_rung_names_a_shipped_budget_and_every_level_a_rung(self):
         for rung in self.policy["tiers"]:

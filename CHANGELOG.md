@@ -42,6 +42,49 @@ lists it read-only, marked with its tag.
   process holding the heartbeat's lock, journals `conductor_ended`, tells the owner once under every autonomy, and goes on to
   the relaunch. The conductor beats around each session its wave waits for, so a long wave is never ended.
 
+- The header says what the run is doing (ticket 149; Implementation Decision 8). Every view of a project opens with one
+  sentence: running, paused, ended, or not started, since when, how many workers are running, and an end's reason in
+  words; a run the journal holds open with no conductor is said as that. One toggle beside it reads "pause" or
+  "resume" by the owner's own pause and replaces the two buttons of the controls; it never offers to lift a usage
+  window's or a refused login's pause. A banner under the header names whichever pause stands, since when, until when
+  if known, and what still goes on. `run_state` of `GET /api/projects` carries `pauses` and `workers`. The line about
+  the transport is gone; `?transport=sse` works as before.
+
+- The dashboard checks `Host`, and four chat verbs need a card (ticket 151; Implementation Decisions 8 and 17). On the
+  loopback bind no view needs the token, and nothing read `Host`, so a web page the owner had open could point its own
+  domain at 127.0.0.1 (DNS rebinding) and read every view and download. Every GET must now name the server itself, one
+  `Host` of `127.0.0.1:<port>` or `localhost:<port>` with the server's own port, or it is refused with 403 and the
+  address and tunnel line that work; a tunnel from another local port is refused the same way. With a wide bind the
+  token decides, as before. In the chat, whose session reads documents other people wrote, four routed verbs did more
+  than record: `ticket add` puts work in the graph with commands the harness runs, `tools install` installs software,
+  `switch --autonomy` hands decisions to the decider, and `evolve --apply` files the ticket that changes the harness.
+  Their rows in the `wayline` skill's routing table are now `confirm`, so the session loses them and each comes back as
+  a card (`ticket_add`, `tools_install`, `autonomy`, `evolve_apply`), run by the dashboard through `ACTIONS` on Confirm.
+  What those four cards say is written by code from the arguments Confirm runs, with line breaks and invisible
+  characters shown as escapes: a ticket's title, touch set, and acceptance commands as they will run. The command's own
+  guard now reads a flag cut short as argparse does (`evolve --app` is `evolve --apply`), for every confirmed verb, and
+  `tools package python needs` is no longer taken for `tools needs`. An intake run by the chat refuses to raise the
+  autonomy, as it refuses a budget. In a terminal's conversation a `confirm` row is the owner's yes, and `setup.md` and
+  `evolve.md` say where it comes from: the answer to the question setup just asked is one.
+
+- A run that cannot read its usage windows slows down, and no five hours take more launches than a set number (ticket 144; Implementation Decision 5).
+  After `pacing.blind_ticks` (4) consecutive ticks that read neither the five-hour nor the all-models window, from
+  `/usage` or from a worker's stream, the action is `cheap_only`, journaled once as `pacing` with those windows null;
+  the first reading from either surface ends it, a running conductor takes it, and `wayline status` says "blind".
+  Unlike a `cheap_only` a reading set, it still takes the verdicts, the decider, a split, a replan, and the run-end gates
+  one session at a time (and the evolver after the run), so a blind run ends, and a conductor that read a window earlier takes it too, until a reading observed after it comes. `per_window_worker_budget` is now 60: the `ticket_launched` and
+  `ticket_resumed` events of any five hours, counted from the journal; at the cap a launch waits, and the wave and
+  `wayline status` say until when.
+
+- The ticket graph draws at a readable size (ticket 148; Implementation Decision 8). The drawing was scaled to the panel,
+  so a ticket's circle was 136 px across at 13 tickets and 12 px at 200, and the panel never scrolled. Now the svg carries
+  a width and height of its own, one CSS pixel to a unit of its `viewBox` (`dag.svg` for the server's drawing, `trimCanvas`
+  for the redrawn one): a circle is 38 px at any count and at phone width, and a wide graph scrolls in its panel. `dag.svg`
+  writes the column and row pitch as `data-pitch-x` and `data-pitch-y`, which the page reads instead of guessing from the
+  smallest gap, a guess that doubled every gap when rows of even and odd counts sat half a column apart. A ticket whose
+  status `dag.STATUS_COLOR` lacks is drawn in `dag.NEUTRAL_FILL`, with a rule in the stylesheet for light and dark, rather
+  than losing the whole graph to a `KeyError`.
+
 - The unit install refuses a temporary home, and a failed tick says so (ticket 142; Implementation Decision 7). `install_units`
   raises `UnitsRefused` before it writes a file or calls the manager when `WAYLINE_HOME` is set and `XDG_CONFIG_HOME` is not,
   naming `WAYLINE_UNITS=none` and `XDG_CONFIG_HOME` as the ways on; `wayline init` still lays the project out and says the units

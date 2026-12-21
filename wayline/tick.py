@@ -62,7 +62,7 @@ from wayline.ledger import (
     holds_heartbeat, read_heartbeat,
 )
 from wayline.project import (
-    ProjectError, ask_falls_back_at, consent_for, falls_back_now, home, is_project, journal_written_answers, policy_for, read_active, read_harness,
+    RESEARCH, ProjectError, ask_falls_back_at, consent_for, falls_back_now, home, is_project, journal_written_answers, policy_for, read_active, read_harness,
     read_jobs,
 )
 from wayline.resources import LIVE_JOB_STATUSES, output_problem
@@ -76,7 +76,7 @@ __all__ = [
     "install_units", "uninstall_units", "detach_argv", "launch_detached", "ensure_dashboard",
     "write_env_file", "offer_env_file", "use_fake_systemd", "FakeSystemd",
     "TICK_LOCK", "LOGIN_ORIGIN", "FINAL_ENDS", "RELAUNCH_REFUSED", "Machine", "TickResult", "tick", "tick_command", "tick_lock",
-    "check_login", "usage_reading", "login_paused", "LoginState", "open_login_ticket", "read_credentials", "login_expiry", "credentials_path", "read_usage", "poll_jobs", "due_checks",
+    "check_login", "usage_reading", "login_paused", "LoginState", "open_login_ticket", "read_credentials", "login_expiry", "credentials_path", "read_usage", "count_blind_tick", "go_blind", "poll_jobs", "due_checks",
     "render_report", "report_due", "due_notifications", "send_due_notifications", "notify_refused", "journal_answers",
     "HungConductor", "end_hung_conductor", "end_conductor", "owed_verdicts", "work_remaining", "window_closed", "fable_spent", "answered_since", "ended_for_good", "relaunch_decision", "relaunch",
 ]
@@ -1174,14 +1174,19 @@ def read_usage(project, ledger, policy, now, say, text):
     a conductor running or relaunched takes the event in as a reading taken when it was journaled.
     """
     usage = pacing.parse_usage(text, now) if text is not None else None
+    blind = usage is None or (usage.five_hour is None and usage.seven_day is None)
+    blind_count = count_blind_tick(project, ledger, now, blind)
     if usage is None:
         say("  usage: %s" % ("/usage printed none of the windows" if text is not None else "no reading"))
+        go_blind(project, ledger, policy, say, blind_count)
         return None
     events, _ = ledger.read_events()
     view = replay.replay(events)
     stop_at, cheap_at = thresholds_for(project, policy, view)
     known = usage.five_hour is not None or usage.seven_day is not None
     action = pacing.action_for(usage.five_hour, usage.seven_day, stop_at, cheap_at) if known else view.pacing["action"]
+    if blind and action == pacing.NORMAL and blind_count >= pacing.blind_ticks(policy):
+        action = pacing.CHEAP_ONLY  # a Fable line alone reads neither window every model draws on
     values = {"five_hour": usage.five_hour, "seven_day": usage.seven_day, "fable": usage.fable}
     fable_known = usage.fable is not None or usage.seven_day is not None
     fable_action = pacing.rung_action(pacing.FABLE, values, stop_at, cheap_at) if fable_known else view.pacing["fable_action"]
@@ -1191,6 +1196,57 @@ def read_usage(project, ledger, policy, now, say, text):
         ledger.append_event(PACING, reading)
     say("  usage: five_hour %s, seven_day %s, fable %s: %s, fable %s%s"
         % (usage.five_hour, usage.seven_day, usage.fable, action, fable_action, "; journaled pacing" if changed else ""))
+    return reading
+
+
+BLIND_FILE = "blind_ticks.json"
+
+
+def count_blind_tick(project, ledger, now, blind):
+    """The consecutive blind ticks including this one, kept in `research/.cache/blind_ticks.json` (ticket 144).
+
+    A tick is a fresh process, so the count lives where the next one reads it. A tick that read a window from `/usage`
+    resets it, and so does a reading of the five-hour or all-models window the journal gained since the last tick (a
+    worker's `rate_limit_event`, which the conductor journals as `pacing`). The count is not the journal's, so it
+    cannot change what a replayed journal says: only the `pacing` event it leads to can.
+    """
+    path = Path(project) / RESEARCH / ".cache" / BLIND_FILE
+    try:
+        kept = json.loads(path.read_text(encoding="utf-8"))
+        before, last = int(kept["count"]), float(kept["at"])
+    except (OSError, ValueError, KeyError, TypeError):
+        before, last = 0, None
+    if blind:
+        events, _ = ledger.read_events()
+        for event in reversed(events):
+            at = pacing.epoch(event.get("ts"))
+            if last is not None and at is not None and at <= last:
+                break
+            payload = event.get("payload") or {}
+            if event.get("event") == PACING and any(payload.get(name) is not None for name in pacing.WINDOWS):
+                blind = False  # a reading since the last tick: this tick is not blind, and the count starts again
+                break
+    count = before + 1 if blind else 0
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"count": count, "at": now}), encoding="utf-8")
+    except OSError:
+        pass  # without the file the count starts again, which only delays the slowing by a tick
+    return count
+
+
+def go_blind(project, ledger, policy, say, count):
+    """Journal the blind `cheap_only` once, from the `blind_ticks`-th consecutive blind tick (ticket 144)."""
+    needed = pacing.blind_ticks(policy)
+    if count < needed:
+        say("  usage: blind tick %d of %d; the action stands until then" % (count, needed))
+        return None
+    view = replay.replay(ledger.read_events()[0])
+    if view.pacing["action"] != pacing.NORMAL:  # a stop stands, and the blind cheap_only is journaled already
+        return None
+    reading = dict(view.pacing, five_hour=None, seven_day=None, action=pacing.CHEAP_ONLY)
+    ledger.append_event(PACING, reading)
+    say("  usage: blind for %d ticks (pacing.blind_ticks %d): cheap_only until a window is read; journaled pacing" % (count, needed))
     return reading
 
 

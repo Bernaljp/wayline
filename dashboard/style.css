@@ -89,6 +89,7 @@
   --node-needs-human: #f4d3ab;
   --node-parked: #dcdcd8;
   --node-frontier: #b9ddd7;
+  --node-unknown: #e8e8e8;
 
   /* The reading view's lenses (ticket 141): each class a color and a soft tint behind its text, with the underline
      style the rules below give it, so no class is told apart by its hue alone. */
@@ -146,6 +147,7 @@
     --node-needs-human: #472c13;
     --node-parked: #171d25;
     --node-frontier: #123630;
+  --node-unknown: #20262d;
 
     --src-owner: #c39cea;      --src-owner-soft: #2a1b3b;
     --src-result: #7ab6f0;     --src-result-soft: #11253b;
@@ -195,6 +197,7 @@
   --node-needs-human: #472c13;
   --node-parked: #171d25;
   --node-frontier: #123630;
+  --node-unknown: #20262d;
 
   --src-owner: #c39cea;      --src-owner-soft: #2a1b3b;
   --src-result: #7ab6f0;     --src-result-soft: #11253b;
@@ -310,6 +313,24 @@ nav { display: flex; flex-wrap: wrap; gap: var(--space-2); flex: 1 1 auto; min-w
 }
 .meta .note { margin: 0; }
 #action-note { min-height: 1.5em; }
+
+/* The run's sentence and its toggle (ticket 149), then the banner under the header while a pause stands. */
+.run-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); flex: 1 1 100%; min-width: 0; }
+.run-line[hidden], .pause-banner[hidden] { display: none; }
+.run-sentence { margin: 0; font-weight: 600; flex: 1 1 12em; min-width: 0; overflow-wrap: anywhere; }
+.run-line button { flex: none; }
+.pause-banner {
+  max-width: var(--page);
+  margin: 0 auto;
+  padding: var(--space-2) var(--gutter);
+  border-top: 1px solid var(--line-strong);
+  border-left: 4px solid var(--failed);
+  background: var(--accent-soft);
+  color: var(--ink);
+  font-size: var(--text-sm);
+}
+.pause-banner p { margin: 0 0 var(--space-1); overflow-wrap: anywhere; }
+.pause-banner p:last-child { margin-bottom: 0; }
 
 /* --- the index -------------------------------------------------------------------------------- */
 
@@ -624,7 +645,7 @@ dl.fields dd.mono { color: var(--ink-2); }
 /* --- the tickets: the graph ------------------------------------------------------------------- */
 
 .graph { overflow-x: auto; }
-.graph svg { display: block; max-width: 100%; height: auto; }
+.graph svg { display: block; }
 .graph svg text { fill: var(--ink); font-family: var(--mono); font-weight: 600; }
 .graph svg a { cursor: pointer; }
 .graph svg .edge { stroke: var(--line-strong); fill: none; stroke-width: 1.5; }
@@ -658,6 +679,8 @@ dl.fields dd.mono { color: var(--ink-2); }
 .graph svg rect[fill="#f2994a"], .graph svg circle[fill="#f2994a"] { fill: var(--node-needs-human); }
 .graph svg rect[fill="#b0b0b0"], .graph svg circle[fill="#b0b0b0"] { fill: var(--node-parked); }
 .graph svg rect[fill="#8ecae6"], .graph svg circle[fill="#8ecae6"] { fill: var(--node-frontier); }
+/* A status `dag.STATUS_COLOR` lacks: the neutral fill `dag.NEUTRAL_FILL`, so one odd ticket is not the whole graph lost. */
+.graph svg rect[fill="#e8e8e8"], .graph svg circle[fill="#e8e8e8"] { fill: var(--node-unknown); }
 
 /* --- the tickets: pointing at one ------------------------------------------------------------- */
 
@@ -1143,7 +1166,7 @@ main { padding-bottom: calc(var(--space-6) + var(--space-5)); }
 
 /* A card opens under its section, the chat's card as it is; the paper order's readiness list keeps its lines. */
 .card-place:not(:empty) { margin-top: var(--space-3); }
-.card-what { white-space: pre-line; }
+.card-what { white-space: pre-wrap; }
 .chat-card .card-what { font-size: var(--text-sm); }
 #paper-order-body p.inline, #paper-compilations-body p.inline { margin-top: var(--space-3); }
 #paper-order-body select, #paper-compilations-body select { max-width: 100%; }
