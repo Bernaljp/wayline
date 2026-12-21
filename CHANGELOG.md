@@ -43,6 +43,15 @@ lists it read-only, marked with its tag.
   the history, so Back returns to the board or the graph, and from a log to its ticket. An id that names nothing says
   so with a link to the board.
 
+- No git command can hang the harness, and a conductor that hangs anyway is ended by the tick (ticket 145;
+  Implementation Decisions 2, 5, 7, and 14). `wayline/git_command.py` runs every git command of the package, with a timeout
+  (120 s; 600 s for a clone, a fetch, a push, and a new worktree), `GIT_TERMINAL_PROMPT=0`, and no stdin. At the timeout git gets
+  SIGTERM, on which it removes `.git/index.lock`, and SIGKILL only after a grace period; the command then failed, in its caller's
+  own error and words, and the ledger lock is let go. The tick now reads the heartbeat before any step that takes that lock: past
+  `heartbeat_hung_multiple` (new in `policy.json`, 40) times `heartbeat_stale_s`, it ends the conductor, checked first to be the
+  process holding the heartbeat's lock, journals `conductor_ended`, tells the owner once under every autonomy, and goes on to
+  the relaunch. The conductor beats around each session its wave waits for, so a long wave is never ended.
+
 - The header says what the run is doing (ticket 149; Implementation Decision 8). Every view of a project opens with one
   sentence: running, paused, ended, or not started, since when, how many workers are running, and an end's reason in
   words; a run the journal holds open with no conductor is said as that. One toggle beside it reads "pause" or

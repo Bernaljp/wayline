@@ -185,7 +185,6 @@ import json
 import os
 import re
 import shutil
-import subprocess
 import sys
 import tempfile
 import threading
@@ -196,7 +195,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, NamedTuple, Optional
 
-from wayline import HARNESS_ROOT, code_repository, concerns, decider, decisions, drawings, gates, methods, notify, numbers, objective_changes, objectives, pacing, proposals, references, replay, reproduce, resources, schedule, sections, software, stopping, survey, tick, tickets, verification, worker
+from wayline import HARNESS_ROOT, code_repository, concerns, decider, decisions, drawings, gates, git_command, methods, notify, numbers, objective_changes, objectives, pacing, proposals, references, replay, reproduce, resources, schedule, sections, software, stopping, survey, tick, tickets, verification, worker
 from wayline import goal as goals
 from wayline.tools import run_tool
 from wayline.ledger import (
@@ -417,12 +416,9 @@ class ConductorError(ValueError):
 
 
 def _git_command(cwd, *args, identity=(), ok=(0,)):
-    """One git command, captured; `ok=None` hands the caller the exit code instead of raising."""
-    done = subprocess.run(["git", "-C", str(cwd), *identity, *args], capture_output=True, text=True)
-    if ok is not None and done.returncode not in ok:
-        raise ConductorError("git %s failed in %s (exit %d): %s"
-                             % (args[0], cwd, done.returncode, (done.stderr or done.stdout).strip()))
-    return done
+    """One git command, captured; `ok=None` hands the caller the exit code instead of raising, unless git never finished."""
+    return git_command.run(cwd, *args, identity=identity, ok=ok, fail=lambda done: ConductorError(
+        "git %s failed in %s (exit %d): %s" % (args[0], cwd, done.returncode, git_command.said(done))))
 
 
 def porcelain_entries(text):
@@ -1031,7 +1027,15 @@ class Conductor:
         A wave does not wait for its workers. It carries the outcomes of the sessions that
         finished since the last wave, launches what the frontier allows, and returns; the sessions
         it started run on in their threads and are carried by a later wave.
+
+        The sessions it does wait for (the planner's, the integrator's, a promotion through absorb) each beat
+        the heartbeat as they start and end, so the tick, which ends a conductor that stopped beating, sees a
+        long wave move (`worker.beating`).
         """
+        with worker.beating(self._moves):
+            return self._take_wave()
+
+    def _take_wave(self):
         self.number += 1
         self.last_wave_at = now_ts()
         result = WaveResult(self.number)
@@ -1103,7 +1107,7 @@ class Conductor:
         result.ledger_commit = self._commit_ledger(self._render_reproduce())
         self._push_code()
         self._tail()
-        self._beat()
+        self._moves()
         return result
 
     def _render_general_report(self):
@@ -1304,6 +1308,11 @@ class Conductor:
         if self.heartbeat is not None:
             self.heartbeat.write(pid=os.getpid(), started_at=self.started_at,
                                  last_wave_at=self.last_wave_at, harness_tag=self.harness_tag)
+
+    def _moves(self):
+        """Beat as of now: the wave got this far, so what it does next has the whole of the tick's patience (ticket 145)."""
+        self.last_wave_at = now_ts()
+        self._beat()
 
     def _tail(self):
         """Fold what the journal gained since the last read into the working view (wave step 1)."""
@@ -2254,9 +2263,9 @@ class Conductor:
             else:
                 self._carry(attempt, result)  # the launcher refused it before a process started
         for ticket in promotions:
-            self._beat()
+            self._moves()
             self._run_dossier(ticket, result)
-            self._beat()
+            self._moves()
 
     def _run_dossier(self, ticket, result):
         """Run a `dossier` ticket as a promotion through absorb, with no worker session (decision 17; ticket 98).
@@ -3365,7 +3374,11 @@ class Conductor:
                 return None  # reverted before a restart
             if not self._git(self.project, "rev-list", span, ok=None).stdout.strip():
                 return None
-            reverted = self._git(self.project, "revert", "--no-commit", span, ok=None)
+            try:
+                reverted = self._git(self.project, "revert", "--no-commit", span, ok=None)
+            except ConductorError:  # stopped at its timeout: what it had begun is not left on main
+                self._git(self.project, "revert", "--abort", ok=None)
+                raise
             if reverted.returncode != 0:
                 self._git(self.project, "revert", "--abort", ok=None)
                 return ("keep-if-better discarded ticket %d, and reverting %s on main fails: %s" % (
@@ -3918,12 +3931,9 @@ class Conductor:
         fails the order, whose paper stands. Returns the names of the compilations made, each with its outcome."""
         from wayline import compilations
 
-        def beat():  # a build of several minutes is the wave's work, not a stall
-            self.last_wave_at = now_ts()
-            self._beat()
         try:
             done = compilations.after_order(self.project, order, harness_root=self.harness_root, policy=self.policy,
-                                            fetcher=self.scout_fetcher, say=self.say, beat=beat)
+                                            fetcher=self.scout_fetcher, say=self.say, beat=self._moves)  # a build of several minutes is the wave's work
         except (compilations.CompilationError, ValueError, OSError) as failure:
             self.say("  paper order %s: the compilations could not be made: %s" % (order.get("order"), failure))
             return []
@@ -5149,6 +5159,7 @@ class Conductor:
 
     def _accept(self, attempt, where, cwd):
         """Run the ticket's machine acceptance in `cwd` and journal it under the label `where`."""
+        self._moves()  # each command has `policy.acceptance_timeout_s`, and a wave may carry several tickets
         if where == "worktree" and Path(cwd) == Path(attempt.worktree):
             self._place_staged(attempt)
         commands = tickets.machine_acceptance(attempt.ticket)
@@ -5515,7 +5526,11 @@ class Conductor:
         The conflicting files are read before the abort, because the markers exist only while the
         rebase is stopped. A rebase an integrator left in progress fails here as well, and is aborted.
         """
-        rebased = self._git(attempt.worktree, "rebase", MAIN, ok=None)
+        try:
+            rebased = self._git(attempt.worktree, "rebase", MAIN, ok=None)
+        except ConductorError:  # stopped at its timeout: the ticket fails on it, and its worktree is left on its branch
+            self._git(attempt.worktree, "rebase", "--abort", ok=None)
+            raise
         if rebased.returncode == 0:
             return None
         paths = [line for line in self._git(attempt.worktree, "diff", "--name-only", "--diff-filter=U",

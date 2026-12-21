@@ -357,6 +357,14 @@ class DetachTest(ConductorCase):
         self.assertIn("already active", err)
         self.assertEqual(self.launches(), [])
 
+    def test_a_conductor_unit_still_stopping_is_waited_for(self):
+        """The tick ended a hung conductor and relaunches it: its unit may be ending what else runs in it (ticket 145)."""
+        self.manager.answer("systemctl", "--user", "show", stdout="LoadState=loaded\nActiveState=deactivating\nSubState=stop-sigterm\n")
+        stopped = lambda seconds: self.manager.answer("systemctl", "--user", "show", stdout="LoadState=not-found\nActiveState=inactive\n")
+        with mock.patch.object(tick.time, "sleep", side_effect=stopped) as slept:
+            tick.launch_detached(self.project)
+        self.assertEqual((slept.call_count, len(self.launches())), (1, 1))
+
     def test_a_failed_conductor_unit_is_reset_before_the_launch(self):
         self.manager.answer("systemctl", "--user", "show", stdout="LoadState=loaded\nActiveState=failed\nSubState=failed\n")
         code, _, err = run_verb(["--detach", "--project", str(self.project)])

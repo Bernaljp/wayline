@@ -197,7 +197,7 @@ The planner step that assigns a role and skills to every ticket from the registr
 _Avoid_: router, dispatcher
 
 **Tick**:
-The recurrent job that relaunches work after usage windows, answers, and jobs.
+The recurrent job that relaunches work after usage windows, answers, and jobs, and ends a conductor that hung.
 _Avoid_: cron job, watchdog, daemon
 
 **Fable's weekly window**:

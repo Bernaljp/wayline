@@ -103,6 +103,9 @@ class PolicyTest(unittest.TestCase):
         self.assertEqual(policy["max_parallel_workers"], 2)
         self.assertEqual(policy["max_parallel_verdicts"], 2)
         self.assertEqual((policy["poll_seconds"], policy["heartbeat_stale_s"], policy["acceptance_timeout_s"]), (60, 300, 600))
+        self.assertEqual(policy["heartbeat_hung_multiple"], 40)
+        self.assertGreater(300 * 40, max(budget["max_minutes"] for budget in policy["budget"].values()) * 60,
+                           "a wave waits for a session of any budget without beating, and is not hung")
         self.assertEqual(policy["pacing"], {"stop_at": 0.90, "cheap_at": 0.80, "blind_ticks": 4})
         self.assertEqual(policy["context_pack"]["max_chars"], {"sonnet": 120000, "opus": 200000, "fable": 300000})
         self.assertEqual(policy["escalation"]["raise_after_failures"], 2)

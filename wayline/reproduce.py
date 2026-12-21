@@ -28,10 +28,9 @@ wave's commit; the next push of the code repository carries them.
 import hashlib
 import json
 import re
-import subprocess
 from pathlib import Path
 
-from wayline import provenance, software
+from wayline import git_command, provenance, software
 from wayline.ledger import JOB_FINISHED, JOB_LAUNCHED, TICKET_LAUNCHED, TICKET_RESULT, Ledger, atomic_bytes, atomic_write
 
 __all__ = [
@@ -56,7 +55,9 @@ _HIDDEN_PATH = re.compile(r"(?:[^\s'\"=:(]*/)?(?:research|jobs|results)/(?:[^\s'
 
 
 def _git(project, *args):
-    return subprocess.run(["git", "-C", str(project), *args], capture_output=True)
+    """One git command, its exit code handed back; one that never finished answered nothing, and raises: the render waits."""
+    return git_command.run(project, *args, ok=None, text=False, fail=lambda done: ValueError(
+        "git %s in %s: %s" % (args[0], project, git_command.said(done).decode("utf-8", "replace"))))
 
 
 # --- naming paths the code repository holds ---------------------------------------------------------------------
