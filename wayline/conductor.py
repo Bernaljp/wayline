@@ -189,6 +189,7 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
 import uuid
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
@@ -199,9 +200,9 @@ from wayline import HARNESS_ROOT, code_repository, concerns, decider, decisions,
 from wayline import goal as goals
 from wayline.tools import run_tool
 from wayline.ledger import (
-    ACCEPTANCE, CONTROL, DIFFICULTY_RAISED, DISCARDED, FEEDBACK, INTEGRATED, PROGRESS, JOB_FAILED, JOB_FINISHED, JOB_RETRIED, JOB_WAITING, PACING, PAUSED, RUN_ENDED, RUN_STARTED, TICKET_ACCEPTED, UNPAUSED,
+    ACCEPTANCE, CONTROL, DIFFICULTY_RAISED, DISCARDED, FEEDBACK, INTEGRATED, PROGRESS, JOB_FAILED, JOB_FINISHED, JOB_RETRIED, JOB_WAITING, PACING, PAUSED, RUN_ENDED, RUN_RETURNED, RUN_STARTED, TICKET_ACCEPTED, UNPAUSED,
     TICKET_BLOCKED, TICKET_CANCELLED, TICKET_DONE, TICKET_FAILED, TICKET_LAUNCHED, TICKET_NEEDS_HUMAN,
-    TICKET_RERUN, TICKET_RESULT, TICKET_RESUMED, TICKET_SESSION, SLOT_SESSION, STALL, WAVE, ConductorBusy, Ledger, conductor_holder, now_ts,
+    TICKET_RERUN, TICKET_RESULT, TICKET_RESUMED, TICKET_SESSION, SLOT_SESSION, STALL, WAVE, ConductorBusy, Ledger, conductor_holder, ends_run, now_ts,
 )
 from wayline.jsonschema import ValidationError
 from wayline.project import (
@@ -255,6 +256,7 @@ HEARTBEAT_PATH = RESEARCH + "/conductor.json"
 
 # How often a run waiting between waves looks at its sessions and at the journal, in seconds.
 POLL_S = 2
+TRACEBACK_CHARS = 20_000  # how much of a crash's traceback the journal keeps, from its end, which names the exception
 # How long a cancel or a rerun waits for the worker it terminated before killing it outright.
 STOP_WAIT_S = 15
 
@@ -1226,12 +1228,18 @@ class Conductor:
         `run_started` is journaled here rather than in the verb, because the dashboard calls this
         function in process. The heartbeat lock is taken first, so a second conductor on the same
         project is refused before it has journaled anything.
+
+        An exception no wave handled ends the run here (ticket 146): it is journaled as `run_ended` with
+        `reason: crashed` and the traceback once the heartbeat is let go, and raised on to the caller; an
+        interrupt (Ctrl-C) is a kill, which journals nothing. A run `max_waves` stopped journals
+        `run_returned`, which is no end: it says the run did not die.
         """
         harness = read_harness(self.project)
         try:
             self.heartbeat = self.ledger.heartbeat().acquire()
         except ConductorBusy as busy:
             raise ConductorError("%s; wayline stop --project %s stops it" % (busy, self.project)) from None
+        started, crash = False, None
         try:
             with self.ledger.lock():
                 # Read again under the ledger's lock now that the heartbeat is held: `wayline switch
@@ -1244,20 +1252,40 @@ class Conductor:
                     "resume": bool(resume), "harness_tag": harness.get("harness_tag"),
                     "autonomy": harness.get("autonomy"), "radius": harness.get("radius"), "pid": os.getpid(),
                 })
+                started = True
             self._read_usage()
             self._usage_wave = self.number + 1  # the reading `run` start just took stands for its first wave
             waves = []
             wait = self._idle if wait is None else wait
             while True:
                 waves.append(self.wave())
-                if waves[-1].ended or (max_waves is not None and len(waves) >= max_waves):
+                if waves[-1].ended:
+                    return waves
+                if max_waves is not None and len(waves) >= max_waves:
+                    self.ledger.append_event(RUN_RETURNED, {"waves": len(waves)})
                     return waves
                 wait(self._wait_seconds())
+        except Exception as failure:
+            crash = failure if started else None
+            raise
         finally:
             self.heartbeat.release()
             self.heartbeat = None
+            if crash is not None:
+                self._record_crash(crash)
             for thread in list(self.notifying):  # what this run claimed to the owner is sent before it returns
                 thread.join()
+
+    def _record_crash(self, failure):
+        """Journal the exception that ended the run (ticket 146); the traceback goes to stderr when the journal takes nothing."""
+        text = "".join(traceback.format_exception(type(failure), failure, failure.__traceback__))
+        try:
+            kept = text if len(text) <= TRACEBACK_CHARS else "[...]" + text[-TRACEBACK_CHARS:]
+            kept = kept.encode("utf-8", "backslashreplace").decode("utf-8")  # a path in it may be no text the journal can hold
+            self.ledger.append_event(RUN_ENDED, {"reason": "crashed", "traceback": kept})
+        except Exception as unwritten:  # nothing here may hide the exception that ended the run
+            print("wayline run: the crash could not be journaled (%s: %s):\n%s" % (type(unwritten).__name__, unwritten, text),
+                  file=sys.stderr, flush=True)
 
     def settle(self, timeout=None):
         """Wait until every session this conductor started has returned, verdicts included; the next wave carries them."""
@@ -3488,7 +3516,7 @@ class Conductor:
             name, payload = event.get("event"), event.get("payload") or {}
             if name == STALL and payload.get("action") == STOP:
                 stalled = payload
-            elif name == RUN_ENDED or (name == RUN_STARTED and not payload.get("resume")):
+            elif ends_run(event) or (name == RUN_STARTED and not payload.get("resume")):
                 stalled = None
         if stalled is None:
             return None
@@ -3649,7 +3677,7 @@ class Conductor:
         under_way = False
         for event in events:
             name, payload = event.get("event"), event.get("payload") or {}
-            if name == RUN_ENDED:
+            if ends_run(event):
                 under_way = False
             elif name == SLOT_SESSION and payload.get("kind") in RUN_END_SLOTS:
                 if payload.get("action") == SLOT_LAUNCHED:
@@ -5039,7 +5067,7 @@ class Conductor:
         acts in `_end`, at the close of the wave; a cancel, a rerun, and an answer act here.
         """
         if first:
-            ends = [index for index, event in enumerate(arrived) if event.get("event") == RUN_ENDED]
+            ends = [index for index, event in enumerate(arrived) if ends_run(event)]
             arrived = arrived[ends[-1] + 1:] if ends else arrived
         for event in arrived:
             self._say_arrival(event)
