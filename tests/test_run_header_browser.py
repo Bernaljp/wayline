@@ -48,7 +48,7 @@ class RunHeaderTest(BrowserCase, DrawnProjectCase):
         self.assertEqual(self.page.evaluate(SENTENCE), "The run has not started.")
         self.ledger.append_event("run_started", {"autonomy": "checkpoints"})
         self.ledger.append_event("run_ended", {"reason": "budget_spent"})
-        self.settled("%s.includes('ended') && %s.includes('the budget is spent')" % (SENTENCE, SENTENCE))
+        self.settled("%s.includes('ended') && %s.includes('a budget was spent')" % (SENTENCE, SENTENCE))
 
     def test_the_sentence_and_the_projects_page_say_a_run_crashed_and_on_what(self):
         self.ledger.append_event("run_started", {"autonomy": "checkpoints"})

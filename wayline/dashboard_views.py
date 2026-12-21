@@ -940,25 +940,26 @@ def waiting_view(project):
 
 def _runs(events):
     """Where the project's run stands (ticket 149): `running` since a `run_started` no `run_ended` closed, else `ended` with
-    its reason, `crashed` with the line that names the exception when an exception ended it before it reached an end (ticket
+    its reason, and the reason in the account's words as `ending`, `crashed` with the line that names the exception when an exception ended it before it reached an end (ticket
     146), else `not started`; the `pauses` that stand, each `{"kind", "since", "until"}` with `kind` one of `owner`
     (a `control pause` no `control resume` lifted: the replay keeps no time for it, so it is read here), `window` (a
     `paused` on a usage window, until its `resets_at`), and `login` (a `paused` with `reason: login`, until a login works);
     and `workers`, how many attempts still owe their session's result."""
-    from wayline.account import crash_words
+    from wayline.account import REASONS, crash_words
     from wayline.ledger import CONTROL, RUN_ENDED, RUN_STARTED, ends_run
     from wayline import replay
-    state = {"state": "not started", "since": None, "reason": None}
+    state = {"state": "not started", "since": None, "reason": None, "ending": None}
     owner = window = None
     for event in events:
         name, payload = event.get("event"), event.get("payload") or {}
         if name == RUN_STARTED:
-            state = {"state": "running", "since": event.get("ts"), "reason": None}
+            state = {"state": "running", "since": event.get("ts"), "reason": None, "ending": None}
         elif name == RUN_ENDED and not ends_run(event):
             if state["state"] == "running":  # a crash after the run reached its end leaves that end standing
-                state = {"state": "crashed", "since": event.get("ts"), "reason": crash_words(event)}
+                state = {"state": "crashed", "since": event.get("ts"), "reason": crash_words(event), "ending": None}
         elif name == RUN_ENDED:
-            state = {"state": "ended", "since": event.get("ts"), "reason": payload.get("reason")}
+            reason = payload.get("reason")
+            state = {"state": "ended", "since": event.get("ts"), "reason": reason, "ending": REASONS.get(reason, reason)}
         elif name == CONTROL and payload.get("command") == "pause":
             owner = owner or event.get("ts")
         elif name == CONTROL and payload.get("command") == "resume":

@@ -347,7 +347,7 @@ class ProjectsPageTest(DrawnProjectCase):
     def test_each_project_has_the_accounts_standing_line_its_run_state_and_its_waiting_count(self):
         [entry] = self.get("/api/projects").json["projects"]
         self.assertIn("No run has started yet.", entry["standing"])
-        self.assertEqual(entry["run_state"], {"state": "not started", "since": None, "reason": None, "pauses": [], "workers": 0, "conductor": False})
+        self.assertEqual(entry["run_state"], {"state": "not started", "since": None, "reason": None, "ending": None, "pauses": [], "workers": 0, "conductor": False})
         self.assertEqual(entry["waiting"], 0)
         self.ledger.append_event("run_started", {"autonomy": "checkpoints"})
         [entry] = self.get("/api/projects").json["projects"]
@@ -399,7 +399,7 @@ class ProjectsPageTest(DrawnProjectCase):
         self.assertEqual((state["state"], state["conductor"], state["workers"]), ("running", False, 0))
         self.ledger.append_event("run_ended", {"reason": "stopped"})
         state = self.run_state()
-        self.assertEqual((state["state"], state["reason"]), ("ended", "stopped"))
+        self.assertEqual((state["state"], state["reason"], state["ending"]), ("ended", "stopped", "the owner stopped it"))
 
     def test_the_run_state_and_the_standing_line_say_a_run_crashed_and_on_what(self):
         # Ticket 146: a crash is no end the run reached, and a run that crashed is not running either.

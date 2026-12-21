@@ -2158,7 +2158,8 @@ def _action(name, project, body, headers=None, server=None, on_failure=None):
         return _switch(project, server)
     if name in ("edit", "reason"):
         return _edit(name, project, body)
-    if name in CARD_ACTIONS:
+    from wayline import chat  # the chat's list of what a card runs, each action the function its confirmed verb calls
+    if name in chat.CARD_ACTIONS:
         return _card_action(name, project, body, server, on_failure)
     raise DashboardError("no action %r; the actions are %s" % (name, ", ".join(ACTIONS)))
 
@@ -2221,12 +2222,6 @@ def _edit(name, project, body):
         raise ActionConflict(str(failure), {"current": failure.current, "yours": failure.yours}) from None
 
 
-# The actions a chat's card runs on the owner's Confirm (ticket 114), each the function its confirmed verb calls; `compile`,
-# a compilation for another venue, is ticket 121's.
-CARD_ACTIONS = ("run", "stop_when", "budget", "consolidate", "paper", "public", "compile", "take_over",
-                "ticket_add", "tools_install", "autonomy", "evolve_apply")
-
-
 def _card_action(name, project, body, server, on_failure=None):
     """`run` starts the run as `run --detach` does; `stop_when` and `budget` are `switch --stop-when` and `--budget`;
     `consolidate` starts the consolidation on a thread of its own and answers 202 at once, since it runs model sessions;
@@ -2281,7 +2276,7 @@ def _card_action(name, project, body, server, on_failure=None):
         change = _string(_fields(body, ("change",)), "change")
         return _on_a_thread(server, project, name, lambda: _refusing(lambda: {
             key: value for key, value in changes.apply_proposal(project, change).items() if key in ("id", "ticket", "branch")}), on_failure)
-    raise DashboardError("no card action %r; the cards' actions are %s" % (name, ", ".join(CARD_ACTIONS)))
+    raise DashboardError("the card action %r has no function here" % name)
 
 
 def _refusing(verb):

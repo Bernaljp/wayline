@@ -1223,7 +1223,7 @@ function needsHumanLine(entry) {
 function renderTicket(view) {
   const f = view.fields || {};
   const parts = [
-    ...(view.last_failure && view.last_failure.current ? [failureBlock(view.last_failure, true)] : []),
+    ...(view.last_failure && view.last_failure.current ? [failureBlock(view.last_failure)] : []),
     fields([
       ['id', f.id],
       ['title', f.title],
@@ -1245,7 +1245,7 @@ function renderTicket(view) {
     listOrNone(view.context_pack, (path) => el('li', { text: path }), 'no file was packed for this ticket'),
     subhead('latest result'),
     view.result ? resultInWords(view.result) : emptyState('no attempt has returned a result yet'),
-    ...(view.last_failure && !view.last_failure.current ? [subhead('an earlier failure'), failureBlock(view.last_failure, false)] : []),
+    ...(view.last_failure && !view.last_failure.current ? [subhead('an earlier failure'), failureBlock(view.last_failure)] : []),
     subhead('findings', (view.findings || []).length),
     listOrNone(view.findings, (finding) => el('li', { text: finding.text }), 'no finding is recorded against this ticket'),
     subhead('session logs', (view.sessions || []).length),
@@ -1303,7 +1303,8 @@ const NEXT_STEPS = {
 
 // Why the ticket's attempt failed: the reason, what happens next, and the command whose check failed with the end of
 // its output. The output is text a worker or a tool wrote, so it is set as text and never as markup.
-function failureBlock(failure, current) {
+function failureBlock(failure) {
+  const { current } = failure;
   const parts = [
     el('p', { class: 'failure-reason', text: failure.reason || 'the failure was journaled without a reason' }),
     el('p', { class: 'note', text: `Attempt ${failure.attempt}. Next: ${NEXT_STEPS[failure.next] || failure.next || 'nothing was journaled'}.` }),
@@ -2692,8 +2693,6 @@ function showTitle() {
   document.title = `${state.waiting ? `(${state.waiting}) ` : ''}${name ? `${name} - ` : ''}wayline`;
 }
 
-// --- the projects page -----------------------------------------------------------------------------------
-
 // --- the header's sentence, toggle, and banner (ticket 149) ----------------------------------------------------
 
 // A time of the journal as the page says it: the date and the minute, in UTC as the journal keeps it.
@@ -2711,16 +2710,6 @@ function pauseClause(pause) {
   const until = atTime(pause.until);
   return `${name}${since ? ` since ${since}` : ''}${until ? `, until ${until}` : pause.kind === 'login' ? ', until a login works again' : ''}`;
 }
-
-const END_WORDS = {
-  frontier_empty: 'nothing was left to do',
-  goal_reached: 'the goal was reached',
-  stopped: 'you stopped it',
-  stall_strict: 'it stalled',
-  switched: 'it was switched to another project',
-  objectives_closed: 'every objective is closed',
-  budget_spent: 'the budget is spent',
-};
 
 function selectedRun() {
   const entry = state.projects.find((project) => project.id === state.project);
@@ -2742,7 +2731,7 @@ function runSentence(run) {
   } else if (run.state === 'running') {
     sentence = pauses.length ? `The run is ${pauses.map(pauseClause).join(', and ')}; ${workers}.` : `The run is running since ${atTime(run.since)}; ${workers}.`;
   } else if (run.state === 'ended') {
-    sentence = `The run ended ${atTime(run.since)}${run.reason ? `: ${END_WORDS[run.reason] || run.reason}` : ''}.`;
+    sentence = `The run ended ${atTime(run.since)}${run.ending ? `: ${run.ending}` : ''}.`;
   } else if (run.state === 'crashed') {
     sentence = `The run crashed ${atTime(run.since)}: ${run.reason}.`;
   } else {
@@ -2793,6 +2782,8 @@ function renderRunHeader() {
   }
   measureHeader();
 }
+
+// --- the projects page -----------------------------------------------------------------------------------
 
 function runStateLine(run) {
   if (!run) return null;

@@ -132,7 +132,7 @@ TURNS_LISTED = 5
 
 _WORD_RE = re.compile(r"[a-z0-9]+")
 _ORIGIN_RE = re.compile(r"^change ([0-9]{3}-[a-z0-9-]+)(?:: evolve/[0-9]{3}-[a-z0-9-]+)?\Z")
-_RECORD_ID_RE = re.compile(r"^[0-9]{3}-[a-z0-9]+(?:-[a-z0-9]+)*\Z")
+RECORD_ID_RE = re.compile(r"^[0-9]{3}-[a-z0-9]+(?:-[a-z0-9]+)*\Z")
 _LADDER_ORIGIN_RE = re.compile(r"^change ([0-9]{3}-[a-z0-9-]+): ladder\Z")
 _LOCATOR_RE = re.compile(r"^research/journal\.jsonl#L([0-9]+)\Z")
 _LOCAL_SKILL_RE = re.compile(r"^\.claude/skills/wayline-[a-z0-9][a-z0-9-]*/\Z")
@@ -476,7 +476,7 @@ def read_changes(project):
 
 def read_change(project, identifier):
     """One change record, read from its own file, or None: the conductor asks for one at a time, often."""
-    if not identifier or not _RECORD_ID_RE.match(str(identifier)):
+    if not identifier or not RECORD_ID_RE.match(str(identifier)):
         return None
     path = Path(project) / "research" / _record_path(identifier)
     try:
