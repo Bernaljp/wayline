@@ -1219,8 +1219,9 @@ def count_blind_tick(project, ledger, now, blind):
 
     A tick is a fresh process, so the count lives where the next one reads it. A tick that read a window from `/usage`
     resets it, and so does a reading of the five-hour or all-models window the journal gained since the last tick (a
-    worker's `rate_limit_event`, which the conductor journals as `pacing`). The count is not the journal's, so it
-    cannot change what a replayed journal says: only the `pacing` event it leads to can.
+    worker's `rate_limit_event`, which the conductor journals as `pacing`). An event the conductor journaled only because
+    a window's reset passed, or because the Fable line moved, reads neither (`pacing.reads_a_window`). The count is not the
+    journal's, so it cannot change what a replayed journal says: only the `pacing` event it leads to can.
     """
     path = Path(project) / RESEARCH / ".cache" / BLIND_FILE
     try:
@@ -1229,15 +1230,15 @@ def count_blind_tick(project, ledger, now, blind):
     except (OSError, ValueError, KeyError, TypeError):
         before, last = 0, None
     if blind:
-        events, _ = ledger.read_events()
-        for event in reversed(events):
-            at = pacing.epoch(event.get("ts"))
-            if last is not None and at is not None and at <= last:
-                break
-            payload = event.get("payload") or {}
-            if event.get("event") == PACING and any(payload.get(name) is not None for name in pacing.WINDOWS):
+        said = {}
+        for event in ledger.read_events()[0]:
+            if event.get("event") != PACING:
+                continue
+            payload, at = event.get("payload") or {}, pacing.epoch(event.get("ts"))
+            if pacing.reads_a_window(payload, said) and (last is None or at is None or at > last):
                 blind = False  # a reading since the last tick: this tick is not blind, and the count starts again
                 break
+            said = payload
     count = before + 1 if blind else 0
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -1248,7 +1249,11 @@ def count_blind_tick(project, ledger, now, blind):
 
 
 def go_blind(project, ledger, policy, say, count):
-    """Journal the blind `cheap_only` once, from the `blind_ticks`-th consecutive blind tick (ticket 144)."""
+    """Journal the blind `cheap_only` once, from the `blind_ticks`-th consecutive blind tick (ticket 144).
+
+    `/usage` gave no Fable line either, so a Fable rung's action, which reads that window and the all-models week, is
+    `cheap_only` too, until one of the two is read.
+    """
     needed = pacing.blind_ticks(policy)
     if count < needed:
         say("  usage: blind tick %d of %d; the action stands until then" % (count, needed))
@@ -1257,6 +1262,8 @@ def go_blind(project, ledger, policy, say, count):
     if view.pacing["action"] != pacing.NORMAL:  # a stop stands, and the blind cheap_only is journaled already
         return None
     reading = dict(view.pacing, five_hour=None, seven_day=None, action=pacing.CHEAP_ONLY)
+    if reading["fable_action"] == pacing.NORMAL:
+        reading.update(fable=None, fable_action=pacing.CHEAP_ONLY)
     ledger.append_event(PACING, reading)
     say("  usage: blind for %d ticks (pacing.blind_ticks %d): cheap_only until a window is read; journaled pacing" % (count, needed))
     return reading
