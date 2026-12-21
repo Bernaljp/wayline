@@ -33,6 +33,11 @@ refuses a project made before it, which keeps its old tag or starts again on the
 project from the old one's materials), every verb that writes to it refuses with the same message, and the dashboard
 lists it read-only, marked with its tag.
 
+- No session the harness launches reads or writes Claude Code's auto memory (ticket 143; Implementation Decision 3).
+  `LaunchRequest` sets `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` beside the other launch variables, and a value the caller
+  or the owner exported does not win, so a verdict never reads what the author noted and no worker, role, or chat
+  session writes into what the owner's own sessions read. Sessions the owner starts by hand keep their memory.
+
 - A role's protocol names only verbs its allowlist permits (ticket 147; Implementation Decisions 4 and 17). The coder's
   protocol told it to run `wayline tools run` and `wayline tools package` and the experimenter's to run
   `wayline tools package`, but neither sidecar allowed them and a worker runs under `dontAsk`. The coder now allows
