@@ -33,6 +33,14 @@ refuses a project made before it, which keeps its old tag or starts again on the
 project from the old one's materials), every verb that writes to it refuses with the same message, and the dashboard
 lists it read-only, marked with its tag.
 
+- A role's protocol names only verbs its allowlist permits (ticket 147; Implementation Decisions 4 and 17). The coder's
+  protocol told it to run `wayline tools run` and `wayline tools package` and the experimenter's to run
+  `wayline tools package`, but neither sidecar allowed them and a worker runs under `dontAsk`. The coder now allows
+  `Bash(wayline tools run *)` and `Bash(wayline tools package *)`, the experimenter `Bash(wayline tools package *)`, and
+  neither allows `wayline tools install`, which answers the owner's software decision. `Bash(ruff *)` is gone from the
+  coder's sidecar and from the spec's list, since its protocol forbids calling a tool by its name on the `PATH`.
+  `tests/test_role_verbs.py` fails when a role's protocol or agent file names a `wayline` verb no allow rule matches.
+
 - A code repository for code that starts outside `code/` (ticket 132; Implementation Decision 17). On the toy's live
   run the owner answered setup's seventh question for a package under `src/`: the private remote was created at once
   with nothing to publish, the cut code tickets writing `src/toy/` were refused by the touch-set rule, and a stall's
