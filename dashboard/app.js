@@ -2723,7 +2723,8 @@ function ownerPauses(run) {
   return Boolean(run && (run.pauses || []).some((pause) => pause.kind === 'owner'));
 }
 
-// The sentence: running, paused, ended, or not started; since when; how many workers; an end's reason in words.
+// The sentence: running, paused (which pause, and since when), ended, or not started; since when; how many workers; an end's
+// reason in words.
 function runSentence(run) {
   const pauses = run.pauses || [];
   const workers = run.workers === 1 ? '1 worker is running' : `${run.workers || 0} workers are running`;
@@ -2731,7 +2732,7 @@ function runSentence(run) {
   if (run.state === 'running' && !run.conductor) {
     sentence = `The run was opened ${atTime(run.since)} and no conductor holds the project: it is not running.`;
   } else if (run.state === 'running') {
-    sentence = pauses.length ? `The run is paused; ${workers}.` : `The run is running since ${atTime(run.since)}; ${workers}.`;
+    sentence = pauses.length ? `The run is ${pauses.map(pauseClause).join(', and ')}; ${workers}.` : `The run is running since ${atTime(run.since)}; ${workers}.`;
   } else if (run.state === 'ended') {
     sentence = `The run ended ${atTime(run.since)}${run.reason ? `: ${END_WORDS[run.reason] || run.reason}` : ''}.`;
   } else if (run.state === 'crashed') {

@@ -1603,9 +1603,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
         # Each tab carries its project's waiting count, so each project's ledger is part of the tag.
         ledgers = {entry["path"]: self.server.memo.get(("ledger", entry["path"]), lambda path=entry["path"]: ledger_snapshot(path))
                    for entry in entries if isinstance(entry, dict) and isinstance(entry.get("path"), str)}
-        # A conductor that dies moves no file, so whether each one holds its project is part of the tag as well.
-        alive = {path: dashboard_views.conductor_alive(path) for path in ledgers}
-        tag = etag("projects", self.server.memo.get("projects", _pointer_snapshot), ledgers, alive)
+        # A conductor that dies moves no file, and neither does a window that resets, so both are part of the tag as well.
+        moved = {path: dashboard_views.moved_by_no_file(path) for path in ledgers}
+        tag = etag("projects", self.server.memo.get("projects", _pointer_snapshot), ledgers, moved)
         if self._not_modified(tag):
             return None
         return self._json(projects_view(active=active, entries=entries, settings=settings), tag)

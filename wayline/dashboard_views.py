@@ -41,6 +41,7 @@ report whose hash moved with a dot. A renewed report notifies nowhere: nothing h
 import json
 import os
 import re
+import time
 from pathlib import Path
 
 from wayline.ledger import REPORT_RENDERED, TICKET_CANCELLED, Ledger
@@ -978,6 +979,13 @@ def _runs(events):
     return dict(state, pauses=pauses, workers=workers)
 
 
+def _lapsed(pause):
+    """Whether a window's pause is over: past its reset it stands no longer, though no conductor is there to journal its end."""
+    from wayline import pacing
+    until = pacing.epoch(pause["until"]) if pause["kind"] == "window" else None
+    return until is not None and until <= time.time()
+
+
 def conductor_alive(project):
     """Whether a conductor holds the project's lock now: no file moves when one dies, so a view's tag carries this too."""
     from wayline.ledger import conductor_holder
@@ -992,12 +1000,20 @@ def conductor_alive(project):
 _SUMMARIES = {}
 
 
+def moved_by_no_file(project):
+    """What a project's row shows that changes though no file does: whether a conductor holds it, and which of the pauses
+    last read are over. Part of the tag of the projects page."""
+    held = _SUMMARIES.get(str(Path(project).resolve()))
+    return conductor_alive(project), [_lapsed(pause) for pause in held[1]["runs"]["pauses"]] if held else []
+
+
 def project_summary(project, snapshot=None):
     """The projects page's row for one current project: the account's standing line, the run state, the waiting count,
     and how many documents it holds (the page offers Inherited only for a project with one, ticket 111).
 
     `snapshot` is the project's ledger snapshot: the account's part is read again only once it moved. Whether a
-    conductor holds the project is asked at every call, since no file moves when one dies."""
+    conductor holds the project, and whether a window's pause has passed its reset, are asked at every call, since no
+    file moves when either changes."""
     project = Path(project).resolve()
     held = _SUMMARIES.get(str(project))
     if snapshot is None or held is None or held[0] != snapshot:
@@ -1011,7 +1027,8 @@ def project_summary(project, snapshot=None):
     summary = held[1]
     conductor = conductor_alive(project)
     # Workers are counted only while a conductor holds the project: a run the journal has open with none leaves attempts nobody is running.
-    runs = dict(summary["runs"], conductor=conductor, workers=summary["runs"]["workers"] if conductor else 0)
+    runs = dict(summary["runs"], conductor=conductor, workers=summary["runs"]["workers"] if conductor else 0,
+                pauses=[pause for pause in summary["runs"]["pauses"] if not _lapsed(pause)])
     return {"standing": summary["standing"], "run_state": runs,
             "waiting": summary["waiting"], "documents": summary["documents"], "problems": list(summary["problems"])}
 

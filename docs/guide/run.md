@@ -73,10 +73,10 @@ the viewer. A "Waiting on you" strip on every view mirrors the account, and its 
 `#/` is the projects page. The chat panel sits over every view ([Talking with a project](talking.md)).
 
 The header of every view of a project opens with one sentence about the run: running, paused, ended, or not started;
-since when; how many workers are running; and an end's reason in words. A run the journal holds open while no conductor
+since when; which pause stands, of a paused run; how many workers are running; and an end's reason in words. A run the journal holds open while no conductor
 holds the project is said as that, not as running. Beside the sentence is one button, "pause" while you have not
 paused and "resume" while you have; it lifts your own pause only. While any pause stands, a banner under the header
-names which: yours, a usage window's (until it resets), or a refused login's (until a login works again), since when,
+names which: yours, a usage window's (until it resets, whether or not a conductor is there), or a refused login's (until a login works again), since when,
 and that workers already running finish and jobs keep running. A window's or a login's pause shows the banner and
 leaves the button at "pause", since only the window or a login can end it.
 
