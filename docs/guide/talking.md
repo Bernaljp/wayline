@@ -8,12 +8,12 @@ verbs, and nothing lives only in the conversation.
 What the session does with what you say:
 
 - **Records without asking** what is clear (materials, references, documents, objectives and goals, your passages,
-  answers to decision tickets with your words as the rationale, merges and renames of results, feedback, requests
-  for work) and reads each record back in one line with its id (`O3`, `P12`, `R4`, a ticket's number, `D2`).
+  answers to decision tickets with your words as the rationale, merges and renames of results, feedback) and reads each record back in one line with its id (`O3`, `P12`, `R4`, a ticket's number, `D2`).
 - **Asks one line** only when something is unclear: is this an objective or a remark, which section a passage goes
   in, which decision your answer is for, whether "compile" means a consolidation of a section or the paper order.
 - **Confirms first**, with what will happen and what it costs: starting the run, the paper order, a consolidation,
-  and anything on the irreversible list (deleting or overwriting data, spending money or more than a budget, changing
+  the four requests that do more than record (work you ask for, which becomes a ticket whose acceptance commands the
+  harness runs; software to install; the autonomy; a proposed change of the harness to apply), and anything on the irreversible list (deleting or overwriting data, spending money or more than a budget, changing
   a goal's measure or the data, a global harness change, after setup changing the stopping rule or raising a budget,
   and making the code repository public).
 - **Never does the research.** It answers from what code renders: `research/REPORT.md`, `research/ACCOUNT.md`,
@@ -32,8 +32,14 @@ its reply is under an hour old. Messages are answered one at a time, in order. T
 `research/chat/` (gitignored).
 
 What needs confirming comes back as a card with what will happen, its cost, **Confirm**, and **Not now**; Confirm
-runs the action from the dashboard. The chat cannot run a confirmed verb itself, so text inside a document it reads
-can at most produce a card. The chat answers at every pacing level except a hit limit, where code says it cannot
+runs the action from the dashboard. These requests come back as a card: starting the run, the paper order, a
+compilation for another venue, a consolidation, the stopping rule or a budget, making the code repository public or
+taking over your own public one, a ticket for work you ask for, installing software, setting the autonomy, and applying
+a proposed change of the harness (`wayline evolve --apply <id>`). The last four say what Confirm runs, read by code from
+the request itself: a ticket's card shows its title, its touch set, and its acceptance commands as they will run. The
+chat cannot run a confirmed verb itself, so text inside a document it reads can at most produce a card. In a Claude Code
+session there is no card: your yes in the conversation, or your answer to the question setup just asked, is the
+confirmation. The chat answers at every pacing level except a hit limit, where code says it cannot
 answer and launches nothing.
 
 ## A Claude Code session, and Remote Control
@@ -96,7 +102,7 @@ Lowering autonomy means stopping the conductor first; the session never lowers i
 `wayline intake --from '<json>'`, `wayline absorb`, `wayline position`, `wayline grill`, `wayline grill answer`,
 `wayline grill --decide-rest`, `wayline specify`, `wayline specify confirm`, `wayline plan --cut-only`,
 `wayline plan confirm`, `wayline answer`, `wayline mark`, `wayline ticket add` (work you ask for, drafted as one
-ticket and checked like the planner's), `wayline feedback` (comments on how the harness behaved, for the evolve
+ticket, shown to you first, and checked like the planner's), `wayline feedback` (comments on how the harness behaved, for the evolve
 loop), `wayline switch --autonomy <level>`, `wayline switch --stop-when <rule>` and `--budget <name>=<hours>`,
 `wayline switch --code-question` and `wayline switch --code-shape <shape>` (with `--code-license`, `--code-remote`,
 `--code-move`; `--code-visibility public` only on your confirmed word), `wayline switch --paper-decider yes|no --paper-venue <slug>|none`, and `wayline run --detach`.

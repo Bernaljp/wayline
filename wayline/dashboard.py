@@ -25,7 +25,10 @@ they were measured rather than guessed:
   and the tail's `since` offset is its cursor.
 
 The token: bound to loopback the views need none (whoever reaches the port is already on the
-machine or through the owner's tunnel). Bound wider, every request needs the random token from
+machine or through the owner's tunnel), but every GET must name this server in its `Host`,
+`127.0.0.1` or `localhost` with its own port (ticket 151): a page on another site can point its own
+domain at 127.0.0.1 (DNS rebinding) and would otherwise read every view and download as its own.
+Bound wider, every request needs the random token from
 `~/.wayline/dashboard.json`, which `serve` prints inside the URL. A browser attaches nothing of its
 own to a `<link>` or a `<script>`, so the first request that presents the token in the URL is
 answered with it in a `SameSite=Strict` cookie, and the page's own assets and polls carry that: the
@@ -159,11 +162,14 @@ TEXT_TYPE = "text/plain; charset=utf-8"
 # Confirm), `plotting` (`wayline switch --plotting`, Run's select), `reference` (`wayline reference <slug> <answer>`, the
 # hand-over form), and `choose` (`wayline paper choose <part>-<n>`, an alternative chosen in Paper). `take_over` is ticket
 # 126's, a card's Confirm: `wayline switch --code-remote <owner/name> --confirm-public`, the owner's own public repository.
+# `ticket_add` (`wayline ticket add`), `tools_install` (`wayline tools install <name> --yes`), and `evolve_apply` (`wayline
+# evolve --apply <id>`) are ticket 151's, each a chat card's Confirm; so is `autonomy`, which Run's select had already.
 ACTIONS = ("answer", "autonomy", "pause", "resume", "switch", "cancel", "rerun", "pacing", "model_fallback", "ladder_changes", "intake", "feedback",
            "mark", "run", "stop_when", "budget", "consolidate", "paper", "public",
            "edit", "reason",
            "compile", "plotting", "reference", "choose",
-           "take_over")
+           "take_over",
+           "ticket_add", "tools_install", "evolve_apply")
 ACTION_ROUTE = re.compile(r"^/api/projects/(?P<project>[^/]+)/actions/(?P<name>[^/]+)/?$")
 # The chat (ticket 114): a message posted, and the owner's Confirm or Not now on one message's card.
 CHAT_ROUTE = re.compile(r"^/api/projects/(?P<project>[^/]+)/chat/?$")
@@ -1332,6 +1338,11 @@ class DashboardHandler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         query = parse_qs(parsed.query)
         self.carry_token = False
+        if not self._host_is_ours():
+            port = self.server.server_address[1]
+            return self._text(HTTPStatus.FORBIDDEN, (
+                "this dashboard answers only at its own address: open http://%s:%d/ on the machine it runs on, or through a tunnel "
+                "that forwards the same port at both ends:\n  %s\n" % (LOOPBACK, port, tunnel_line(port))))
         if not self._authorized(query):
             return self._text(HTTPStatus.FORBIDDEN, "this dashboard is bound to %s; every request needs the token from %s\n" % (self.server.server_address[0], dashboard_path()))
         for pattern, name in self.ROUTES:
@@ -1475,6 +1486,20 @@ class DashboardHandler(BaseHTTPRequestHandler):
         if len(data) != length:
             return refuse(HTTPStatus.BAD_REQUEST, "the body ended after %d of its %d bytes" % (len(data), length))
         return data
+
+    def _host_is_ours(self):
+        """Whether a request names this server as its host: `127.0.0.1` or `localhost` with the server's own port (ticket 151).
+
+        On the loopback bind the views need no token, and a page on another site can point its own domain at 127.0.0.1
+        (DNS rebinding), after which the browser reads this server as that page's own origin. Its requests still name that
+        domain in `Host`, which a page cannot set, so exactly one `Host`, this server's, is what tells the owner's own page
+        apart. Where the token is required on every request it decides alone, whatever name the machine is reached by.
+        """
+        if getattr(self.server, "require_token", False):
+            return True
+        named = [host.strip().lower() for host in self.headers.get_all("Host") or ()]
+        port = self.server.server_address[1]
+        return len(named) == 1 and named[0] in ("%s:%d" % (LOOPBACK, port), "localhost:%d" % port)
 
     def _authorized(self, query):
         """Whether this request may be answered: the token in the header, the URL, or the cookie.
@@ -2129,14 +2154,17 @@ def _edit(name, project, body):
 
 # The actions a chat's card runs on the owner's Confirm (ticket 114), each the function its confirmed verb calls; `compile`,
 # a compilation for another venue, is ticket 121's.
-CARD_ACTIONS = ("run", "stop_when", "budget", "consolidate", "paper", "public", "compile", "take_over")
+CARD_ACTIONS = ("run", "stop_when", "budget", "consolidate", "paper", "public", "compile", "take_over",
+                "ticket_add", "tools_install", "autonomy", "evolve_apply")
 
 
 def _card_action(name, project, body, server, on_failure=None):
     """`run` starts the run as `run --detach` does; `stop_when` and `budget` are `switch --stop-when` and `--budget`;
     `consolidate` starts the consolidation on a thread of its own and answers 202 at once, since it runs model sessions;
     `public` makes the code repository public, the owner's word. A `paper` card is the paper order (ticket 115), which
-    `run_action` takes before the cards: it journals the order and starts a conductor, so it answers at once."""
+    `run_action` takes before the cards: it journals the order and starts a conductor, so it answers at once.
+    So is `autonomy`. `ticket_add`, `tools_install`, and `evolve_apply` (ticket 151) run on a thread: a draft's machine
+    criteria run at the base commit first, an install downloads, and a harness ticket is assigned from the whole registry."""
     from wayline import stopping  # the stopping rule reads the objectives, which no other action needs
     if name == "stop_when":
         fields = _fields(body, ("stop_when",))
@@ -2167,7 +2195,33 @@ def _card_action(name, project, body, server, on_failure=None):
         return _on_a_thread(server, project, name, lambda: consolidation.consolidate(project, section), on_failure)
     if name == "compile":
         return _compile(project, _string(_fields(body, ("venue",)), "venue"), server, on_failure)
+    if name == "ticket_add":
+        from wayline import drafts
+        draft = _fields(body, ("ticket",))["ticket"]
+        return _on_a_thread(server, project, name, lambda: _refusing(lambda: drafts.add_drafted(project, draft)), on_failure)
+    if name == "tools_install":
+        from wayline import software
+        fields = _fields(body, ("name",), ("at",))
+        problem = software.confirmed_problem(fields["name"], fields.get("at"))
+        if problem is not None:
+            raise DashboardError(problem)
+        return _on_a_thread(server, project, name, lambda: _refusing(
+            lambda: software.install_confirmed(project, fields["name"], fields.get("at"))), on_failure)
+    if name == "evolve_apply":
+        from wayline import changes
+        change = _string(_fields(body, ("change",)), "change")
+        return _on_a_thread(server, project, name, lambda: _refusing(lambda: {
+            key: value for key, value in changes.apply_proposal(project, change).items() if key in ("id", "ticket", "branch")}), on_failure)
     raise DashboardError("no card action %r; the cards' actions are %s" % (name, ", ".join(CARD_ACTIONS)))
+
+
+def _refusing(verb):
+    """Run a verb's function, its own refusal raised as a `DashboardError` the reply and the card give whole: a draft's
+    failures each, and a tool's error, which is no `ValueError`."""
+    try:
+        return verb()
+    except (ValueError, RuntimeError) as failure:
+        raise DashboardError("; ".join([str(failure)] + list(getattr(failure, "failures", ())))) from None
 
 
 def _compile(project, venue, server, on_failure=None):

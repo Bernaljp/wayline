@@ -4360,6 +4360,10 @@ const CARD_LABELS = {
   'take_over': 'Take over your public repository',
   'compile': 'Compile for another venue',
   'plotting': 'Set the plotting library',
+  'ticket_add': 'Add a ticket to the graph',
+  'tools_install': 'Install software',
+  'autonomy': 'Set the autonomy',
+  'evolve_apply': 'Apply a change to the harness',
 };
 // The item ids the server takes with a message, as an item link names them.
 const CHAT_ITEM = /^[A-Za-z0-9][A-Za-z0-9_.:+-]{0,79}$/;

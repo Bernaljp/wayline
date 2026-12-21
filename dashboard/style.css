@@ -1148,7 +1148,7 @@ main { padding-bottom: calc(var(--space-6) + var(--space-5)); }
 
 /* A card opens under its section, the chat's card as it is; the paper order's readiness list keeps its lines. */
 .card-place:not(:empty) { margin-top: var(--space-3); }
-.card-what { white-space: pre-line; }
+.card-what { white-space: pre-wrap; }
 .chat-card .card-what { font-size: var(--text-sm); }
 #paper-order-body p.inline, #paper-compilations-body p.inline { margin-top: var(--space-3); }
 #paper-order-body select, #paper-compilations-body select { max-width: 100%; }

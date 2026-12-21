@@ -33,6 +33,23 @@ refuses a project made before it, which keeps its old tag or starts again on the
 project from the old one's materials), every verb that writes to it refuses with the same message, and the dashboard
 lists it read-only, marked with its tag.
 
+- The dashboard checks `Host`, and four chat verbs need a card (ticket 151; Implementation Decisions 8 and 17). On the
+  loopback bind no view needs the token, and nothing read `Host`, so a web page the owner had open could point its own
+  domain at 127.0.0.1 (DNS rebinding) and read every view and download. Every GET must now name the server itself, one
+  `Host` of `127.0.0.1:<port>` or `localhost:<port>` with the server's own port, or it is refused with 403 and the
+  address and tunnel line that work; a tunnel from another local port is refused the same way. With a wide bind the
+  token decides, as before. In the chat, whose session reads documents other people wrote, four routed verbs did more
+  than record: `ticket add` puts work in the graph with commands the harness runs, `tools install` installs software,
+  `switch --autonomy` hands decisions to the decider, and `evolve --apply` files the ticket that changes the harness.
+  Their rows in the `wayline` skill's routing table are now `confirm`, so the session loses them and each comes back as
+  a card (`ticket_add`, `tools_install`, `autonomy`, `evolve_apply`), run by the dashboard through `ACTIONS` on Confirm.
+  What those four cards say is written by code from the arguments Confirm runs, with line breaks and invisible
+  characters shown as escapes: a ticket's title, touch set, and acceptance commands as they will run. The command's own
+  guard now reads a flag cut short as argparse does (`evolve --app` is `evolve --apply`), for every confirmed verb, and
+  `tools package python needs` is no longer taken for `tools needs`. An intake run by the chat refuses to raise the
+  autonomy, as it refuses a budget. In a terminal's conversation a `confirm` row is the owner's yes, and `setup.md` and
+  `evolve.md` say where it comes from: the answer to the question setup just asked is one.
+
 - A run that cannot read its usage windows slows down, and no five hours take more launches than a set number (ticket 144; Implementation Decision 5).
   After `pacing.blind_ticks` (4) consecutive ticks that read neither the five-hour nor the all-models window, from
   `/usage` or from a worker's stream, the action is `cheap_only`, journaled once as `pacing` with those windows null;

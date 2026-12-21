@@ -370,9 +370,9 @@ class LateTest(CardsCase):
 
 class TokenTest(CardsCase):
     def test_the_whitelist_grows_by_exactly_these_actions_each_refused_without_the_token(self):
-        self.assertEqual(ACTIONS[-len(NEW_ACTIONS) - 1:-1], NEW_ACTIONS)
-        self.assertEqual(ACTIONS[-1], "take_over", "ticket 126's card, after these")
-        self.assertEqual(len(ACTIONS), 21 + len(NEW_ACTIONS) + 1)
+        self.assertEqual(ACTIONS[21:21 + len(NEW_ACTIONS)], NEW_ACTIONS)
+        self.assertEqual(ACTIONS[21 + len(NEW_ACTIONS):], ("take_over", "ticket_add", "tools_install", "evolve_apply"),
+                         "a chat card's alone, after these: ticket 126's, and ticket 151's three")
         before, harness = self.journal(), (self.project / "harness.json").read_bytes()
         bodies = {"compile": {"venue": "nature"}, "plotting": {"library": "altair"}, "reference": {"slug": "lost-work", "answer": "leave it"},
                   "choose": {"alternative": "title-2"}}
