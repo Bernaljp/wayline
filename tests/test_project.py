@@ -54,7 +54,7 @@ class InitLayoutTest(ProjectTestCase):
         policy = json.loads((HARNESS_ROOT / "policy.json").read_text(encoding="utf-8"))
         harness = read_harness(self.project)
         self.assertEqual(harness["reservations"], policy["reservations"])
-        self.assertEqual(harness["pacing"], policy["pacing"])
+        self.assertEqual(harness["pacing"], {key: policy["pacing"][key] for key in ("stop_at", "cheap_at")})  # blind_ticks is the policy's alone
         self.assertEqual(harness["dashboard"], policy["dashboard"])
 
     def test_harness_json_reads_the_policy_of_the_checkout_it_is_laid_out_from(self):
