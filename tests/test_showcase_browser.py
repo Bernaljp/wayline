@@ -152,7 +152,7 @@ class ShowcaseBrowserTest(unittest.TestCase):
         self.open("log/session/3/1")
         self.page.wait_for("!document.getElementById('logs').hidden && document.getElementById('logs-tail').textContent.length > 0")
         self.shoot("ticket-pages")
-        self.assertEqual(self.page.evaluate("window.showcaseMisses"), [])
+        self.assertEqual(self.page.evaluate("window.showcaseMisses"), ["/api/projects/toy/tickets/9999"])  # the id that names nothing
 
     def test_the_reading_view_draws_the_toys_paper_light_and_dark_at_a_desk_and_on_a_phone(self):
         """Ticket 141: the toy's main text as prose with its tints, then a sentence's panel, in both themes and widths."""
