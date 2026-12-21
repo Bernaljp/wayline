@@ -137,15 +137,16 @@ WantedBy=timers.target
 # Stands on its own: no harness directory, no log under the harness home, a command line fixed at install,
 # because a missing harness directory (200/CHDIR) and a missing log directory (209/STDOUT) are the two
 # failures on record. The marker in the runtime directory makes a run of failed ticks one notice: the
-# condition skips the unit while it stands, and the tick service removes it after a tick that succeeded.
+# condition skips the unit while it stands, and the tick service removes it after a tick that succeeded. It is
+# made only after a notice went out, so one that no channel took is tried again at the next failed tick.
 FAILED_SERVICE_TEXT = """\
 [Unit]
 Description=wayline tick failed
 [Service]
 Type=oneshot
 ExecCondition=/usr/bin/test ! -e %t/wayline-tick-failed
-ExecStartPre=/usr/bin/touch %t/wayline-tick-failed
 ExecStart=/bin/sh -c "{script}"
+ExecStartPost=/usr/bin/touch %t/wayline-tick-failed
 """
 
 FAILED_NOTICE = "wayline tick failed"

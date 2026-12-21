@@ -8,7 +8,9 @@ manager was given in order, and what `init` and `run` print.
 import io
 import os
 import re
+import shlex
 import stat
+import subprocess
 import sys
 from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
@@ -130,41 +132,50 @@ class FailureNoticeTest(FakeManagerCase):
         self.assertIn("/h/venv/bin/python -m hermes_cli.main send", text)
         self.assertNotIn("hermes", tick.unit_files()[tick.FAILED_SERVICE])
 
-    def test_the_notice_is_sent_once_per_run_of_failures(self):
-        text = tick.unit_files()[tick.TICK_SERVICE]
-        runtime = self.temp / "run"
-        runtime.mkdir()
-        env = dict(os.environ, XDG_RUNTIME_DIR=str(runtime))
-        bin_dir = self.temp / "bin"
+    def stand_in(self):
+        """The two units run as the manager runs them, over a runtime directory and a `notify-send` of the test's own."""
+        self.runtime, bin_dir = self.temp / "run", self.temp / "bin"
+        self.runtime.mkdir()
         bin_dir.mkdir()
-        sent = self.temp / "sent"
+        self.sent, self.dead = self.temp / "sent", self.temp / "no-desktop"
         stub = bin_dir / "notify-send"
-        stub.write_text("#!/bin/sh\necho sent >> %s\n" % sent, encoding="utf-8")
+        stub.write_text("#!/bin/sh\n[ -e %s ] && exit 1\necho sent >> %s\n" % (self.dead, self.sent), encoding="utf-8")
         stub.chmod(0o755)
-        env["PATH"] = "%s:%s" % (bin_dir, env["PATH"])
-        marker = runtime / "wayline-tick-failed"
+        self.env = dict(os.environ, XDG_RUNTIME_DIR=str(self.runtime), PATH="%s:%s" % (bin_dir, os.environ["PATH"]))
 
-        def run_line(prefix, key):
-            line = [row for row in tick.unit_files()[tick.FAILED_SERVICE if key == "failed" else tick.TICK_SERVICE].splitlines() if row.startswith(prefix)][0]
-            return line.split("=", 1)[1].replace("%t", str(runtime))
+    def line(self, unit, key):
+        """Whether the unit's `key=` line ran with exit 0; a unit without the line has nothing to fail."""
+        for row in tick.unit_files()[unit].splitlines():
+            if row.startswith(key + "="):
+                argv = shlex.split(row.split("=", 1)[1].replace("%t", str(self.runtime)))
+                if subprocess.run(argv, env=self.env, capture_output=True).returncode != 0:
+                    return False
+        return True
 
-        import shlex
-        import subprocess
-        def run(prefix, key):
-            return subprocess.run(shlex.split(run_line(prefix, key)), env=env, capture_output=True, text=True).returncode
+    def tick_failed(self):
+        """`OnFailure=` starts the notifier unit: each line runs only once the ones before it exited 0, as in any oneshot."""
+        return all(self.line(tick.FAILED_SERVICE, key) for key in ("ExecCondition", "ExecStartPre", "ExecStart", "ExecStartPost"))
 
-        def notice():
-            if run("ExecCondition=", "failed") == 0:
-                run("ExecStartPre=", "failed")
-                run("ExecStart=", "failed")
+    def notices(self):
+        return self.sent.read_text().count("sent") if self.sent.exists() else 0
 
-        notice()
-        notice()
-        self.assertEqual(sent.read_text().count("sent"), 1)
-        run("ExecStartPost=", "tick")  # a tick that succeeded
-        self.assertFalse(marker.exists())
-        notice()
-        self.assertEqual(sent.read_text().count("sent"), 2)
+    def test_the_notice_is_sent_once_per_run_of_failures(self):
+        self.stand_in()
+        self.tick_failed()
+        self.tick_failed()
+        self.assertEqual(self.notices(), 1)
+        self.line(tick.TICK_SERVICE, "ExecStartPost")  # a tick that succeeded
+        self.tick_failed()
+        self.assertEqual(self.notices(), 2)
+
+    def test_a_notice_that_could_not_be_sent_is_tried_again_at_the_next_failure(self):
+        self.stand_in()
+        self.dead.touch()  # no desktop to show it, and no hermes_python
+        self.assertFalse(self.tick_failed())
+        self.dead.unlink()
+        self.tick_failed()
+        self.tick_failed()
+        self.assertEqual(self.notices(), 1)
 
     def test_install_writes_four_units_and_uninstall_removes_the_fourth(self):
         report = tick.install_units()

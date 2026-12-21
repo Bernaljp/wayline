@@ -115,7 +115,7 @@ lists it read-only, marked with its tag.
   naming `WAYLINE_UNITS=none` and `XDG_CONFIG_HOME` as the ways on; `wayline init` still lays the project out and says the units
   were not installed. `wayline-tick.service` gains `OnFailure=wayline-tick-failed.service`, a fourth unit that stands on its own
   (no harness directory, no log under the harness home) and tells the owner through `notify-send`, then `hermes send` when
-  the project named an interpreter, once per run of failed ticks. `TimeoutStartSec=20min` replaces `RuntimeMaxSec=20min`,
+  the project named an interpreter, once per run of failed ticks, and again at the next failed tick when neither could send it. `TimeoutStartSec=20min` replaces `RuntimeMaxSec=20min`,
   which systemd ignores for `Type=oneshot`. Upgrade with `wayline init` under the real home to write the new units.
 
 - No session the harness launches reads or writes Claude Code's auto memory (ticket 143; Implementation Decision 3).
