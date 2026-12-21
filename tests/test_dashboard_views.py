@@ -346,12 +346,54 @@ class ProjectsPageTest(DrawnProjectCase):
     def test_each_project_has_the_accounts_standing_line_its_run_state_and_its_waiting_count(self):
         [entry] = self.get("/api/projects").json["projects"]
         self.assertIn("No run has started yet.", entry["standing"])
-        self.assertEqual(entry["run_state"], {"state": "not started", "since": None, "reason": None, "conductor": False})
+        self.assertEqual(entry["run_state"], {"state": "not started", "since": None, "reason": None, "pauses": [], "workers": 0, "conductor": False})
         self.assertEqual(entry["waiting"], 0)
         self.ledger.append_event("run_started", {"autonomy": "checkpoints"})
         [entry] = self.get("/api/projects").json["projects"]
         self.assertEqual(entry["run_state"]["state"], "running")
         self.assertTrue(entry["run_state"]["since"])
+
+    def run_state(self):
+        [entry] = self.get("/api/projects").json["projects"]
+        return entry["run_state"]
+
+    def test_the_run_state_gives_each_pause_its_kind_since_when_and_until_when_(self):
+        # Ticket 149: the header's sentence and banner read these fields.
+        self.ledger.append_event("run_started", {"autonomy": "checkpoints"})
+        self.assertEqual(self.run_state()["pauses"], [])
+        self.ledger.append_event("control", {"command": "pause", "args": {}, "by": "owner"})
+        [pause] = self.run_state()["pauses"]
+        self.assertEqual((pause["kind"], pause["until"]), ("owner", None))
+        self.assertTrue(pause["since"], "the control event's time, which the replay does not keep")
+        self.ledger.append_event("paused", {"window": "five_hour", "resets_at": "2026-12-21T18:00:00Z", "utilization": 0.97})
+        kinds = {item["kind"]: item for item in self.run_state()["pauses"]}
+        self.assertEqual(set(kinds), {"owner", "window"})
+        self.assertEqual(kinds["window"]["until"], "2026-12-21T18:00:00Z")
+        self.assertTrue(kinds["window"]["since"])
+        self.ledger.append_event("control", {"command": "resume", "args": {}, "by": "owner"})
+        self.assertEqual([item["kind"] for item in self.run_state()["pauses"]], ["window"])
+        self.ledger.append_event("unpaused", {})
+        self.ledger.append_event("paused", {"reason": "login"})
+        [login] = self.run_state()["pauses"]
+        self.assertEqual((login["kind"], login["until"]), ("login", None))
+        self.ledger.append_event("unpaused", {})
+        self.assertEqual(self.run_state()["pauses"], [])
+
+    def test_the_run_state_says_ended_with_its_reason_and_an_open_run_with_no_conductor_counts_no_workers(self):
+        self.ledger.append_event("run_started", {"autonomy": "checkpoints"})
+        state = self.run_state()
+        self.assertEqual((state["state"], state["conductor"], state["workers"]), ("running", False, 0))
+        self.ledger.append_event("run_ended", {"reason": "stopped"})
+        state = self.run_state()
+        self.assertEqual((state["state"], state["reason"]), ("ended", "stopped"))
+
+    def test_the_run_state_counts_the_running_workers_while_a_conductor_holds_the_project(self):
+        from unittest import mock
+        self.ledger.append_event("run_started", {"autonomy": "checkpoints"})
+        self.ledger.append_event("ticket_launched", {"attempt": 1, "pid": 4242, "model": "opus"}, ticket=1)
+        with mock.patch("wayline.dashboard_views.conductor_alive", return_value=True):
+            self.assertEqual(self.run_state()["workers"], 1)
+        self.assertEqual(self.run_state()["workers"], 0)
 
     def test_an_old_project_is_listed_read_only_with_its_tag_and_no_reading_of_its_account(self):
         from tests.test_research_version import make_old

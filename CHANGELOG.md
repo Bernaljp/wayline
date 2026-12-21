@@ -33,6 +33,14 @@ refuses a project made before it, which keeps its old tag or starts again on the
 project from the old one's materials), every verb that writes to it refuses with the same message, and the dashboard
 lists it read-only, marked with its tag.
 
+- The header says what the run is doing (ticket 149; Implementation Decision 8). Every view of a project opens with one
+  sentence: running, paused, ended, or not started, since when, how many workers are running, and an end's reason in
+  words; a run the journal holds open with no conductor is said as that. One toggle beside it reads "pause" or
+  "resume" by the owner's own pause and replaces the two buttons of the controls; it never offers to lift a usage
+  window's or a refused login's pause. A banner under the header names whichever pause stands, since when, until when
+  if known, and what still goes on. `run_state` of `GET /api/projects` carries `pauses` and `workers`. The line about
+  the transport is gone; `?transport=sse` works as before.
+
 - The dashboard checks `Host`, and four chat verbs need a card (ticket 151; Implementation Decisions 8 and 17). On the
   loopback bind no view needs the token, and nothing read `Host`, so a web page the owner had open could point its own
   domain at 127.0.0.1 (DNS rebinding) and read every view and download. Every GET must now name the server itself, one

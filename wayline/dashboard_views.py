@@ -938,16 +938,39 @@ def waiting_view(project):
 
 
 def _runs(events):
-    """Where the project's runs stand: `running` since a `run_started` no `run_ended` closed, else `ended` with its reason,
-    else `not started`."""
-    from wayline.ledger import RUN_ENDED, RUN_STARTED
+    """Where the project's run stands (ticket 149): `running` since a `run_started` no `run_ended` closed, else `ended` with
+    its reason, else `not started`; the `pauses` that stand, each `{"kind", "since", "until"}` with `kind` one of `owner`
+    (a `control pause` no `control resume` lifted: the replay keeps no time for it, so it is read here), `window` (a
+    `paused` on a usage window, until its `resets_at`), and `login` (a `paused` with `reason: login`, until a login works);
+    and `workers`, how many attempts still owe their session's result."""
+    from wayline.ledger import CONTROL, RUN_ENDED, RUN_STARTED
+    from wayline import replay
     state = {"state": "not started", "since": None, "reason": None}
+    owner = window = None
     for event in events:
-        if event.get("event") == RUN_STARTED:
+        name, payload = event.get("event"), event.get("payload") or {}
+        if name == RUN_STARTED:
             state = {"state": "running", "since": event.get("ts"), "reason": None}
-        elif event.get("event") == RUN_ENDED:
-            state = {"state": "ended", "since": event.get("ts"), "reason": (event.get("payload") or {}).get("reason")}
-    return state
+        elif name == RUN_ENDED:
+            state = {"state": "ended", "since": event.get("ts"), "reason": payload.get("reason")}
+        elif name == CONTROL and payload.get("command") == "pause":
+            owner = owner or event.get("ts")
+        elif name == CONTROL and payload.get("command") == "resume":
+            owner = None
+        elif name == replay.PAUSED and payload.get("model") != replay.FABLE:
+            window = event.get("ts")
+        elif name == replay.UNPAUSED and payload.get("model") != replay.FABLE:
+            window = None
+    view = replay.replay(events)
+    pauses = []
+    if view.paused_by_owner:
+        pauses.append({"kind": "owner", "since": owner, "until": None})
+    if view.pause is not None:
+        login = view.pause.get("reason") == "login"
+        pauses.append({"kind": "login" if login else "window", "since": window,
+                       "until": None if login else view.pause.get("resets_at"), "window": view.pause.get("window")})
+    workers = sum(1 for _, attempt in view.in_flight() if attempt.owed == replay.SESSION)
+    return dict(state, pauses=pauses, workers=workers)
 
 
 def conductor_alive(project):
@@ -981,7 +1004,10 @@ def project_summary(project, snapshot=None):
         if snapshot is not None:
             _SUMMARIES[str(project)] = held
     summary = held[1]
-    return {"standing": summary["standing"], "run_state": dict(summary["runs"], conductor=conductor_alive(project)),
+    conductor = conductor_alive(project)
+    # Workers are counted only while a conductor holds the project: a run the journal has open with none leaves attempts nobody is running.
+    runs = dict(summary["runs"], conductor=conductor, workers=summary["runs"]["workers"] if conductor else 0)
+    return {"standing": summary["standing"], "run_state": runs,
             "waiting": summary["waiting"], "documents": summary["documents"], "problems": list(summary["problems"])}
 
 
