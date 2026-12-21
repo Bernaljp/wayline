@@ -565,10 +565,12 @@ class PageTest(unittest.TestCase):
     def test_the_page_carries_the_decisions_view_and_every_control(self):
         page = (STATIC / "index.html").read_text(encoding="utf-8")
         for element in ("decisions-open", "decisions-log", "autonomy-form", "autonomy-select", "pacing-form", "stop-at", "cheap-at",
-                        "switch-button", "pause-button", "resume-button", "intake-drop", "intake-file", "action-note",
+                        "switch-button", "pause-toggle", "run-sentence", "pause-banner", "intake-drop", "intake-file", "action-note",
                         "feedback-form", "feedback-text", "feedback-send", "changes-body"):
             with self.subTest(element=element):
                 self.assertIn('id="%s"' % element, page)
+        self.assertNotIn('id="resume-button"', page, "one toggle replaced the two buttons (ticket 149)")
+        self.assertNotIn('id="transport"', page, "no page text names the transport (ticket 149)")
         self.assertEqual(page.count('step="any"'), 2, "a threshold off the 0.01 grid must not block the pacing form")
 
     def test_the_script_takes_every_action_and_sends_the_token_in_the_header(self):

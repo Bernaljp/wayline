@@ -314,6 +314,24 @@ nav { display: flex; flex-wrap: wrap; gap: var(--space-2); flex: 1 1 auto; min-w
 .meta .note { margin: 0; }
 #action-note { min-height: 1.5em; }
 
+/* The run's sentence and its toggle (ticket 149), then the banner under the header while a pause stands. */
+.run-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); flex: 1 1 100%; min-width: 0; }
+.run-line[hidden], .pause-banner[hidden] { display: none; }
+.run-sentence { margin: 0; font-weight: 600; flex: 1 1 12em; min-width: 0; overflow-wrap: anywhere; }
+.run-line button { flex: none; }
+.pause-banner {
+  max-width: var(--page);
+  margin: 0 auto;
+  padding: var(--space-2) var(--gutter);
+  border-top: 1px solid var(--line-strong);
+  border-left: 4px solid var(--failed);
+  background: var(--accent-soft);
+  color: var(--ink);
+  font-size: var(--text-sm);
+}
+.pause-banner p { margin: 0 0 var(--space-1); overflow-wrap: anywhere; }
+.pause-banner p:last-child { margin-bottom: 0; }
+
 /* --- the index -------------------------------------------------------------------------------- */
 
 #index {

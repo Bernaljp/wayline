@@ -433,6 +433,7 @@ async function loadProjects() {
     return tab;
   }));
   state.projectsLoaded = true;
+  renderRunHeader();
   syncChatPicker();
   markViews(); // a project's first document offers its Inherited view
   if (state.view === 'projects') renderProjectsPage();
@@ -1602,12 +1603,10 @@ function startTail() {
     delete state.timers.journal;
   }
   journalPlaceholder('reading the journal', true);
-  const note = document.getElementById('transport');
+  // `?transport=sse` switches the transport and says nothing on the page (ticket 149).
   if (TRANSPORT === 'sse') {
-    note.textContent = 'transport: server-sent events (?transport=sse). Drop the parameter for the polling default.';
     startStream();
   } else {
-    note.textContent = `transport: polling, ${state.pollJournal} s for the tail and ${state.pollViews} s for the views. Add ?transport=sse to compare.`;
     every('journal', state.pollJournal, pollJournal);
   }
 }
@@ -1833,9 +1832,7 @@ function renderControls(controls) {
   document.getElementById('autonomy-current').textContent = controls.autonomy
     ? `now ${controls.autonomy}; raised at any time, lowered only while no conductor runs` : '';
   document.getElementById('active-state').textContent = controls.active ? 'this is the active project' : 'another project is active';
-  document.getElementById('pause-state').textContent = controls.paused_by_owner
-    ? 'paused by the owner: nothing that needs a model launches' : 'not paused by the owner';
-  for (const id of ['autonomy-set', 'pacing-set', 'model-fallback-set', 'ladder-changes-set', 'plotting-set', 'pause-button', 'resume-button']) document.getElementById(id).disabled = !TOKEN;
+  for (const id of ['autonomy-set', 'pacing-set', 'model-fallback-set', 'ladder-changes-set', 'plotting-set']) document.getElementById(id).disabled = !TOKEN;
   document.getElementById('switch-button').disabled = !TOKEN || Boolean(controls.active);
 }
 
@@ -1883,10 +1880,11 @@ function wireControls() {
     await perform('model_fallback', { model_fallback: consent },
       (done) => (done.changed ? `fallback consent set from ${done.from || 'ask (unset)'} to ${done.to}` : `the fallback consent is already ${done.to}`));
   });
-  document.getElementById('pause-button').addEventListener('click',
-    () => perform('pause', {}, () => 'pause journaled: nothing that needs a model launches until resume'));
-  document.getElementById('resume-button').addEventListener('click',
-    () => perform('resume', {}, () => 'resume journaled: the conductor launches again at its next wave'));
+  document.getElementById('pause-toggle').addEventListener('click', () => {
+    // One button for the owner's pause: "resume" only while that pause stands, and it lifts that pause alone.
+    if (ownerPauses(selectedRun())) perform('resume', {}, () => 'resume journaled: the conductor launches again at its next wave');
+    else perform('pause', {}, () => 'pause journaled: nothing that needs a model launches until resume');
+  });
   document.getElementById('switch-button').addEventListener('click', () => perform('switch', {}, (done) => (done.draining
     ? `the conductor on ${done.from} is draining; this project becomes the active one once it has ended`
     : `${done.to} is the active project`)));
@@ -2293,6 +2291,7 @@ function showView(name) {
   for (const view of document.querySelectorAll('main .view')) view.hidden = view.dataset.view !== name;
   document.getElementById('strip').hidden = name === 'projects' || !state.project || readOnlyNow();
   document.body.dataset.view = name;
+  renderRunHeader();
   markViews();
   buildIndex();
   if (name === 'projects') renderProjectsPage();
@@ -2534,12 +2533,110 @@ function showTitle() {
 
 // --- the projects page -----------------------------------------------------------------------------------
 
+// --- the header's sentence, toggle, and banner (ticket 149) ----------------------------------------------------
+
+// A time of the journal as the page says it: the date and the minute, in UTC as the journal keeps it.
+function atTime(ts) {
+  return typeof ts === 'string' ? `${ts.slice(0, 16).replace('T', ' ')} UTC` : null;
+}
+
+// The three pauses, named apart: the owner's, a usage window's, and a refused login's.
+const PAUSE_NAMES = { owner: 'paused by you', window: 'paused on a usage window', login: 'paused on a refused login' };
+
+function pauseClause(pause) {
+  const name = pause.kind === 'window' && pause.window && pause.window !== 'unknown'
+    ? `paused on the ${pause.window.replace('_', '-')} usage window` : PAUSE_NAMES[pause.kind];
+  const since = atTime(pause.since);
+  const until = atTime(pause.until);
+  return `${name}${since ? ` since ${since}` : ''}${until ? `, until ${until}` : pause.kind === 'login' ? ', until a login works again' : ''}`;
+}
+
+const END_WORDS = {
+  frontier_empty: 'nothing was left to do',
+  goal_reached: 'the goal was reached',
+  stopped: 'you stopped it',
+  stall_strict: 'it stalled',
+  switched: 'it was switched to another project',
+  objectives_closed: 'every objective is closed',
+  budget_spent: 'the budget is spent',
+};
+
+function selectedRun() {
+  const entry = state.projects.find((project) => project.id === state.project);
+  return entry && entry.readable && !entry.read_only ? entry.run_state : null;
+}
+
+function ownerPauses(run) {
+  return Boolean(run && (run.pauses || []).some((pause) => pause.kind === 'owner'));
+}
+
+// The sentence: running, paused, ended, or not started; since when; how many workers; an end's reason in words.
+function runSentence(run) {
+  const pauses = run.pauses || [];
+  const workers = run.workers === 1 ? '1 worker is running' : `${run.workers || 0} workers are running`;
+  let sentence;
+  if (run.state === 'running' && !run.conductor) {
+    sentence = `The run was opened ${atTime(run.since)} and no conductor holds the project: it is not running.`;
+  } else if (run.state === 'running') {
+    sentence = pauses.length ? `The run is paused; ${workers}.` : `The run is running since ${atTime(run.since)}; ${workers}.`;
+  } else if (run.state === 'ended') {
+    sentence = `The run ended ${atTime(run.since)}${run.reason ? `: ${END_WORDS[run.reason] || run.reason}` : ''}.`;
+  } else {
+    sentence = 'The run has not started.';
+  }
+  if (pauses.length && run.state !== 'running') sentence += ` A pause stands: ${pauses.map(pauseClause).join('; ')}.`;
+  return sentence;
+}
+
+function pauseBanner(run) {
+  const pauses = run.pauses || [];
+  if (!pauses.length) return null;
+  const lines = pauses.map((pause) => {
+    const worth = pause.kind === 'owner'
+      ? 'Nothing that needs a model launches until you resume.'
+      : pause.kind === 'login'
+        ? 'Nothing that needs a model launches until a login works again; log in to claude on the machine, and the run goes on.'
+        : 'Nothing that needs a model launches until the window resets.';
+    return `${pauseClause(pause).replace(/^./, (letter) => letter.toUpperCase())}. ${worth}`;
+  });
+  return [...lines, 'Workers already running finish, and jobs keep running.'];
+}
+
+// What the header says for the project open now. Text is rewritten only when it changed, so a screen reader hears a
+// change of state once, not at every poll.
+function renderRunHeader() {
+  const line = document.getElementById('run-line');
+  const banner = document.getElementById('pause-banner');
+  const run = state.view === 'projects' ? null : selectedRun();
+  line.hidden = !run;
+  const lines = run && pauseBanner(run);
+  banner.hidden = !lines;
+  if (!run) return;
+  const sentence = document.getElementById('run-sentence');
+  const text = runSentence(run);
+  if (sentence.textContent !== text) sentence.textContent = text;
+  const toggle = document.getElementById('pause-toggle');
+  const word = ownerPauses(run) ? 'resume' : 'pause';
+  if (toggle.textContent !== word) toggle.textContent = word;
+  toggle.disabled = !TOKEN;
+  toggle.title = word === 'pause' ? 'Nothing that needs a model launches until you resume.' : 'Lifts your own pause; a usage window\'s or a login\'s pause is not yours to lift.';
+  if (lines) {
+    const key = lines.join('\n');
+    if (banner.dataset.key !== key) {
+      banner.dataset.key = key;
+      replace(banner, lines.map((item) => el('p', { text: item })));
+    }
+  }
+  measureHeader();
+}
+
 function runStateLine(run) {
   if (!run) return null;
   const conductor = run.conductor ? 'a conductor holds it' : 'no conductor runs';
-  if (run.state === 'running') return `running since ${run.since}; ${conductor}`;
-  if (run.state === 'ended') return `ended ${run.since}${run.reason ? ` (${run.reason})` : ''}; ${conductor}`;
-  return `not started; ${conductor}`;
+  const paused = (run.pauses || []).map((pause) => `; ${pauseClause(pause)}`).join('');
+  if (run.state === 'running') return `running since ${run.since}; ${conductor}${paused}`;
+  if (run.state === 'ended') return `ended ${run.since}${run.reason ? ` (${run.reason})` : ''}; ${conductor}${paused}`;
+  return `not started; ${conductor}${paused}`;
 }
 
 function renderProjectsPage() {

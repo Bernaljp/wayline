@@ -33,6 +33,14 @@ refuses a project made before it, which keeps its old tag or starts again on the
 project from the old one's materials), every verb that writes to it refuses with the same message, and the dashboard
 lists it read-only, marked with its tag.
 
+- The header says what the run is doing (ticket 149; Implementation Decision 8). Every view of a project opens with one
+  sentence: running, paused, ended, or not started, since when, how many workers are running, and an end's reason in
+  words; a run the journal holds open with no conductor is said as that. One toggle beside it reads "pause" or
+  "resume" by the owner's own pause and replaces the two buttons of the controls; it never offers to lift a usage
+  window's or a refused login's pause. A banner under the header names whichever pause stands, since when, until when
+  if known, and what still goes on. `run_state` of `GET /api/projects` carries `pauses` and `workers`. The line about
+  the transport is gone; `?transport=sse` works as before.
+
 - The ticket graph draws at a readable size (ticket 148; Implementation Decision 8). The drawing was scaled to the panel,
   so a ticket's circle was 136 px across at 13 tickets and 12 px at 200, and the panel never scrolled. Now the svg carries
   a width and height of its own, one CSS pixel to a unit of its `viewBox` (`dag.svg` for the server's drawing, `trimCanvas`

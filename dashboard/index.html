@@ -41,9 +41,15 @@
     </nav>
   </div>
   <div class="meta">
-    <p id="transport" class="note"></p>
+    <!-- What the run is doing, on every view of a project (ticket 149): one sentence from the server, one toggle for the
+         owner's own pause, and under the header a banner while any pause stands. Only the sentence is a live region. -->
+    <div id="run-line" class="run-line" hidden>
+      <p id="run-sentence" class="run-sentence" role="status" aria-live="polite"></p>
+      <button type="button" id="pause-toggle" class="action">pause</button>
+    </div>
     <p id="action-note" class="note" role="status" aria-live="polite"></p>
   </div>
+  <div id="pause-banner" class="pause-banner" hidden></div>
 </header>
 
 <div class="layout">
@@ -273,13 +279,6 @@
           <button type="button" id="switch-button" class="action">make this the active project</button>
         </p>
         <p id="active-state" class="note"></p>
-      </div>
-      <div class="control">
-        <p class="inline">
-          <button type="button" id="pause-button" class="action">pause</button>
-          <button type="button" id="resume-button" class="action">resume</button>
-        </p>
-        <p id="pause-state" class="note"></p>
       </div>
     </div>
   </section>
