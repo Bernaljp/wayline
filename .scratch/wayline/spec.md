@@ -601,7 +601,7 @@ Numbered so the milestones can point at them. Every decision below either restat
   git -C "$PROJECT" worktree add -b "ticket/$ID" ".worktrees/$ID" main
   cd "$PROJECT/.worktrees/$ID"
   TICKET_TOUCHES="<colon-separated touch set>" TICKET_ACCEPTANCE_FILE="$RUN/acceptance.json" \
-  WAYLINE_PROJECT="$PROJECT" WAYLINE_TICKET="$ID" WAYLINE_RUN="$RUN" CLAUDE_CODE_DISABLE_LEGACY_MODEL_REMAP=1 \
+  WAYLINE_PROJECT="$PROJECT" WAYLINE_TICKET="$ID" WAYLINE_RUN="$RUN" CLAUDE_CODE_DISABLE_LEGACY_MODEL_REMAP=1 CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 \
   PYTHONPATH="<the project's import path, each entry resolved in the worktree>" \
   claude -p "$(cat "$RUN/prompt.md")" \
     --agents "$(cat "$RUN/agent.json")" --agent "<role>" \
