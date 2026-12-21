@@ -703,12 +703,14 @@ Numbered so the milestones can point at them. Every decision below either restat
   # wayline-tick.service
   [Unit]
   Description=wayline tick
+  OnFailure=wayline-tick-failed.service
   [Service]
   Type=oneshot
   EnvironmentFile=-<abs home>/.wayline/env
   ExecStart=<abs interpreter> -m wayline tick
+  ExecStartPost=/bin/rm -f %t/wayline-tick-failed
   WorkingDirectory=<abs harness dir>
-  RuntimeMaxSec=20min
+  TimeoutStartSec=20min
   StandardOutput=append:<abs home>/.wayline/tick.log
   StandardError=append:<abs home>/.wayline/tick.log
 
@@ -722,6 +724,15 @@ Numbered so the milestones can point at them. Every decision below either restat
   [Install]
   WantedBy=timers.target
 
+  # wayline-tick-failed.service
+  [Unit]
+  Description=wayline tick failed
+  [Service]
+  Type=oneshot
+  ExecCondition=/usr/bin/test ! -e %t/wayline-tick-failed
+  ExecStartPre=/usr/bin/touch %t/wayline-tick-failed
+  ExecStart=/bin/sh -c "notify-send -a wayline -u normal 'wayline tick failed' 'journalctl --user -u wayline-tick.service says why'"
+
   # wayline-dashboard.service
   [Unit]
   Description=wayline dashboard
@@ -734,7 +745,7 @@ Numbered so the milestones can point at them. Every decision below either restat
   WantedBy=default.target
   ```
 
-  Install: `systemctl --user daemon-reload`, `systemctl --user enable --now wayline-tick.timer wayline-dashboard.service`. Uninstall (`init --uninstall-units`): `disable --now` both, `stop wayline-tick.service`, `clean --what=state wayline-tick.timer`, remove the three files, `daemon-reload`, `reset-failed` ignoring errors. Nothing touches the crontab. A transient timer is used only in tests (it dies with the manager). `WAYLINE_UNITS=none` keeps a process and its children off the user manager (`init` writes no unit, `run` starts no dashboard, `--detach` is refused); the test suite sets it (ticket 13).
+  The tick service's `TimeoutStartSec=20min` bounds a hung tick (systemd ignores `RuntimeMaxSec=` for `Type=oneshot`; the jobs' own `RuntimeMaxSec` is on units that are not oneshot and stays). `OnFailure=` starts `wayline-tick-failed.service`, which tells the owner through `notify-send` (and, when the project named a `hermes_python` at install, `<hermes_python> -m hermes_cli.main send --to telegram` after it) and stands on its own: no `WorkingDirectory=`, no log under the harness home, a command line fixed at install. A marker in the runtime directory (`%t/wayline-tick-failed`) makes a run of failed ticks one notice; a tick that succeeds removes it. `install_units` refuses (`UnitsRefused`, before any file or command) when `WAYLINE_HOME` is set and `XDG_CONFIG_HOME` is not, because the unit directory would be the owner's while the state is not; `WAYLINE_UNITS=none` or `XDG_CONFIG_HOME` set as well are the ways on, and `init` then lays out the project and says the units were not installed. Install: `systemctl --user daemon-reload`, `systemctl --user enable --now wayline-tick.timer wayline-dashboard.service`. Uninstall (`init --uninstall-units`): `disable --now` both, `stop wayline-tick.service`, `clean --what=state wayline-tick.timer`, remove the four files, `daemon-reload`, `reset-failed` ignoring errors. Nothing touches the crontab. A transient timer is used only in tests (it dies with the manager). `WAYLINE_UNITS=none` keeps a process and its children off the user manager (`init` writes no unit, `run` starts no dashboard, `--detach` is refused); the test suite sets it (ticket 13).
 - **Tick contract** (M1; the prototype's contract made real): under `flock -n ~/.wayline/tick.lock` (an already active unit is not restarted by the timer, the lock covers manual runs): read `~/.wayline/active`; exit if no project; run `claude auth status` and read `claudeAiOauth.expiresAt` and `refreshTokenExpiresAt` from `~/.claude/.credentials.json`, opening a decision ticket (`human_only`) when the login is within 3 days of expiry, or when the service refuses it: `/usage`, read first, takes no turn, and the CLI's debug log of that call shows the 401s of its requests to the service, the only evidence of a refused login it takes (text it cannot read is no reading), which `auth status` cannot tell, since it reads only what is stored (ticket 128); one login ticket asks at a time, so a refusal the conductor already asked about sends no second notice; a run paused on the login that no conductor holds is unpaused once the reading has the windows; read `claude -p "/usage"`, its Fable line included, and journal `pacing` on change; if the heartbeat pid is alive and `last_wave_at` is under `policy.heartbeat_stale_s` (300) old, exit; otherwise poll jobs, run the machine checks that are due, render `REPORT.md` (from decision 17 the general report, the current reports, the account, the sections, and the outline, and the daily retry of flagged references), send due notifications, and relaunch the conductor as the `wayline-conductor` transient unit when work remains (open tickets, running jobs, or an unanswered verdict queue; a verdict queue that waits only on Fable counts once Fable's weekly window has reset, decision 15) and the window is open (the last `paused.resets_at` has passed, or the `/usage` reading is under the stop threshold), or when a `decision` event appeared after the last `run_ended` or `paused`. If the subscription lapses, nothing breaks: the tick keeps polling jobs and exits.
 - **Login durability** (map ticket 02): the conductor and the tick run on the stored `/login` credential by default; `init` offers to write `~/.wayline/env` from `claude setup-token` (one-year, inference-only, outranks `/login`, so it is set only in the units' environment, never in the shell profile).
 - **Notifier** (spec decision per map ticket 05's recommendation; the map's channel question): one function `notify(event, text)` that journals `notified` first, tries `notify-send -a wayline -u normal "<summary>" "<body>"`, then, on a nonzero exit and when `harness.json.notify.hermes_python` is set, `<hermes_python> -m hermes_cli.main send --to telegram --subject "[wayline]" "<text>"`, and never raises. The first `notified` is the claim, written before any channel runs with `channel`, `ok`, and `exit_code` null, so a channel that hangs or dies never makes the tick send the same notification again; a second `notified` records the channel whose exit code it carries (the last one that ran, `none` when none could run), `ok`, and `exit_code` (ticket 13). `init` detects `~/.hermes/hermes-agent/venv/bin/python` and records it; wayline does not depend on hermes and ships no Telegram sender of its own. Events: `decision_opened`, `ticket_needs_human`, `paused`, goal reached, `run_ended`, and login expiry. Decision 17 makes `run_ended` one end notice per run end and sets what notifies at each autonomy.

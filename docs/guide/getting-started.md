@@ -35,9 +35,9 @@ wayline init <path>
 
 `init` lays out the project (`research/` with the five section files, `harness.json` with `research_version` 2),
 registers it, makes it the active project, writes the line "When the owner talks with a session here, use the
-`wayline` skill." into the project's `CLAUDE.md`, and installs three user units in `~/.config/systemd/user/`:
-`wayline-tick.service` with `wayline-tick.timer` (the tick, every fifteen minutes) and `wayline-dashboard.service`.
-`wayline init --uninstall-units` removes them; `WAYLINE_UNITS=none` installs none. `wayline switch <path>` makes
+`wayline` skill." into the project's `CLAUDE.md`, and installs four user units in `~/.config/systemd/user/`:
+`wayline-tick.service` with `wayline-tick.timer` (the tick, every fifteen minutes), `wayline-dashboard.service`, and `wayline-tick-failed.service`, which tells you when a tick fails.
+`wayline init --uninstall-units` removes them; `WAYLINE_UNITS=none` installs none, and `init` refuses to install them when `WAYLINE_HOME` is set without `XDG_CONFIG_HOME` (it would write your own unit directory). `wayline switch <path>` makes
 another project the active one.
 
 From here, open a conversation with the project ([Talking with a project](talking.md)): setup is that conversation.
