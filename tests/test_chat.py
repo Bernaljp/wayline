@@ -8,6 +8,7 @@ one past the hour, a queued second message, and a card. The project is a copy of
 import contextlib
 import io
 import json
+import os
 from unittest import mock
 
 from tests.launch_line import assert_no_owner_mcp_or_plugin, owner_with_a_plugin
@@ -179,6 +180,11 @@ class LaunchRequestTest(ChatCase):
         self.say("How does it stand?")
         [call] = self.fake.calls
         return call.request
+
+    def test_a_chat_session_reads_and_writes_no_auto_memory(self):
+        with mock.patch.dict(os.environ, {worker.NO_AUTO_MEMORY: "0"}):
+            request = chat.chat_request(self.project, "hello", self.project / "run-x")
+        self.assertEqual(request.env[worker.NO_AUTO_MEMORY], "1")
 
     def test_a_chat_session_gets_read_tools_and_only_the_routed_verbs_under_dont_ask(self):
         request = self.request()
