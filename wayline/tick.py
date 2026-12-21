@@ -19,12 +19,13 @@ tick itself, `wayline tick`, which relaunches the conductor through `launch_deta
   notifier, and relaunch the tests replace;
   `/usage` and `claude auth status` go through the launcher seam.
 
-- **The user units.** `init` writes `wayline-tick.service`, `wayline-tick.timer`, and
-  `wayline-dashboard.service` into `~/.config/systemd/user/` exactly as decision 7 gives them, runs
+- **The user units.** `init` writes `wayline-tick.service`, `wayline-tick.timer`,
+  `wayline-dashboard.service`, and `wayline-tick-failed.service`, which tells the owner of a tick that failed,
+  into `~/.config/systemd/user/` exactly as decision 7 gives them, runs
   `daemon-reload`, and enables the timer and the dashboard with `--now`. The files are per machine,
   not per project, so a second `init` rewrites nothing and only asks the manager again, which is a
   no-op for units already enabled. `init --uninstall-units` disables them, stops a tick mid-run,
-  cleans the timer's `Persistent=true` stamp, and removes exactly those three files. Nothing here
+  cleans the timer's `Persistent=true` stamp, and removes exactly those four files. Nothing here
   reads or writes the crontab, which is shared with other tools on this machine (research-notes 05, A6).
 - **The detached conductor.** `wayline run --detach` starts `wayline run --resume` as the transient
   unit `wayline-conductor`, never with `--collect`, so a conductor that failed stays loaded for the
@@ -106,7 +107,7 @@ SYSTEMCTL_TIMEOUT_S = 60
 # The `ActiveState` values of a unit that is still doing something; any other loaded state is finished.
 BUSY_STATES = ("active", "activating", "deactivating", "reloading", "refreshing")
 
-# Decision 7's three units, with the placeholders the spec writes as <abs interpreter>, <abs harness
+# Decision 7's four units, with the placeholders the spec writes as <abs interpreter>, <abs harness
 # dir>, and <abs home>/.wayline. `tests/test_units.py` compares them with the spec's block.
 TICK_SERVICE_TEXT = """\
 [Unit]
@@ -1188,7 +1189,7 @@ def read_usage(project, ledger, policy, now, say, text):
     """
     usage = pacing.parse_usage(text, now) if text is not None else None
     blind = usage is None or (usage.five_hour is None and usage.seven_day is None)
-    blind_count = count_blind_tick(project, ledger, now, blind)
+    blind_count = count_blind_tick(ledger, now, blind)
     if usage is None:
         say("  usage: %s" % ("/usage printed none of the windows" if text is not None else "no reading"))
         go_blind(project, ledger, policy, say, blind_count)
@@ -1212,10 +1213,10 @@ def read_usage(project, ledger, policy, now, say, text):
     return reading
 
 
-BLIND_FILE = "blind_ticks.json"
+BLIND_FILE = ".cache/blind_ticks.json"  # under research/
 
 
-def count_blind_tick(project, ledger, now, blind):
+def count_blind_tick(ledger, now, blind):
     """The consecutive blind ticks including this one, kept in `research/.cache/blind_ticks.json` (ticket 144).
 
     A tick is a fresh process, so the count lives where the next one reads it. A tick that read a window from `/usage`
@@ -1224,9 +1225,8 @@ def count_blind_tick(project, ledger, now, blind):
     a window's reset passed, or because the Fable line moved, reads neither (`pacing.reads_a_window`). The count is not the
     journal's, so it cannot change what a replayed journal says: only the `pacing` event it leads to can.
     """
-    path = Path(project) / RESEARCH / ".cache" / BLIND_FILE
     try:
-        kept = json.loads(path.read_text(encoding="utf-8"))
+        kept = ledger.read_json(BLIND_FILE)
         before, last = int(kept["count"]), float(kept["at"])
     except (OSError, ValueError, KeyError, TypeError):
         before, last = 0, None
@@ -1242,8 +1242,7 @@ def count_blind_tick(project, ledger, now, blind):
             said = payload
     count = before + 1 if blind else 0
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({"count": count, "at": now}), encoding="utf-8")
+        ledger.write_json(BLIND_FILE, {"count": count, "at": now})
     except OSError:
         pass  # without the file the count starts again, which only delays the slowing by a tick
     return count

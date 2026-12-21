@@ -204,6 +204,10 @@ _Avoid_: cron job, watchdog, daemon
 A run that stopped without reaching an end: it crashed on an exception, was killed, or hung and the tick ended it. After three in a row with no progress between them the tick asks the owner instead of relaunching.
 _Avoid_: failure, abort
 
+**Blind**:
+Of a tick or a run: with no new reading of the five-hour or the all-models window, from `/usage` or from a worker's stream. After enough blind ticks in a row launches step one rung down until a window is read.
+_Avoid_: unpaced, unknown (a reading's word), offline
+
 **Fable's weekly window**:
 The weekly allowance of Fable usage, counted apart from the all-models week.
 _Avoid_: Fable limit, Fable quota

@@ -635,8 +635,8 @@ def take_intake(project, spec, base=None, run=run_tool, tools=None, push_url=Non
     if os.environ.get("WAYLINE_CHAT") and budgets != {key: harness.get("budgets", {}).get(key) for key in BUDGET_FIELDS}:
         # A budget is on the irreversible list once set: in the dashboard's chat it is a card (ticket 114), whatever carried it.
         raise IntakeError("a budget is set in the dashboard's chat by a card the owner confirms, never by a chat session's intake")
-    levels = list(AUTONOMY)
-    if os.environ.get("WAYLINE_CHAT") and levels.index(updated["autonomy"]) > levels.index(harness["autonomy"]):
+    settings = list(AUTONOMY)  # from the one that asks the owner most to the one that asks least
+    if os.environ.get("WAYLINE_CHAT") and settings.index(updated["autonomy"]) > settings.index(harness["autonomy"]):
         # Raising it hands decisions to the decider, which in the dashboard's chat is a card too (ticket 151).
         raise IntakeError("the autonomy is raised in the dashboard's chat by a card the owner confirms (`autonomy`), never by a chat "
                           "session's intake; leave it out of the intake")

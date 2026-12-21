@@ -24,7 +24,7 @@ SYSTEMCTL = ["systemctl", "--user"]
 
 
 def spec_units():
-    """The three unit files as decision 7 of the spec prints them, by name."""
+    """The four unit files as decision 7 of the spec prints them, by name."""
     text = SPEC_PATH.read_text(encoding="utf-8")
     block = text[text.index("# wayline-tick.service"):]
     block = block[:block.index("```")]

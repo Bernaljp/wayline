@@ -2165,7 +2165,7 @@ def init_command(args):
     parser.add_argument("--no-git", action="store_true", help="do not run git init even when the directory is not a repository")
     parser.add_argument("--email", help="the owner address the scout sends to the polite pools; git's is offered when this is omitted")
     parser.add_argument("--uninstall-units", action="store_true",
-                        help="disable and remove the tick timer, the tick service, and the dashboard service, and nothing else")
+                        help="disable and remove the tick timer, the tick service, the unit that tells of a failed tick, and the dashboard service, and nothing else")
     options, code = parse_args(parser, args)
     if options is None:
         return code
