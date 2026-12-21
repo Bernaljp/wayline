@@ -141,6 +141,24 @@ class ShowcaseBrowserTest(unittest.TestCase):
                 self.assertLessEqual(self.page.evaluate("document.documentElement.scrollWidth"), 390)
                 self.shoot("phone-%s" % view)
 
+    def test_back_from_a_ticket_opened_on_the_graph_finds_the_graph_panel_scrolled_as_it_was_left(self):
+        self.page.screen(1400, 900)
+        self.open("run")
+        self.settled("run")
+        self.page.evaluate("setTicketView('graph')")
+        self.page.wait_for("document.querySelectorAll('#graph-body circle.ring').length > 100")
+        self.page.evaluate("document.getElementById('graph-body').scrollLeft = 1500; document.getElementById('graph-body').scrollIntoView(); void 0")
+        before = self.page.evaluate("[scrollY, document.getElementById('graph-body').scrollLeft]")
+        self.assertGreater(before[1], 500)
+        self.page.evaluate("[...document.querySelectorAll('#graph-body a.node')].find((a) => a.getBoundingClientRect().left > 0 && a.getBoundingClientRect().right < innerWidth).scrollIntoView({block: 'center'}); void 0")
+        before = self.page.evaluate("[scrollY, document.getElementById('graph-body').scrollLeft]")
+        node = "[...document.querySelectorAll('#graph-body a.node')].find((a) => { const r = a.getBoundingClientRect(); return r.left > 0 && r.right < innerWidth && r.top > 0 && r.bottom < innerHeight; })"
+        self.page.click(node)
+        self.page.wait_for("!document.getElementById('ticket').hidden && location.hash.includes('/ticket/')")
+        self.page.evaluate("history.back()")
+        self.page.wait_for("!document.getElementById('graph').hidden && document.querySelectorAll('#graph-body circle.ring').length > 100")
+        self.page.wait_for("Math.abs(document.getElementById('graph-body').scrollLeft - %s) <= 2 && Math.abs(scrollY - %s) <= 2" % (before[1], before[0]), timeout=10)
+
     def test_a_ticket_and_a_log_open_at_their_addresses_and_an_unknown_id_says_so(self):
         """Ticket 150: `#/toy/ticket/<id>` and `#/toy/log/session/<id>` on a fresh load, answered over the snapshot."""
         self.page.screen(1400, 900)

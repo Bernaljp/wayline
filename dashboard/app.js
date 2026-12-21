@@ -1130,10 +1130,11 @@ document.getElementById('graph-body').addEventListener('click', (event) => {
 
 // --- the ticket page ------------------------------------------------------------------------------
 
-async function openTicket(id) {
+async function openTicket(id, arriving) {
   if (!state.project) return;
   state.ticket = id;
   showTicket();
+  if (arriving) bringToTop('ticket');
   const body = document.getElementById('ticket-body');
   // The ticket already on the page is left where it is while it is read again; another one's page
   // says it is being read rather than showing the ticket the owner just clicked away from.
@@ -1145,11 +1146,13 @@ async function openTicket(id) {
     if (view && state.ticket === id) {
       body.dataset.ticket = id;
       renderTicket(view);
+      if (arriving) bringToTop('ticket');
     }
   } catch (failure) {
     if (state.ticket === id) {
       delete body.dataset.ticket;
       replace(body, [errorState(failure), boardLink()]);
+      if (arriving) bringToTop('ticket');
     }
   }
 }
@@ -1162,8 +1165,46 @@ function boardLink() {
 // Opening a ticket or a log is a visit to its address: a new entry of the history, which Back leaves again, and a
 // `history.state` that marks the entry as this page's own so the "back" buttons may step over it.
 function visit(hash) {
+  rememberSpot();
   history.pushState({ wayline: true }, '', hash);
   route();
+}
+
+// Where the board or the graph was left: how far the page is scrolled and how far the graph's panel is, kept in the
+// history entry it is left from so that Back finds it as it was.
+function rememberSpot() {
+  const panel = document.getElementById('graph-body');
+  const spot = { y: window.scrollY, x: panel ? panel.scrollLeft : 0, board: document.getElementById('board-body').scrollLeft };
+  history.replaceState(Object.assign({}, history.state, { spot }), '');
+}
+
+function restoreSpot() {
+  const spot = history.state && history.state.spot;
+  if (!spot) return;
+  // The sections below the board redraw as their reads come back, and the page may be shorter than the spot until
+  // they have: the spot is put back again until the page is as it was or the owner scrolls.
+  let tries = 0;
+  const stop = () => {
+    clearInterval(timer);
+    for (const name of ['wheel', 'touchstart', 'keydown']) window.removeEventListener(name, stop);
+  };
+  const put = () => {
+    document.getElementById('graph-body').scrollLeft = spot.x;
+    document.getElementById('board-body').scrollLeft = spot.board;
+    window.scrollTo(0, spot.y);
+    tries += 1;
+    if (tries > 100 || (Math.abs(window.scrollY - spot.y) <= 1 && tries > 3)) stop();
+  };
+  const timer = setInterval(put, 100);
+  for (const name of ['wheel', 'touchstart', 'keydown']) window.addEventListener(name, stop, { once: true });
+  put();
+}
+
+// A ticket's page or a log's, at the top of the screen below the sticky header (the section's `scroll-margin-top`
+// follows the header's height, a banner included), where the reason it failed is on the first screen.
+function bringToTop(id) {
+  const section = document.getElementById(id);
+  if (section && !section.hidden) section.scrollIntoView({ block: 'start' });
 }
 
 function stepBack(fallback) {
@@ -1238,7 +1279,7 @@ function renderTicketDecision() {
 // Never the result's keys one to a row (ticket 150).
 function resultInWords(result) {
   const parts = [];
-  if (result.summary) parts.push(el('p', { class: 'result-summary', text: String(result.summary) }));
+  parts.push(result.summary ? el('p', { class: 'result-summary', text: String(result.summary) }) : el('p', { class: 'note', text: 'The worker returned no summary.' }));
   if (result.blocked_on) parts.push(el('p', { class: 'result-blocked', text: `It is blocked on: ${result.blocked_on}` }));
   const written = Array.isArray(result.outputs_written) ? result.outputs_written : [];
   if (written.length) {
@@ -1247,7 +1288,6 @@ function resultInWords(result) {
   } else {
     parts.push(el('p', { class: 'note', text: 'It wrote no file.' }));
   }
-  if (!result.summary && !result.blocked_on && !parts.length) parts.push(emptyState('the worker returned no summary'));
   return el('div', { class: 'result-words' }, parts);
 }
 
@@ -1310,7 +1350,7 @@ function stopLog() {
   state.log = null;
 }
 
-function openLog(kind, id, ticket) {
+function openLog(kind, id, ticket, arriving) {
   if (!state.project) return;
   document.getElementById('graph').hidden = true;
   document.getElementById('ticket').hidden = true;
@@ -1323,6 +1363,7 @@ function openLog(kind, id, ticket) {
   state.log = { kind, id, since: null, written: false };
   document.getElementById('logs-tail').textContent = '';
   noteText('logs-note', `${logName(kind, id)}: reading`);
+  if (arriving) bringToTop('logs');
   every('logs', state.pollJournal, pollLog);
 }
 
@@ -2377,9 +2418,9 @@ function route(event) {
     if (target.log) {
       // A session's log is its ticket's: the id opens with the ticket's number, which the log's Back returns to.
       const owner = target.log.kind === 'session' ? target.log.id.split('/')[0] : null;
-      openLog(target.log.kind, target.log.id, owner && /^\d+$/.test(owner) ? owner : null);
+      openLog(target.log.kind, target.log.id, owner && /^\d+$/.test(owner) ? owner : null, true);
     } else {
-      openTicket(target.ticket);
+      openTicket(target.ticket, true);
     }
     return;
   }
@@ -2388,7 +2429,10 @@ function route(event) {
     if (target.batch) marks.focus = target.batch;
     showView(target.view);
     // Back from a ticket or a log to Run: the board or the graph as it was left.
-    if (target.view === 'run') showGraph();
+    if (target.view === 'run') {
+      showGraph();
+      restoreSpot();
+    }
     return;
   }
   openItem(target.project, target.item, landed);

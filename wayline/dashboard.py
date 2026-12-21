@@ -914,6 +914,33 @@ def log_tail(path, since=0):
     }
 
 
+def _log_exists(path):
+    return path is not None and _log_version(path) is not None
+
+
+def _log_expected(project, kind, log_id):
+    """Whether the project had this log, written yet or not (ticket 150): a session its journal launched, a job it queued.
+
+    A log that exists is read whatever the journal says. One that does not is "nothing written yet" only when the
+    ticket's attempt was launched (a resume follows its attempt) or the job's file is there; any other id names
+    a session or a job the project never had.
+    """
+    if kind == "tick":
+        return True
+    project = Path(project).resolve()
+    if kind == "job":
+        return (project / RESEARCH / "jobs" / (log_id + ".json")).is_file()
+    ticket, attempt = (int(part) for part in log_id.split("/")[:2])
+    if (_session_dir(project, ticket) / str(attempt)).is_dir():
+        return True
+    try:
+        events, _ = Ledger(project).read_events()
+    except (OSError, ValueError):
+        return True  # a journal that cannot be read cannot say the session never was
+    return any(event.get("event") == TICKET_LAUNCHED and (event.get("payload") or {}).get("ticket") == ticket
+               and (event.get("payload") or {}).get("attempt") == attempt for event in events)
+
+
 def _log_version(path):
     if path is None:
         return None
@@ -1693,6 +1720,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
         path = self._project(project)
         since = _offset(query.get("since", ["0"])[0])
         target = log_path(path, kind, log_id)
+        if not _log_exists(target) and not _log_expected(path, kind, log_id):
+            raise DashboardError("no such log: %s %s (the ticket's page lists its sessions and jobs)" % (kind, log_id))
         tag = etag("logs", project, kind, log_id, since, _log_version(target))
         if self._not_modified(tag):
             return None

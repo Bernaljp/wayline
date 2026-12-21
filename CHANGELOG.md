@@ -41,7 +41,7 @@ lists it read-only, marked with its tag.
   the worker's summary, what it is blocked on, and the files it wrote, in words, not a row to a key. `#/<project>/ticket/<id>`
   and `#/<project>/log/<kind>/<id>` open a ticket's page and a log's, on a fresh load too; opening either is a step of
   the history, so Back returns to the board or the graph, and from a log to its ticket. An id that names nothing says
-  so with a link to the board.
+  so with a link to the board: a session or a job the project never had answers 400 instead of an empty log. A ticket's or a log's address opens with its section at the top of the screen, below the header, and Back finds the board or the graph scrolled as it was left.
 
 - No git command can hang the harness, and a conductor that hangs anyway is ended by the tick (ticket 145;
   Implementation Decisions 2, 5, 7, and 14). `wayline/git_command.py` runs every git command of the package, with a timeout

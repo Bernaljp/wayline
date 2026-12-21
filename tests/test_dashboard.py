@@ -660,9 +660,11 @@ class LogTailEndpointTest(DashboardTestCase):
         self.assertTrue(view["exists"])
         self.assertIn("epoch 1", view["text"])
 
-    def test_an_unknown_job_id_answers_exists_false_rather_than_failing(self):
-        view = self.api("/logs/job/j-9999?since=0").json
-        self.assertFalse(view["exists"])
+    def test_a_job_the_project_never_had_is_a_bad_request_and_names_the_log(self):
+        """Ticket 150: a job that was never queued is not a log with nothing in it."""
+        response = self.api("/logs/job/j-9999?since=0")
+        self.assertEqual(response.status, 400)
+        self.assertIn("no such log: job j-9999", response.text)
 
     def test_the_tick_log_is_read_from_the_per_machine_home_not_the_project(self):
         (home() / "tick.log").write_text("tick 1\n", encoding="utf-8")
@@ -670,9 +672,21 @@ class LogTailEndpointTest(DashboardTestCase):
         self.assertTrue(view["exists"])
         self.assertEqual(view["text"], "tick 1\n")
 
-    def test_a_log_that_does_not_exist_yet_answers_exists_false(self):
-        view = self.api("/logs/session/2/9?since=0").json
-        self.assertEqual(view, {"since": 0, "next": 0, "size": 0, "truncated": False, "text": "", "exists": False})
+    def test_a_session_that_has_launched_and_written_nothing_yet_answers_exists_false(self):
+        launched = {"ticket": 5, "attempt": 1, "role": "analyst", "model": "opus", "effort": "high", "skills": [],
+                    "worktree": ".worktrees/5", "pid": 1, "context_chars": 1, "prompt_sha256": "a" * 64, "difficulty": 3}
+        self.append("ticket_launched", launched, ticket=5)
+        for log in ("5/1", "5/1/resume-1"):
+            with self.subTest(log=log):
+                view = self.api("/logs/session/%s?since=0" % log).json
+                self.assertEqual(view, {"since": 0, "next": 0, "size": 0, "truncated": False, "text": "", "exists": False})
+
+    def test_a_session_the_project_never_had_is_a_bad_request_and_names_the_log(self):
+        for log in ("2/9", "2/9/resume-1", "999/1"):
+            with self.subTest(log=log):
+                response = self.api("/logs/session/%s?since=0" % log)
+                self.assertEqual(response.status, 400)
+                self.assertIn("no such log: session %s" % log, response.text)
 
     def test_a_bad_session_id_is_a_bad_request(self):
         response = self.api("/logs/session/not-a-ticket?since=0")
