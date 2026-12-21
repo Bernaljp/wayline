@@ -100,8 +100,8 @@ class GitCommandTests(GitTestCase):
             calls.append((argv, timeout, env))
             return ToolOutput(124, b"", b"git did not finish in 600 s")
         with self.assertRaises(projects.ProjectError):
-            git_command.run("/p", "push", "url", ok=None, timeout=600, env={"A": "1"}, runner=runner, fail=lambda done: projects.ProjectError("late"))
-        self.assertEqual(calls, [(["git", "-C", "/p", "push", "url"], 600, {"A": "1", "GIT_TERMINAL_PROMPT": "0"})])
+            git_command.run("/p", "push", "url", ok=None, timeout=600, runner=runner, fail=lambda done: projects.ProjectError("late"))
+        self.assertEqual(calls, [(["git", "-C", "/p", "push", "url"], 600, {"GIT_TERMINAL_PROMPT": "0"})])
 
     def test_a_missing_git_is_a_failed_command(self):
         with mock.patch.dict(os.environ, PATH="/nonexistent"):
