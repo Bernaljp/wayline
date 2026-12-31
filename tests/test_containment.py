@@ -311,6 +311,18 @@ class ASession(Case):
         self.assertNotIn("token-of-the-file", " ".join(line))
         self.assertNotIn("PLANTED", env)
 
+    def test_only_a_role_that_consults_is_left_the_token_and_only_while_it_runs(self):
+        left = containment.session_home(self.request().run_dir) / containment.LEFT_TOKEN
+        self.line(self.request())
+        self.assertFalse(left.exists())
+        self.line(self.request(tools=["Bash(wayline consult *)"]))
+        self.assertEqual(left.stat().st_mode & 0o777, 0o600)
+        with mock.patch.object(containment, "inside", return_value=True), mock.patch.dict(os.environ, {"HOME": str(left.parent)}):
+            self.assertEqual(containment.session_token(), "token-of-the-file")
+            self.assertEqual(worker._session_environment(self.request())[containment.TOKEN], "token-of-the-file")
+        containment.take_token(self.request().run_dir)
+        self.assertFalse(left.exists())
+
     def test_without_a_token_it_is_refused_with_how_to_write_one(self):
         (self.wayline_home / "env").unlink()
         with self.assertRaisesRegex(worker.LaunchError, "setup-token"):
@@ -398,6 +410,19 @@ class Contained(ASession):
         self.assertEqual(len(list((self.wayline_home / "rooms").iterdir())), 1)
         runner.cleanup(handle)
         self.assertEqual(list((self.wayline_home / "rooms").iterdir()), [])
+
+    @unittest.skipUnless(resources.user_manager_reachable(), "no user manager here")
+    def test_a_stopped_job_hears_one_sigterm_and_finishes_what_it_saves(self):
+        code = ("import signal,sys,time\ndef stop(*_):\n print('saving',flush=True); time.sleep(1); print('saved',flush=True); sys.exit(0)\n"
+                "signal.signal(signal.SIGTERM,stop); print('up',flush=True); time.sleep(60)")
+        spec = resources.JobSpec(id="t152-%d" % os.getpid(), ticket=7, command=(sys.executable, "-c", code), cwd=str(self.project),
+                                 log=str(self.project / "results" / "logs" / "stop.log"))
+        runner = resources.JobRunner(None, backend=resources.SYSTEMD_RUN)
+        handle = runner.launch(spec, project=self.project)
+        self.addCleanup(runner.cleanup, handle)
+        self.assertTrue(self.until(lambda: "up" in Path(spec.log).read_text()))
+        self.assertTrue(runner.kill(handle))
+        self.assertEqual(Path(spec.log).read_text().split(), ["up", "saving", "saved"])
 
     def test_a_session_runs_in_its_own_home(self):
         envelope = worker.ClaudeCli().launch(self.request())

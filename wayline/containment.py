@@ -35,7 +35,7 @@ from typing import Optional
 from wayline import HARNESS_ROOT, git_command
 
 __all__ = ["ContainmentError", "Room", "CONTAINMENT_ENV", "TOKEN", "WIZARD", "OFF_LINE", "off", "inside", "active", "problem",
-           "environment", "session_token", "session_home", "command", "throwaway", "forget", "sweep", "behind", "owner_reads",
+           "environment", "session_token", "leave_token", "take_token", "session_home", "command", "throwaway", "forget", "sweep", "behind", "owner_reads",
            "package_stores"]
 
 CONTAINMENT_ENV = "WAYLINE_CONTAINMENT"
@@ -44,6 +44,7 @@ WIZARD = HARNESS_ROOT / "templates" / "containment" / "setup.sh"
 OFF_LINE = "containment is off (%s=none): workers and jobs can read this whole account" % CONTAINMENT_ENV
 CONTAINMENT_JSON = "containment.json"
 ROOMS = "rooms"
+LEFT_TOKEN = ".wayline-token"
 ROOM_KEPT_S = 14 * 24 * 3600
 # `/run` is root's, so outside a room nobody but root can have made this, and a variable that says "inside" proves nothing.
 MARKER = Path("/run/wayline-contained")
@@ -139,12 +140,15 @@ def environment():
 
 
 def session_token():
-    """The setup token a contained session signs in with: this process's, else the one in `~/.wayline/env`; None without one."""
+    """The setup token a contained session signs in with: this process's, else the one in `~/.wayline/env`; None without one.
+
+    From inside a room the file is the one `leave_token` left there: the CLI takes the variable from what it starts.
+    """
     if os.environ.get(TOKEN):
         return os.environ[TOKEN]
     from wayline.project import home
     try:
-        lines = (home() / "env").read_text(encoding="utf-8").splitlines()
+        lines = (Path.home() / LEFT_TOKEN if inside() else home() / "env").read_text(encoding="utf-8").splitlines()
     except (OSError, UnicodeDecodeError):
         return None
     for line in lines:
@@ -152,6 +156,19 @@ def session_token():
         if sep and name.strip() == TOKEN and value.strip():
             return value.strip().strip("'\"")
     return None
+
+
+def leave_token(key, token):
+    """Leave the setup token in the room `key`, for the session a verb launches from inside it (`wayline consult`)."""
+    path = _open_room(key) / "home" / LEFT_TOKEN
+    path.unlink(missing_ok=True)
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as stream:
+        stream.write("%s=%s\n" % (TOKEN, token))
+
+
+def take_token(key):
+    """Remove what `leave_token` left, once the session is over."""
+    (_room_dir(key) / "home" / LEFT_TOKEN).unlink(missing_ok=True)
 
 
 # --- rooms ----------------------------------------------------------------------------------------

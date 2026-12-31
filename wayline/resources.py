@@ -779,9 +779,9 @@ def decode_show(fields, tail=""):
     if result == "timeout":
         return JobState("failed", result=result, exit_code=status, reason="wallclock")
     if result == "exit-code":
-        if status == 128 + int(signal.SIGKILL):
-            # A contained job's main process is `bwrap`, which reports a job that SIGKILL ended as the shell does (ticket 152).
-            return JobState("killed", result=result, exit_code=status, reason="SIGKILL and no oom-kill")
+        if status in KILL_EXIT_CODES:
+            # A contained job's main process is `bwrap`, which reports a job a signal ended as the shell does (ticket 152).
+            return JobState("killed", result=result, exit_code=status, reason="%s and no oom-kill" % KILL_EXIT_CODES[status])
         signature = gpu_oom_in(tail)
         if signature:
             return JobState("oom_gpu", result=result, exit_code=status,
@@ -1303,7 +1303,11 @@ def contained_spec(spec, gpu_indices, project):
                 writable.append(folder)
     env = _child_env(spec, gpu_indices)
     try:
-        command = containment.command(spec.command, containment.Room(_room_key(spec), cwd, project, tuple(writable), (cwd,)), env=env)
+        # A stop signals the whole unit. `bwrap` sits it out: if it died first, systemd would signal the job a second time,
+        # in the middle of what the job saves on the first.
+        command = ["env", "--ignore-signal=TERM"] + containment.command(
+            ["env", "--default-signal=TERM", *spec.command],
+            containment.Room(_room_key(spec), cwd, project, tuple(writable), (cwd,)), env=env)
     except OSError as failure:
         raise JobError("job %s cannot be contained: %s" % (spec.id, failure)) from None
     return replace(spec, command=tuple(command))

@@ -1878,6 +1878,7 @@ class ClaudeCli:
                     _signal(process.pid, hard=True)
                     process.wait()
                     errors.append("the worker ignored SIGTERM for %d s; SIGKILL sent" % TERM_GRACE_SECONDS)
+        containment.take_token(request.run_dir)
         parsed = parse_stream(stream_path)
         if parsed.result is not None:
             _write_text(run_dir / "result.json", json.dumps(parsed.result, indent=2) + "\n")
@@ -1901,6 +1902,8 @@ def _session_environment(request):
     for name in ("WAYLINE_CLAUDE", containment.TOKEN) + (() if contained else ("CLAUDE_CONFIG_DIR",)):
         if os.environ.get(name):
             env[name] = os.environ[name]
+    if contained and containment.session_token():
+        env[containment.TOKEN] = containment.session_token()  # from inside a room too, where no variable holds it
     if not request.contained:
         env.update({name: os.environ[name] for name in CHAT_PASSED if os.environ.get(name)})
     env.pop("WAYLINE_CHAT", None)
@@ -1914,11 +1917,11 @@ def _contained(request, executable, line, env):
 
     The executable lies in the owner's home, so it is shown by itself and named for a launch from inside the room.
     """
-    token = containment.session_token()
+    token = env.get(containment.TOKEN)
     if not token:
         raise LaunchError(NO_TOKEN % (setup_token_command(), _env_file(), containment.TOKEN))
     program = os.path.realpath(executable)
-    env.update({containment.TOKEN: token, "WAYLINE_CLAUDE": program, "DISABLE_AUTOUPDATER": "1"})
+    env.update({"WAYLINE_CLAUDE": program, "DISABLE_AUTOUPDATER": "1"})
     env.pop("CLAUDE_CONFIG_DIR", None)
     project = env.get("WAYLINE_PROJECT") or None
     tools = [str(tool) for tool in request.allowed_tools]
@@ -1931,6 +1934,8 @@ def _contained(request, executable, line, env):
         if request.writable:
             writable.append(Path(project) / "results")
     try:
+        if any(tool.startswith("Bash(wayline consult") for tool in tools):
+            containment.leave_token(request.run_dir, token)  # the consultant's session is launched from inside this one
         return containment.command([program] + line[1:], containment.Room(
             key=str(request.run_dir), cwd=Path(request.cwd), project=Path(project) if project else None,
             writable=tuple(writable), readable=(program, *request.add_dirs), commits=True), bound=False)
