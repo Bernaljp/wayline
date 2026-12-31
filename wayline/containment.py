@@ -347,6 +347,11 @@ def _mounts(room, folder):
         locked += kept
         if room.project is not None and os.path.realpath(path) == os.path.realpath(room.project):
             locked += [path / "harness.json", path / ".claude"]  # the main checkout: what decides how the next launch is made
+        ledger = Path(room.project) / "research" if room.project is not None else None
+        if ledger is not None and os.path.realpath(path) in map(os.path.realpath, (ledger, room.project)):
+            # The owner's conversation is the one session that is not contained, and the tick ends the process the heartbeat names.
+            (ledger / "chat").mkdir(parents=True, exist_ok=True)
+            locked += [ledger / "chat", ledger / "conductor.json"]
     # A path named twice keeps the later mode: what a caller may write, unless it is one of the files that stay locked.
     for flag, paths in ((READ, reads), (WRITE, writes), (READ, locked)):
         for path in paths:

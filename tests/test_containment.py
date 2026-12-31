@@ -294,6 +294,12 @@ class ASession(Case):
         self.assertIn(ledger, binds(self.line(self.request())[0], "--bind"))
         self.assertNotIn(ledger, binds(self.line(self.request(tools=["Read"]))[0], "--bind"))
 
+    def test_the_ledger_never_opens_the_owners_conversation_or_the_heartbeat(self):
+        (self.project / "research" / "conductor.json").write_text("{}", encoding="utf-8")
+        line = self.line(self.request())[0]
+        for name in ("chat", "conductor.json"):
+            self.assertIn(str(self.project / "research" / name), binds(line, "--ro-bind"))
+
     def test_the_package_stores_are_open_only_to_a_role_that_packages(self):
         venv = str(self.project / ".venv")
         self.assertNotIn(venv, binds(self.line(self.request())[0], "--bind"))
