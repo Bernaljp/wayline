@@ -43,6 +43,11 @@ class CoverageTest(unittest.TestCase):
         self.assertEqual(set(build.COVERAGE), routes,
                          "the dashboard's GET routes changed: say in showcase/build.py COVERAGE how the showcase answers each")
 
+    def test_the_pages_own_addresses_are_named_and_answered_by_routes_of_the_coverage(self):
+        for address, how in build.PAGES.items():
+            with self.subTest(address=address):
+                self.assertIn(how.split(":")[0], build.COVERAGE)
+
     def test_every_route_said_to_be_recorded_has_a_recording(self):
         _, index = built_site()
         recorded = list(index["recordings"])

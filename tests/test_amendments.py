@@ -491,6 +491,18 @@ class ConductorReplayTest(ConductorCase):
         self.assertEqual(len(self.fake.calls), calls, "a restarted conductor drafts, judges, and cuts nothing twice")
         self.assertEqual(len([fields for fields in tickets.read_tickets(self.project) if fields["title"] == specify.AMEND_TITLE]), 1)
 
+    def test_a_blind_run_drafts_the_owed_amendment_and_one_a_reading_set_to_cheap_only_holds(self):
+        """Ticket 144: under a blind `cheap_only` the amendment is still taken; under one a reading set it waits."""
+        self.autonomy("checkpoints")
+        self.approve({"kind": "add", "objective": NOISE, "reason": "the sweep raises it", "evidence": [], "feasibility": FEASIBLE})
+        self.ledger.append_event("pacing", {"five_hour": 0.85, "seven_day": 0.1, "fable": None, "action": "cheap_only", "fable_action": "normal"})
+        self.fake.script(planned(amended(self.base)), role=specify.PLANNER)
+        self.run_conductor(waves=2, launches=False)
+        self.assertEqual(len(self.planner_calls("spec.json")), 0, "a reading's cheap_only holds it")
+        self.ledger.append_event("pacing", {"five_hour": None, "seven_day": None, "fable": None, "action": "cheap_only", "fable_action": "normal"})
+        self.run_conductor(waves=2, launches=False)
+        self.assertEqual(len(self.planner_calls("spec.json")), 1, "a blind one takes it")
+
     def test_under_interactive_the_conductor_drafts_and_the_owner_is_told_the_amendment_waits_on_their_word(self):
         self.autonomy("interactive")
         self.approve({"kind": "add", "objective": NOISE, "reason": "the sweep raises it", "evidence": [], "feasibility": FEASIBLE})

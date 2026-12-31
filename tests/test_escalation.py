@@ -20,9 +20,9 @@ from tests import machine
 from tests.projects import SEVEN_RUNG_LADDER, fable_policy
 from tests.test_conductor import FIVE_TICKETS, ConductorCase, done, patch
 from tests.test_replay import event, launched
-from wayline import conductor, plan, project, replay, resources, tickets, worker
+from wayline import conductor, pacing, plan, project, replay, resources, tick, tickets, worker
 from wayline.conductor import Conductor
-from wayline.ledger import Ledger
+from wayline.ledger import Ledger, read_heartbeat
 
 LAUNCHED = {"role": "coder", "model": "sonnet", "effort": "low", "skills": [], "pid": 4000, "context_chars": 10,
             "prompt_sha256": "0" * 64}
@@ -635,6 +635,39 @@ class DifficultyTest(EscalationCase):
         self.conduct((failed(2), None, 2), (failed(5), None, 5), waves=3)
         self.assertEqual(self.launched_at(5)[:1], [(1, "sonnet", "low")])
         self.assertNoRaiseBefore(5)
+
+
+class LongWaveTest(EscalationCase):
+    """A wave that waits for the planner is a wave that moves: the tick never ends it (ticket 145)."""
+
+    def test_a_wave_that_waits_an_hour_for_each_of_the_planners_sessions_is_not_ended(self):
+        self.ledger.append_event("stall", {"waves": 2, "action": "replan"})
+        clock = [1_789_000_000.0]
+        ended, ages = [], []
+        machine = tick.Machine(end_conductor=lambda project, record: ended.append(record) or (None, "a test's"))
+
+        def an_hour(request, message):
+            clock[0] += 3600
+            ages.append(clock[0] - pacing.epoch(read_heartbeat(self.project)["last_wave_at"]))
+            tick.end_hung_conductor(self.project, self.ledger, machine, project.policy_for(self.project), clock[0], lambda line: None)
+            return {"structured_output": {"tickets": []}}
+
+        def cut(spec):
+            for number in range(4):  # a cut and its redrafts, four hours of one wave
+                run = {"WAYLINE_RUN": str(self.temp / ("planner-%d" % number))}
+                worker.launch(worker.LaunchRequest(role="planner", model="opus", effort="xhigh", prompt="cut it", env=run, cwd=self.project,
+                                                   agent_json={"planner": {"description": "d", "prompt": "p"}}, max_minutes=180))
+            return {"tickets": [], "superseded": [], "gate": None}
+        self.planner = Planner(cut)
+
+        def hold(made):
+            made.heartbeat = self.ledger.heartbeat().acquire()
+            self.addCleanup(made.heartbeat.release)
+            for _ in range(4):
+                worker.FAKE.script(role="planner", respond=an_hour)
+        with mock.patch.object(conductor, "now_ts", lambda: pacing.iso(clock[0])):
+            self.conduct(waves=1, before=hold)
+        self.assertEqual((self.planner.cuts, ages, ended), ([("replan", None, False)], [3600.0] * 4, []))
 
 
 class StallTest(EscalationCase):

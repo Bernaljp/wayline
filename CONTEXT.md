@@ -197,8 +197,16 @@ The planner step that assigns a role and skills to every ticket from the registr
 _Avoid_: router, dispatcher
 
 **Tick**:
-The recurrent job that relaunches work after usage windows, answers, and jobs.
+The recurrent job that relaunches work after usage windows, answers, and jobs, and ends a conductor that hung.
 _Avoid_: cron job, watchdog, daemon
+
+**Death**:
+A run that stopped without reaching an end: it crashed on an exception, was killed, or hung and the tick ended it. After three in a row with no progress between them the tick asks the owner instead of relaunching.
+_Avoid_: failure, abort
+
+**Blind**:
+Of a tick or a run: with no new reading of the five-hour or the all-models window, from `/usage` or from a worker's stream. After enough blind ticks in a row launches step one rung down until a window is read.
+_Avoid_: unpaced, unknown (a reading's word), offline
 
 **Fable's weekly window**:
 The weekly allowance of Fable usage, counted apart from the all-models week.

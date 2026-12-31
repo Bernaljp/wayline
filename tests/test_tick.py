@@ -12,8 +12,11 @@ import io
 import json
 import os
 import shutil
+import signal
 import subprocess
+import sys
 import tempfile
+import time
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -21,7 +24,7 @@ from unittest import mock
 
 from tests.projects import ProjectTestCase, on_fable, open_objective
 from wayline import cli, decisions, notify, pacing, project, resources, tick, tickets, worker
-from wayline.ledger import Ledger
+from wayline.ledger import Ledger, conductor_holder, holds_heartbeat
 
 NOW = 1_789_000_000
 HOUR = 3600
@@ -399,6 +402,137 @@ class HeartbeatTest(TickCase):
         self.assertIs(tick.Machine().conductor, tick.conductor_holder)
         result = self.run_tick(conductor=tick.conductor_holder)
         self.assertTrue(result.relaunched)
+
+
+# --- the hung conductor (ticket 145) -----------------------------------------------------------------------------------
+
+# A conductor that hung, as a process of its own: it holds the heartbeat's lock under the heartbeat it is given, and the
+# ledger's lock too when told, as one stuck inside a ledger commit does.
+HUNG = """
+import json, os, signal, sys, time
+from wayline.ledger import Ledger
+project, last_wave_at, holds_ledger, deaf, pid = json.loads(sys.argv[1])
+if deaf:
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+ledger = Ledger(project)
+beat = ledger.heartbeat().acquire()
+beat.write(pid=os.getpid() if pid == "own" else pid, started_at=last_wave_at, last_wave_at=last_wave_at, harness_tag="v0.0.0")
+if holds_ledger:
+    with ledger.lock():
+        print("ready", flush=True)
+        time.sleep(600)
+print("ready", flush=True)
+time.sleep(600)
+"""
+
+SHIPPED_S = 300 * 40  # heartbeat_stale_s times heartbeat_hung_multiple, as decision 14's table has them
+
+
+class HungConductorTest(TickCase):
+    """A conductor past the multiple is ended before any step that takes the ledger's lock, and relaunched in the same tick."""
+
+    def setUp(self):
+        super().setUp()
+        self.ran()
+        self.add_ticket(1)
+        self.fake.usage_text = usage_text(10, 10)
+
+    def hung(self, silent=SHIPPED_S + 60, holds_ledger=False, deaf=False, pid="own"):
+        """A conductor this test starts, whose last beat is `silent` seconds old; its process."""
+        given = json.dumps([str(self.project), ts(NOW - silent), holds_ledger, deaf, pid])
+        process = subprocess.Popen([sys.executable, "-c", HUNG, given], stdout=subprocess.PIPE, text=True, cwd=worker.HARNESS_ROOT)
+        self.addCleanup(process.stdout.close)
+        self.addCleanup(process.wait)
+        self.addCleanup(process.kill)
+        self.assertEqual(process.stdout.readline(), "ready\n")
+        return process
+
+    def tick(self):
+        return self.run_tick(conductor=conductor_holder)
+
+    def test_one_past_the_multiple_is_ended_and_relaunched_in_the_same_tick(self):
+        process = self.hung()
+        result = self.tick()
+        self.assertEqual(process.wait(5), -signal.SIGTERM)
+        self.assertEqual((result.ended, self.relaunched, result.problems), (tick.RELAUNCHED, [self.project.resolve()], []))
+        self.assertEqual([event["payload"] for event in self.events("conductor_ended")],
+                         [{"pid": process.pid, "last_wave_at": ts(NOW - SHIPPED_S - 60), "silent_s": SHIPPED_S + 60, "signal": "SIGTERM"}])
+        self.assertIn("ended it with SIGTERM", self.out.getvalue())
+
+    def test_the_tick_finishes_while_the_hung_conductor_holds_the_ledger_lock(self):
+        process = self.hung(holds_ledger=True)
+        started = time.monotonic()
+        result = self.tick()
+        self.assertLess(time.monotonic() - started, 30)
+        self.assertEqual((process.wait(5), result.relaunched), (-signal.SIGTERM, True))
+
+    def test_the_owner_is_told_once_under_every_autonomy(self):
+        with mock.patch("wayline.stopping.setup_ended_at", return_value=0):
+            for autonomy in ("interactive", "checkpoints", "autonomous"):
+                path = self.project / "harness.json"
+                path.write_text(json.dumps(dict(json.loads(path.read_text(encoding="utf-8")), autonomy=autonomy)), encoding="utf-8")
+                self.sent, before = [], len(self.events("notified"))
+                self.hung()
+                self.tick(), self.tick()
+                self.assertEqual([event for event, _, _ in self.sent], ["conductor_ended"], autonomy)
+                self.assertEqual(len(self.events("notified")) - before, 2, autonomy)
+
+    def test_one_that_ignores_sigterm_is_killed_after_the_grace_period(self):
+        process = self.hung(deaf=True)
+        with mock.patch.object(tick, "CONDUCTOR_GRACE_S", 0.5):
+            result = self.tick()
+        self.assertEqual((process.wait(5), result.relaunched), (-signal.SIGKILL, True))
+        self.assertEqual(self.events("conductor_ended")[0]["payload"]["signal"], "SIGKILL")
+
+    def test_one_between_stale_and_the_multiple_is_reported_and_left_alone(self):
+        process = self.hung(silent=SHIPPED_S - 60)
+        result = self.tick()
+        self.assertIsNone(process.poll())
+        self.assertEqual((result.ended, self.relaunched, self.events("conductor_ended"), self.sent), (tick.NOT_RELAUNCHED, [], [], []))
+        self.assertIn("has not waved for %ds" % (SHIPPED_S - 60), self.out.getvalue())
+        self.assertIn("still holds the project", result.why)
+
+    def test_a_project_sets_the_multiple_of_its_own(self):
+        path = self.project / "harness.json"
+        path.write_text(json.dumps(dict(json.loads(path.read_text(encoding="utf-8")), policy={"heartbeat_hung_multiple": 80})), encoding="utf-8")
+        process = self.hung()
+        self.assertEqual(self.tick().ended, tick.NOT_RELAUNCHED)
+        self.assertIsNone(process.poll())
+
+    def test_a_heartbeat_that_names_no_pid_is_only_reported(self):
+        process = self.hung(pid=None)
+        result = self.tick()
+        self.assertIsNone(process.poll())
+        self.assertEqual((result.ended, result.problems), (tick.NOT_RELAUNCHED, []))
+        self.assertIn("names no pid", self.out.getvalue())
+
+    def test_a_pid_that_does_not_hold_the_lock_is_never_signaled(self):
+        """The conductor that wrote the heartbeat is gone, its pid is another process's, and a new conductor holds the lock."""
+        bystander = subprocess.Popen(["sleep", "600"])
+        self.addCleanup(bystander.wait)
+        self.addCleanup(bystander.kill)
+        process = self.hung(pid=bystander.pid)
+        result = self.tick()
+        self.assertEqual((process.poll(), bystander.poll()), (None, None))
+        self.assertEqual((result.ended, self.events("conductor_ended")), (tick.NOT_RELAUNCHED, []))
+        self.assertIn("does not hold the heartbeat's lock", self.out.getvalue())
+
+    def test_the_kernel_says_who_holds_the_heartbeat(self):
+        process = self.hung()
+        self.assertTrue(holds_heartbeat(self.project, process.pid))
+        self.assertFalse(holds_heartbeat(self.project, os.getpid()))
+        process.kill()
+        process.wait()
+        self.assertFalse(holds_heartbeat(self.project, process.pid))
+
+    def test_one_that_cannot_be_ended_stops_the_tick_before_it_takes_the_ledger_lock(self):
+        self.hung(holds_ledger=True)
+        stuck = tick.HungConductor("the conductor (pid 4242) hung, and neither SIGTERM nor SIGKILL ended it")
+
+        def refuse(project, record):
+            raise stuck
+        result = self.run_tick(conductor=conductor_holder, end_conductor=refuse)
+        self.assertEqual((result.ended, len(result.problems), self.relaunched), (tick.NOT_RELAUNCHED, 1, []))
 
 
 # --- the relaunch ------------------------------------------------------------------------------------------------------

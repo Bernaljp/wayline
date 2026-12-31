@@ -16,7 +16,7 @@ The three autonomies come up on every page:
 - `checkpoints` (the default): decision tickets reach you as they open; the rest waits for your next conversation or
   the run's end notice.
 - `autonomous`: everything is asked during setup; after it the decider answers what is not human-only, and you get
-  only the end notice (and a notice when the login expires or the service refuses it).
+  only the end notice (and a notice when the login expires or the service refuses it, or when the run keeps dying or hung).
 
 ## Pages
 

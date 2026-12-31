@@ -13,7 +13,7 @@ gives the fix (a dummy node per skipped layer before the barycenter sweeps) as a
 refinement, not something this ticket's acceptance criteria ask for.
 """
 
-__all__ = ["DagError", "STATUS_COLOR", "layout", "svg"]
+__all__ = ["DagError", "NEUTRAL_FILL", "STATUS_COLOR", "layout", "svg"]
 
 # Node box and grid spacing, exactly as measured.
 NODE_W, NODE_H, GAP_X, GAP_Y = 120, 36, 40, 70
@@ -31,6 +31,10 @@ STATUS_COLOR = {
     "parked": "#b0b0b0",
     "frontier": "#8ecae6",
 }
+
+# What a node is filled with when its status is not a key of the table: the graph is drawn, and the
+# one ticket is the neutral one, rather than the whole graph being lost to a `KeyError`.
+NEUTRAL_FILL = "#e8e8e8"
 
 
 class DagError(ValueError):
@@ -109,7 +113,7 @@ def layout(nodes, edges, w=NODE_W, h=NODE_H, gx=GAP_X, gy=GAP_Y):
 def svg(nodes, edges, status, color=None, link="#ticket/%s", w=NODE_W, h=NODE_H, gx=GAP_X, gy=GAP_Y):
     """The graph as inline SVG: one link-wrapped, status-filled rect per node, one arrow per edge.
 
-    `status[node]` must be a key of `color` (`STATUS_COLOR` by default); a node whose caller has
+    `status[node]` is a key of `color` (`STATUS_COLOR` by default), and a node whose status is not one is filled `NEUTRAL_FILL`; a node whose caller has
     already decided is in the frontier should carry `"frontier"` rather than its raw ticket status,
     since that fill always wins over the others. `link` is a `%`-format string taking the node id,
     so the caller decides what a click resolves to (the dashboard's front end intercepts it rather
@@ -117,7 +121,12 @@ def svg(nodes, edges, status, color=None, link="#ticket/%s", w=NODE_W, h=NODE_H,
     """
     color = STATUS_COLOR if color is None else color
     pos, (W, H) = layout(nodes, edges, w=w, h=h, gx=gx, gy=gy)
-    out = ['<svg viewBox="0 0 %d %d" xmlns="http://www.w3.org/2000/svg">' % (W, H)]
+    # One CSS pixel to a unit of the viewBox, so a node is as large at 13 tickets as at 200 and a wide
+    # graph scrolls in its panel; the pitch it laid out on is data, so a redraw reads it back.
+    out = [
+        '<svg viewBox="0 0 %d %d" width="%d" height="%d" data-pitch-x="%g" data-pitch-y="%g" '
+        'xmlns="http://www.w3.org/2000/svg">' % (W, H, W, H, w + gx, h + gy)
+    ]
     out.append(
         '<defs><marker id="a" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="6" markerHeight="6" '
         'orient="auto"><path d="M0,0L10,5L0,10z"/></marker></defs>'
@@ -130,7 +139,7 @@ def svg(nodes, edges, status, color=None, link="#ticket/%s", w=NODE_W, h=NODE_H,
         )
     for node in nodes:
         x, y = pos[node]
-        fill = color[status[node]]
+        fill = color.get(status[node], NEUTRAL_FILL)
         out.append(
             '<a href="%s"><rect x="%g" y="%g" width="%d" height="%d" rx="6" fill="%s" stroke="#333"/>'
             '<text x="%g" y="%g" text-anchor="middle" font-size="12">%s</text></a>'

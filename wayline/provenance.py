@@ -24,14 +24,13 @@ import json
 import math
 import random
 import re
-import subprocess
 import sys
 from collections import namedtuple
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-from wayline import HARNESS_ROOT, POLICY_PATH, gates, ledger, pacing, sections, tickets, worker
+from wayline import HARNESS_ROOT, POLICY_PATH, gates, git_command, ledger, pacing, sections, tickets, worker
 from wayline.cli import parse_args
 from wayline.jsonschema import ValidationError, check, load_schema
 from wayline.ledger import Ledger, now_ts
@@ -146,12 +145,15 @@ def manifest_paths(manifest):
     return {entry["path"] for entry in manifest.get("entries", [])}
 
 
+def _git_silent(command):
+    """The error of a git command that never finished, for a caller that reads an answer from its exit code."""
+    return lambda done: ProvenanceError("git %s gave no answer: %s" % (command, git_command.said(done)))
+
+
 def _git_out(project, *args):
-    """A git command's stdout as bytes in the project, or None when it fails (no repository, no such object)."""
-    try:
-        done = subprocess.run(["git", "-C", str(project), *args], capture_output=True, timeout=60)
-    except (OSError, subprocess.SubprocessError):
-        return None
+    """A git command's stdout as bytes in the project, or None when git says no (no repository, no such object); a git that
+    never finished said neither, and raises."""
+    done = git_command.run(project, *args, ok=None, text=False, fail=_git_silent(args[0]))
     return done.stdout if done.returncode == 0 else None
 
 
@@ -230,7 +232,10 @@ def register_artifact(project_or_ledger, path, job, run_id, ticket):
         raise ProvenanceError("%s cannot be manifested: %s" % (absolute, failure)) from None
     relpath = relative.as_posix()
     entry = {"path": relpath, "size": size, "sha256": digest, "job": job, "run_id": run_id, "ticket": ticket, "ts": now_ts()}
-    commit = _head_holding(book.project, relpath, digest)
+    try:
+        commit = _head_holding(book.project, relpath, digest)
+    except ProvenanceError:  # git never finished: the commit is looked up when it is needed, as for an older entry
+        commit = None
     if commit is not None:
         entry["commit"] = commit
     with book.lock():
@@ -241,7 +246,11 @@ def register_artifact(project_or_ledger, path, job, run_id, ticket):
                 if existing.get("run_id") == run_id:
                     continue
                 if not existing.get("commit"):
-                    found = _history_holding(book.project, relpath, existing.get("sha256"))
+                    try:
+                        found = _history_holding(book.project, relpath, existing.get("sha256"))
+                    except ProvenanceError:  # git never finished, so nothing says its bytes are gone: the entry stays
+                        entries.append(existing)
+                        continue
                     if found is None:
                         continue
                     existing = dict(existing, commit=found)
@@ -582,8 +591,8 @@ def code_reader(root, ref=None):
                 return (root / relative).read_text(encoding="utf-8", errors="replace")
             except OSError:
                 return None
-        done = subprocess.run(["git", "-C", str(root), "show", "%s:%s" % (ref, relative.as_posix())], capture_output=True)
-        return done.stdout.decode("utf-8", errors="replace") if done.returncode == 0 else None
+        shown = _git_out(root, "show", "%s:%s" % (ref, relative.as_posix()))
+        return None if shown is None else shown.decode("utf-8", errors="replace")
 
     read.where = "on %s" % ref if ref else "in the worktree"
     return read
@@ -591,8 +600,7 @@ def code_reader(root, ref=None):
 
 def main_reader(project):
     """What a render resolves `code` tags against: the project's `main`, or its working tree when it has no `main`."""
-    done = subprocess.run(["git", "-C", str(project), "rev-parse", "--verify", "-q", "main^{commit}"], capture_output=True)
-    return code_reader(project, "main" if done.returncode == 0 else None)
+    return code_reader(project, "main" if _git_out(project, "rev-parse", "--verify", "-q", "main^{commit}") is not None else None)
 
 
 def _python_names(text):
@@ -693,11 +701,11 @@ def oversized_tracked_files(project, threshold=None):
     """
     project = Path(project)
     threshold = commit_threshold_bytes(project) if threshold is None else threshold
-    done = subprocess.run(["git", "-C", str(project), "ls-files"], capture_output=True, text=True)
-    if done.returncode != 0:
+    listed = _git_out(project, "ls-files")
+    if listed is None:
         return []
     warnings = []
-    for relative in done.stdout.splitlines():
+    for relative in listed.decode("utf-8", "surrogateescape").splitlines():
         if not relative:
             continue
         try:
@@ -1161,7 +1169,7 @@ def _inside_file(root, relative):
     path = Path(relative)
     if path.is_absolute() or ".." in path.parts or not path.parts or not (Path(root) / path).is_file():
         return False
-    ignored = subprocess.run(["git", "-C", str(root), "check-ignore", "-q", "--", path.as_posix()], capture_output=True)
+    ignored = git_command.run(root, "check-ignore", "-q", "--", path.as_posix(), ok=None, text=False, fail=_git_silent("check-ignore"))
     return ignored.returncode != 0
 
 

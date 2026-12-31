@@ -14,7 +14,8 @@ LibreOffice, git, `gh`, SingularityCE) are recorded by path and never changed.
 
 A project's tools (Octave, R with renv, Julia) install only after a yes, never as root, under `~/.wayline/tools/`. The
 planner names the software each ticket needs, and a ticket does not launch until its tools are recorded. During setup
-the sixth question lists every tool the planned work lacks, sized; say yes and the session installs them. After
+the sixth question lists every tool the planned work lacks, sized; say yes and the session installs them (in the
+dashboard's chat, each on the Confirm of its card). After
 setup a missing tool is one `software` decision (Install, Not now, Go without) pausing only the tickets that need it:
 
 - `interactive` and `checkpoints`: you answer it (or mark the software ask in the marks view).

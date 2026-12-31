@@ -568,6 +568,15 @@ class RetrospectiveTest(ProjectTestCase):
         self.assertTrue(any("pacing is `cheap_only`" in line for line in said), said)
         self.assertEqual(len(changes.pending_feedback(self.project)), 1, "the retrospective waits for wayline evolve")
 
+    def test_a_blind_cheap_only_does_not_hold_the_session_after_the_run(self):
+        """Ticket 144: a run that read no window must still be able to end its work, as it could in the wave."""
+        self.ledger.append_event("pacing", {"five_hour": None, "seven_day": None, "fable": None, "action": "cheap_only", "fable_action": "normal"})
+        self.a_bad_run()
+        self.fake.script(respond=lambda request, message: answer(dismissed=[
+            {"feedback": changes.pending_feedback(self.project)[0]["id"], "reason": "One bad ticket is not a pattern."}]), role=changes.EVOLVER)
+        report = changes.after_run(self.project, "frontier_empty", say=lambda text: None, pre_check=False)
+        self.assertTrue(report["launched"])
+
     def test_nothing_after_a_run_fails_the_run(self):
         self.a_bad_run()
         said = []

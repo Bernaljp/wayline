@@ -35,7 +35,7 @@ class VocabularyTest(unittest.TestCase):
         self.assertEqual(self.events["tagged"], ("tag",))
         self.assertEqual(self.events["pinned"], ("tag", "previous"))
         self.assertEqual(self.enums[("run_ended", "reason")], ("frontier_empty", "goal_reached", "stopped", "stall_strict", "switched",
-                                                          "objectives_closed", "budget_spent"))
+                                                          "objectives_closed", "budget_spent", "crashed"))
         self.assertEqual(self.enums[("notified", "channel")], ("notify-send", "hermes", "none"))
 
     def test_every_event_name_is_a_constant(self):

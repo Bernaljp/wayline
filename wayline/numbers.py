@@ -329,10 +329,15 @@ def judge(project, outcome, *, ticket, author_model, fall_back=None, policy=None
             judged.judged.append((sentence, True, "a verifier passed it at an earlier acceptance"))
             continue
         try:
+            told = pinned_note(project, sentence.text, manifest, roots)
+        except ProvenanceError as failure:  # git never said what it holds, which is no fault of the sentence
+            judged.judged.append((sentence, None, "no verdict could be taken: %s" % failure))
+            continue
+        try:
             taken = gates.verdict("claim", subject, QUESTION % (one_line(sentence.text), ", ".join(sentence.unmatched)),
                                   sentence.locators or ["the finding's provenance"], SCOPE, project=project, author_model=author_model,
                                   verdict_type=gates.NUMBERS_MATCH, ticket=ticket, fall_back=fall_back,
-                                  told=pinned_note(project, sentence.text, manifest, roots), **options)
+                                  told=told, **options)
         except (gates.FableHeld, gates.UsageLimited, worker.LaunchError, OSError) as failure:
             judged.judged.append((sentence, None, "no verdict could be taken: %s" % failure))
             continue

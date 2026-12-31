@@ -31,8 +31,8 @@ fixture's directory, and the origin `change <id>` is how the conductor finds the
 targets the project's `.claude/skills/wayline-<name>/`, `.claude/agents/<role>.md`, or `harness.json`, and
 runs like any ticket, on the project's `main`. A global change targets a path in the harness repository and
 works on the branch `evolve/<id>`, checked out as a worktree of the harness repository under
-`~/.wayline/worktrees/`. Under autonomy `autonomous` a global change is never applied: it is kept as
-`proposed`, no ticket is filed, and the account lists it (`wayline.account`, ticket 89) with the command that applies it,
+`~/.wayline/worktrees/`. Under autonomy `autonomous`, and from the dashboard's chat (`WAYLINE_CHAT`) under any
+autonomy, a global change is never applied: it is kept as `proposed`, no ticket is filed, and the account lists it (`wayline.account`, ticket 89) with the command that applies it,
 `wayline evolve --apply <id>`, which is the owner's.
 
 **The ladder.** A record whose mechanism is `policy` and whose keys include `tiers` or `difficulty` changes
@@ -73,9 +73,9 @@ from wayline import HARNESS_ROOT, decisions, evolve as versions, fixtures, gates
 from wayline.cli import parse_args
 from wayline.jsonschema import ValidationError, check, load_schema
 from wayline.ledger import (
-    CHANGE_RECORD, DIFFICULTY_RAISED, FEEDBACK, K_FIXTURE, K_ID, K_MECHANISM, K_SCOPE_KIND, K_SOURCE, RUN_ENDED, STALL,
+    CHANGE_RECORD, DIFFICULTY_RAISED, FEEDBACK, K_FIXTURE, K_ID, K_MECHANISM, K_SCOPE_KIND, K_SOURCE, STALL,
     TICKET_CANCELLED, TICKET_CREATED, TICKET_DONE, TICKET_FAILED, TICKET_LAUNCHED, TICKET_NEEDS_HUMAN, TICKET_RERUN, TICKET_RESULT,
-    TICKET_RESUMED, VERDICT, Ledger, LedgerError, now_ts,
+    TICKET_RESUMED, VERDICT, Ledger, LedgerError, ends_run, now_ts,
 )
 from wayline.project import ProjectError, find_project, policy_for, read_harness
 from wayline.tickets import (
@@ -86,7 +86,7 @@ __all__ = [
     "ChangeError", "Proof", "EVOLVER", "LIST_SCHEMA", "CHANGE_SCHEMA", "FEEDBACK_DIR", "CHANGES_DIR", "EVOLVE_JSON", "SOURCES",
     "RETROSPECTIVE", "FIGURE", "file_from_figure", "HARNESS_KIND", "LADDER_KEYS", "STATUSES", "file_feedback", "take_dropped", "pending_feedback", "read_state",
     "mark_read", "claim", "release", "evolver_tier", "evolves_on_fable", "is_ladder_change", "target_problem", "check_list", "touches_for",
-    "read_changes", "read_change", "change_of", "global_change", "file_changes", "apply_proposal", "ladder_answered", "approves",
+    "read_changes", "read_change", "change_of", "global_change", "file_changes", "proposed_change", "apply_proposal", "ladder_answered", "approves",
     "evolve_prompt", "evolve", "retrospective", "render_retrospective", "notable", "file_retrospective", "after_run",
     "proposal_lines", "prove", "global_worktree", "add_global_worktree", "remove_global_worktree", "check_global", "settle_global",
     "set_status", "changes_view", "render_report", "feedback_command", "evolve_command",
@@ -132,7 +132,7 @@ TURNS_LISTED = 5
 
 _WORD_RE = re.compile(r"[a-z0-9]+")
 _ORIGIN_RE = re.compile(r"^change ([0-9]{3}-[a-z0-9-]+)(?:: evolve/[0-9]{3}-[a-z0-9-]+)?\Z")
-_RECORD_ID_RE = re.compile(r"^[0-9]{3}-[a-z0-9]+(?:-[a-z0-9]+)*\Z")
+RECORD_ID_RE = re.compile(r"^[0-9]{3}-[a-z0-9]+(?:-[a-z0-9]+)*\Z")
 _LADDER_ORIGIN_RE = re.compile(r"^change ([0-9]{3}-[a-z0-9-]+): ladder\Z")
 _LOCATOR_RE = re.compile(r"^research/journal\.jsonl#L([0-9]+)\Z")
 _LOCAL_SKILL_RE = re.compile(r"^\.claude/skills/wayline-[a-z0-9][a-z0-9-]*/\Z")
@@ -476,7 +476,7 @@ def read_changes(project):
 
 def read_change(project, identifier):
     """One change record, read from its own file, or None: the conductor asks for one at a time, often."""
-    if not identifier or not _RECORD_ID_RE.match(str(identifier)):
+    if not identifier or not RECORD_ID_RE.match(str(identifier)):
         return None
     path = Path(project) / "research" / _record_path(identifier)
     try:
@@ -611,18 +611,24 @@ def _file_ticket(project, ledger, record, index, notify):
     return record
 
 
+def _only_proposed(item, autonomy):
+    """Whether a change stops at its proposal: a global one under `autonomous`, where nobody said yes to it, and one the
+    dashboard's chat made, whose session reads documents other people wrote and where the owner's yes is a card (ticket 151)."""
+    return item["scope_kind"] == GLOBAL and (autonomy == AUTONOMOUS or bool(os.environ.get("WAYLINE_CHAT")))
+
+
 def file_changes(project, answer, *, harness_root=HARNESS_ROOT, autonomy=None, notify=None, index=None, pre_check=True):
     """Keep every record of a checked list and file its harness ticket, under the ledger's lock; the records as kept.
 
-    A global change under autonomy `autonomous` is kept as `proposed` and no ticket is filed: global changes are
-    on the irreversible list (decision 4), so the report proposes it and nothing is applied.
+    A global change under autonomy `autonomous`, or made in the dashboard's chat, is kept as `proposed` and no ticket is
+    filed: global changes are on the irreversible list (decision 4), so the account proposes it and nothing is applied.
     """
     project = Path(project).resolve()
     ledger = Ledger(project)
     autonomy = read_harness(project).get("autonomy") if autonomy is None else autonomy
     index = registry.build(project, harness_root, pre_check=pre_check) if index is None else index
     kept = []
-    filed = [item for item in answer.get("records") or [] if not (item["scope_kind"] == GLOBAL and autonomy == AUTONOMOUS)]
+    filed = [item for item in answer.get("records") or [] if not _only_proposed(item, autonomy)]
     if filed and registry.librarian({"kind": HARNESS_KIND}, index)["role"] is None:
         # Said before anything is written: a record kept without its ticket would be answered by nothing.
         raise ChangeError("no assignable role covers a harness ticket, so no change record can be filed; the registry needs one first")
@@ -644,7 +650,7 @@ def file_changes(project, answer, *, harness_root=HARNESS_ROOT, autonomy=None, n
             ledger.write_json(_record_path(record["id"]), record, schema=CHANGE_SCHEMA)
             ledger.append_event(CHANGE_RECORD, {K_ID: record["id"], K_SCOPE_KIND: record["scope_kind"],
                                                 K_MECHANISM: record["mechanism"], K_FIXTURE: record["fixture"]})
-            if not (record["scope_kind"] == GLOBAL and autonomy == AUTONOMOUS):
+            if not _only_proposed(record, autonomy):
                 record = _file_ticket(project, ledger, record, index, notify)
             kept.append(record)
         if any(record["ticket"] is not None for record in kept):
@@ -652,16 +658,22 @@ def file_changes(project, answer, *, harness_root=HARNESS_ROOT, autonomy=None, n
     return kept
 
 
+def proposed_change(project, identifier):
+    """The change record the owner may apply: a global one that was only proposed. Raises `ChangeError` for any other."""
+    record = read_change(project, identifier)
+    if record is None:
+        raise ChangeError("%s holds no change record %s" % (project, identifier))
+    if record["status"] != PROPOSED:
+        raise ChangeError("change record %s is %s, not proposed; there is nothing to apply" % (identifier, record["status"]))
+    return record
+
+
 def apply_proposal(project, identifier, *, harness_root=HARNESS_ROOT, notify=None, pre_check=True):
     """`wayline evolve --apply <id>`: the owner's word on a proposed global change; its harness ticket is filed now."""
     project = Path(project).resolve()
     ledger = Ledger(project)
     with ledger.lock():
-        record = read_change(project, identifier)
-        if record is None:
-            raise ChangeError("%s holds no change record %s" % (project, identifier))
-        if record["status"] != PROPOSED:
-            raise ChangeError("change record %s is %s, not proposed; there is nothing to apply" % (identifier, record["status"]))
+        record = proposed_change(project, identifier)
         index = registry.build(project, harness_root, pre_check=pre_check)
         record = _file_ticket(project, ledger, record, index, notify)
         refresh_graph(project, ledger=ledger, events=ledger.read_events()[0], force=True)
@@ -989,7 +1001,7 @@ def retrospective(project, harness_root=HARNESS_ROOT, events=None, index=None, p
             turns[ticket] = turns.get(ticket, 0) + int(payload.get("turns") or 0)
         elif name == TICKET_DONE:
             closed.add(ticket)
-        elif name == RUN_ENDED:
+        elif ends_run(event):
             retro["ended"] = payload.get("reason")
     retro["rework"] += ["ticket %s took %d attempts" % (ticket, count) for ticket, count in sorted(attempts.items()) if count > 1]
     retro["turns"] = {ticket: turns[ticket] for ticket in sorted(closed) if ticket in turns}
@@ -1082,7 +1094,8 @@ def _paced_out(project, policy):
     if view.pause is not None:
         return "the run ended paused on a usage window until %s" % view.pause.get("resets_at")
     action = view.pacing.get("fable_action" if evolves_on_fable(policy) else "action") or "normal"
-    if action != "normal":
+    # A blind `cheap_only` (ticket 144) holds nothing here: a run that read no window must still be able to end its work.
+    if action != "normal" and not pacing.is_blind(view.pacing):
         return "pacing is `%s`, which holds a max-effort session" % action
     return None
 
@@ -1407,7 +1420,7 @@ def render_report(report):
         lines.append("  harness ticket(s) %s filed; wayline run works them" % ", ".join(str(item) for item in report["tickets"]))
     if report["decisions"]:
         lines.append("  decision ticket(s) %s ask about the rung ladder; wayline answer <id> approve|decline" % ", ".join(str(item) for item in report["decisions"]))
-    lines += ["  proposed %s: a global change under autonomy autonomous is never applied; wayline evolve --apply %s is the owner's"
+    lines += ["  proposed %s: a global change that is applied on the owner's word alone, by wayline evolve --apply %s (a card in the dashboard's chat)"
               % (identifier, identifier) for identifier in report["proposed"]]
     lines += ["  dismissed %s: %s" % (identifier, reason) for identifier, reason in report["dismissed"].items()]
     lines += ["  recommend %s" % text for text in report["recommendations"]]

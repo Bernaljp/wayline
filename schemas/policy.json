@@ -4,7 +4,7 @@
   "description": "The global defaults in policy.json (Implementation Decisions 14); a project overrides any key in harness.json.policy. `tiers` is the rung ladder of Implementation Decisions 16, cheapest first, and `difficulty` maps each level to a rung's 1-based index; a rung's effort never passes high (the cap), which binds neither `roles` nor `verifier`. The old `difficulty` shape (a level mapped to a model and an effort) is refused, and `wayline upgrade` rewrites a project's override of it to rungs; a `difficulty` naming a rung the list does not have is refused by `project.check_policy`, which the schema cannot express.",
   "type": "object",
   "required": [
-    "tiers", "difficulty", "budget", "roles", "verifier", "max_parallel_workers", "max_parallel_verdicts", "poll_seconds", "heartbeat_stale_s",
+    "tiers", "difficulty", "budget", "roles", "verifier", "max_parallel_workers", "max_parallel_verdicts", "poll_seconds", "heartbeat_stale_s", "heartbeat_hung_multiple",
     "acceptance_timeout_s", "pacing", "model_fallback", "context_pack", "escalation", "stall", "proposals", "goal", "absorb",
     "consultant", "kb", "scout", "provenance", "artifacts", "reservations", "jobs", "tick", "dashboard", "fixtures",
     "figures", "plot_index", "plot_checks", "repeats", "quiet_hours", "per_window_worker_budget"
@@ -49,14 +49,16 @@
     "max_parallel_verdicts": {"type": "integer", "minimum": 1, "description": "The verdict and decider sessions the conductor runs at once, in slots of their own beside the workers (ticket 129)."},
     "poll_seconds": {"type": "number", "minimum": 1},
     "heartbeat_stale_s": {"type": "number", "minimum": 1},
+    "heartbeat_hung_multiple": {"type": "number", "minimum": 1},
     "acceptance_timeout_s": {"type": "number", "minimum": 1},
     "pacing": {
       "type": "object",
-      "required": ["stop_at", "cheap_at"],
+      "required": ["stop_at", "cheap_at", "blind_ticks"],
       "additionalProperties": false,
       "properties": {
         "stop_at": {"type": "number", "minimum": 0, "maximum": 1},
-        "cheap_at": {"type": "number", "minimum": 0, "maximum": 1}
+        "cheap_at": {"type": "number", "minimum": 0, "maximum": 1},
+        "blind_ticks": {"type": "integer", "minimum": 1, "description": "the consecutive ticks that read no five-hour or all-models window, from /usage or from a worker's stream, after which the action is cheap_only until a reading comes (Implementation Decisions 5; ticket 144)"}
       }
     },
     "model_fallback": {
@@ -308,7 +310,7 @@
       }
     },
     "quiet_hours": {"type": "null", "description": "none until a night is measured (Implementation Decisions 14)"},
-    "per_window_worker_budget": {"type": "null", "description": "none until a night is measured (Implementation Decisions 14)"}
+    "per_window_worker_budget": {"type": ["integer", "null"], "minimum": 1, "description": "the ticket_launched and ticket_resumed events the conductor may journal in any five hours, counted from the journal; null sets no cap (Implementation Decisions 14; ticket 144)"}
   },
   "$defs": {
     "model": {"type": "string", "enum": ["haiku", "sonnet", "opus", "fable"]},

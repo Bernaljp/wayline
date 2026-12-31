@@ -216,13 +216,20 @@ class MarksRouteTest(BrowserCase, MarksServedCase):
     def button(self, key, name):
         return "[...%s.querySelectorAll('button.mark')].find((button) => button.textContent === '%s')" % (self.item(key), name)
 
+    def drawn(self, key):
+        """Wait until the item stands with every plot of the view loaded: a plot takes no height until then, and one that
+        loads between a click's measure and its press pushes the buttons under it out of the way."""
+        self.page.wait_for("%s && [...document.querySelectorAll('#marks-body .mark-plot img')].every((plot) => plot.complete)" % self.item(key))
+
     def test_a_click_saves_the_mark_and_a_second_click_changes_it(self):
         plots = self.plots["id"]
         self.open(self.route("marks"))
         self.page.wait_for(self.item("%s.1" % plots) + " && " + self.item("%s.1" % plots) + ".querySelector('.mark-plot img')")
+        self.drawn("%s.1" % plots)
         self.page.click(self.button("%s.1" % plots, "keep"))
         self.page.wait_for(self.button("%s.1" % plots, "keep") + ".getAttribute('aria-pressed') === 'true'")
         self.assertEqual(self.on_disk(plots)["items"][0]["mark"], "keep")
+        self.drawn("%s.1" % plots)  # the mark drew the view again, its plots with it
         self.page.click(self.button("%s.1" % plots, "drop"))
         self.page.wait_for(self.button("%s.1" % plots, "drop") + ".getAttribute('aria-pressed') === 'true'")
         self.assertEqual((self.on_disk(plots)["items"][0]["mark"], self.on_disk(plots)["items"][0]["via"]), ("drop", "dashboard"))
@@ -239,6 +246,7 @@ class MarksRouteTest(BrowserCase, MarksServedCase):
         self.page.wait_for(self.item(first) + " && " + self.item(first) + ".classList.contains('current')")
         shown = "[...document.querySelectorAll('#marks-body li.mark-item')].filter((item) => item.offsetParent !== null).map((item) => item.dataset.item)"
         self.assertEqual(self.page.evaluate(shown), [first])
+        self.drawn(first)
         self.page.click("[...document.querySelectorAll('#marks-body .pager button')].find((button) => button.textContent === 'next')")
         self.page.wait_for("%s.length === 1 && %s[0] === '%s.2'" % (shown, shown, self.plots["id"]))
         self.assertLessEqual(self.page.evaluate("document.documentElement.scrollWidth"), 390, json.dumps(self.shown()))

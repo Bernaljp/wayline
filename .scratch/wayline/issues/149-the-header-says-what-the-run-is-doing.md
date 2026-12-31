@@ -14,15 +14,15 @@ It reads at phone width without a sideways scroll, in light and dark, and a scre
 
 **Blocked by:** 148 - The graph draws at a readable size (both edit `dashboard/app.js`). It blocks 150.
 
-**Status:** ready-for-agent
+**Status:** done
 
 **GitHub:** [#377](https://github.com/Bernaljp/wayline/issues/377) (mirror; the local file is the source)
 
 **Milestone:** after M8 (v1.1.x). **Spec:** Implementation Decisions 5 (the pause, `control` events), 8 (the dashboard's views and actions), 17 (the dashboard's five routed views); the audit of 2026-12-21, `.scratch/wayline/audit-2026-12.md`.
 
-- [ ] Over HTTP against fixture ledgers, the view's data gives the state, since when, and the running workers for a run that is running, paused by the owner, paused on a window, paused on the login, ended, never started, and open with no conductor.
-- [ ] In the browser, each project view opens with the sentence; the toggle reads "pause" or "resume" by the owner's pause, posts the action, and changes on the next poll.
-- [ ] The banner shows for each of the three pauses and goes when it ends; under a window's pause the toggle does not offer to resume.
-- [ ] No page text names the transport.
-- [ ] The user guide's `docs/guide/run.md` and the spec's dashboard decision describe the header; the showcase follows.
-- [ ] `python -m unittest` passes.
+- [x] Over HTTP against fixture ledgers, the view's data gives the state, since when, and the running workers for a run that is running, paused by the owner, paused on a window, paused on the login, ended, never started, and open with no conductor.
+- [x] In the browser, each project view opens with the sentence; the toggle reads "pause" or "resume" by the owner's pause, posts the action, and changes on the next poll.
+- [x] The banner shows for each of the three pauses and goes when it ends; under a window's pause the toggle does not offer to resume.
+- [x] No page text names the transport.
+- [x] The user guide's `docs/guide/run.md` and the spec's dashboard decision describe the header; the showcase follows.
+- [x] `python -m unittest` passes.

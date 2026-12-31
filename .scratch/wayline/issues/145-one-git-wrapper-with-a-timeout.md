@@ -12,17 +12,17 @@
 
 **Blocked by:** 142 - The unit install refuses a temporary home (both edit `wayline/tick.py`). It blocks 146.
 
-**Status:** ready-for-agent
+**Status:** done
 
 **GitHub:** [#373](https://github.com/Bernaljp/wayline/issues/373) (mirror; the local file is the source)
 
 **Milestone:** after M8 (v1.1.x). **Spec:** Implementation Decisions 2 (the ledger lock), 5 (the conductor's process and heartbeat), 7 (the tick contract), 14 (the policy table); the audit of 2026-12-21, `.scratch/wayline/audit-2026-12.md`.
 
-- [ ] A test finds no git command run outside the shared helper in `wayline/`.
-- [ ] A git command that outlives its timeout raises the caller's own error, leaves no `.git/index.lock`, and releases the ledger lock; covered with a stand-in git that sleeps.
-- [ ] Every git command carries `GIT_TERMINAL_PROMPT=0`.
-- [ ] A tick over a conductor whose heartbeat is past the multiple ends it and relaunches in the same tick; one between `heartbeat_stale_s` and the multiple is reported and left alone.
-- [ ] The same tick finishes while the hung conductor holds the ledger lock.
-- [ ] A wave that waits an hour for a planner's session is not ended.
-- [ ] The spec's policy table names the multiple.
-- [ ] `python -m unittest` passes.
+- [x] A test finds no git command run outside the shared helper in `wayline/`.
+- [x] A git command that outlives its timeout raises the caller's own error, leaves no `.git/index.lock`, and releases the ledger lock; covered with a stand-in git that sleeps.
+- [x] Every git command carries `GIT_TERMINAL_PROMPT=0`.
+- [x] A tick over a conductor whose heartbeat is past the multiple ends it and relaunches in the same tick; one between `heartbeat_stale_s` and the multiple is reported and left alone.
+- [x] The same tick finishes while the hung conductor holds the ledger lock.
+- [x] A wave that waits an hour for a planner's session is not ended.
+- [x] The spec's policy table names the multiple.
+- [x] `python -m unittest` passes.

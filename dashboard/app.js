@@ -66,7 +66,7 @@ async function get(path, key) {
   if (tag) headers['If-None-Match'] = tag;
   const response = await fetch(path, { cache: 'no-store', headers });
   if (response.status === 304) return null;
-  if (!response.ok) throw new Error(`${path}: ${response.status} ${await response.text()}`);
+  if (!response.ok) throw Object.assign(new Error(`${path}: ${response.status} ${await response.text()}`), { status: response.status });
   const etag = response.headers.get('ETag');
   if (etag) state.tags[cache] = etag;
   return response.json();
@@ -433,6 +433,7 @@ async function loadProjects() {
     return tab;
   }));
   state.projectsLoaded = true;
+  renderRunHeader();
   syncChatPicker();
   markViews(); // a project's first document offers its Inherited view
   if (state.view === 'projects') renderProjectsPage();
@@ -784,7 +785,13 @@ function trimCanvas(svg) {
   }
   if (!drawn || !drawn.width || !drawn.height) return;
   const pad = space(2);
-  svg.setAttribute('viewBox', `${drawn.x - pad} ${drawn.y - pad} ${drawn.width + pad * 2} ${drawn.height + pad * 2}`);
+  const width = drawn.width + pad * 2;
+  const height = drawn.height + pad * 2;
+  svg.setAttribute('viewBox', `${drawn.x - pad} ${drawn.y - pad} ${width} ${height}`);
+  // One CSS pixel to a unit of the viewBox: a circle is as large at 13 tickets as at 200, and a graph
+  // wider than its panel scrolls in it rather than shrinking to fit.
+  svg.setAttribute('width', String(Math.ceil(width)));
+  svg.setAttribute('height', String(Math.ceil(height)));
 }
 
 // --- the graph, drawn again ------------------------------------------------------------------------
@@ -812,31 +819,27 @@ function svgEl(tag, attrs) {
 }
 
 // The grid the server drew on, read back from the drawing itself rather than assumed: the node box
-// is a rect's own size, and the pitch is the smallest step between two columns or two rows.
-function gridOf(rects) {
-  const pitch = (values) => {
-    const sorted = [...new Set(values)].sort((a, b) => a - b);
-    const steps = sorted.slice(1).map((value, index) => value - sorted[index]).filter((step) => step > 0);
-    return steps.length ? Math.min(...steps) : 0;
-  };
+// is a rect's own size, and the column and row pitch are the ones `dag.svg` wrote on the svg as data.
+function gridOf(source, rects) {
   const first = rects[0];
   return {
     w: Number(first.getAttribute('width')),
     h: Number(first.getAttribute('height')),
-    px: pitch(rects.map((rect) => Number(rect.getAttribute('x')))),
-    py: pitch(rects.map((rect) => Number(rect.getAttribute('y')))),
+    px: Number(source.getAttribute('data-pitch-x')) || 0,
+    py: Number(source.getAttribute('data-pitch-y')) || 0,
   };
 }
 
 function redrawGraph(source) {
   const rects = [...source.querySelectorAll('a rect')];
   if (!rects.length) return null;
-  const grid = gridOf(rects);
+  const grid = gridOf(source, rects);
   if (!grid.w || !grid.h) return null;
 
-  // Where each node lands in the new grid, by the column and row the old one was in.
+  // Where each node lands in the new grid, by the column and row the old one was in. A row the server
+  // centered sits half a column off its neighbours, so a column is kept to the half.
   const landing = (x, y) => ({
-    x: (grid.px ? Math.round(x / grid.px) : 0) * (NODE.w + NODE.gx),
+    x: (grid.px ? Math.round((x / grid.px) * 2) / 2 : 0) * (NODE.w + NODE.gx),
     y: (grid.py ? Math.round(y / grid.py) : 0) * (NODE.h + NODE.gy),
   });
 
@@ -1030,7 +1033,7 @@ function renderBoard() {
         // pointer move would have a screen reader read out every card it touches.
         el('span', { class: 'card-rel' }),
       ]);
-      card.addEventListener('click', () => openTicket(String(ticket.id)));
+      card.addEventListener('click', () => visit(ticketRoute(state.project, String(ticket.id))));
       return card;
     });
     return el('div', { class: 'column', 'data-column': name }, [
@@ -1122,15 +1125,16 @@ document.getElementById('graph-body').addEventListener('click', (event) => {
   const link = event.target.closest('a[href^="#ticket/"]');
   if (!link) return;
   event.preventDefault();
-  openTicket(ticketIdOf(link));
+  visit(ticketRoute(state.project, ticketIdOf(link)));
 });
 
 // --- the ticket page ------------------------------------------------------------------------------
 
-async function openTicket(id) {
+async function openTicket(id, arriving) {
   if (!state.project) return;
   state.ticket = id;
   showTicket();
+  if (arriving) bringToTop('ticket');
   const body = document.getElementById('ticket-body');
   // The ticket already on the page is left where it is while it is read again; another one's page
   // says it is being read rather than showing the ticket the owner just clicked away from.
@@ -1142,9 +1146,72 @@ async function openTicket(id) {
     if (view && state.ticket === id) {
       body.dataset.ticket = id;
       renderTicket(view);
+      if (arriving) bringToTop('ticket');
     }
   } catch (failure) {
-    if (state.ticket === id) replace(body, [errorState(failure)]);
+    if (state.ticket === id) {
+      delete body.dataset.ticket;
+      replace(body, [errorState(failure), boardLink()]);
+      if (arriving) bringToTop('ticket');
+    }
+  }
+}
+
+// What a page says when its id names nothing: the words, and the way back to the board.
+function boardLink() {
+  return el('p', {}, [el('a', { href: routeTo(state.project, 'run'), text: 'back to the board' })]);
+}
+
+// Opening a ticket or a log is a visit to its address: a new entry of the history, which Back leaves again, and a
+// `history.state` that marks the entry as this page's own so the "back" buttons may step over it.
+function visit(hash) {
+  rememberSpot();
+  history.pushState({ wayline: true }, '', hash);
+  route();
+}
+
+// Where the board or the graph was left: how far the page is scrolled and how far the graph's panel is, kept in the
+// history entry it is left from so that Back finds it as it was.
+function rememberSpot() {
+  const panel = document.getElementById('graph-body');
+  const spot = { y: window.scrollY, x: panel ? panel.scrollLeft : 0, board: document.getElementById('board-body').scrollLeft };
+  history.replaceState(Object.assign({}, history.state, { spot }), '');
+}
+
+function restoreSpot() {
+  const spot = history.state && history.state.spot;
+  if (!spot) return;
+  // The sections below the board redraw as their reads come back, and the page may be shorter than the spot until
+  // they have: the spot is put back again until the page is as it was or the owner scrolls.
+  let tries = 0;
+  const stop = () => {
+    clearInterval(timer);
+    for (const name of ['wheel', 'touchstart', 'keydown']) window.removeEventListener(name, stop);
+  };
+  const put = () => {
+    document.getElementById('graph-body').scrollLeft = spot.x;
+    document.getElementById('board-body').scrollLeft = spot.board;
+    window.scrollTo(0, spot.y);
+    tries += 1;
+    if (tries > 100 || (Math.abs(window.scrollY - spot.y) <= 1 && tries > 3)) stop();
+  };
+  const timer = setInterval(put, 100);
+  for (const name of ['wheel', 'touchstart', 'keydown']) window.addEventListener(name, stop, { once: true });
+  put();
+}
+
+// A ticket's page or a log's, at the top of the screen below the sticky header (the section's `scroll-margin-top`
+// follows the header's height, a banner included), where the reason it failed is on the first screen.
+function bringToTop(id) {
+  const section = document.getElementById(id);
+  if (section && !section.hidden) section.scrollIntoView({ block: 'start' });
+}
+
+function stepBack(fallback) {
+  if (history.state && history.state.wayline) history.back();
+  else {
+    history.replaceState(null, '', fallback);
+    route();
   }
 }
 
@@ -1156,6 +1223,7 @@ function needsHumanLine(entry) {
 function renderTicket(view) {
   const f = view.fields || {};
   const parts = [
+    ...(view.last_failure && view.last_failure.current ? [failureBlock(view.last_failure)] : []),
     fields([
       ['id', f.id],
       ['title', f.title],
@@ -1176,7 +1244,8 @@ function renderTicket(view) {
     subhead('context pack', (view.context_pack || []).length),
     listOrNone(view.context_pack, (path) => el('li', { text: path }), 'no file was packed for this ticket'),
     subhead('latest result'),
-    view.result ? resultFields(view.result) : emptyState('no attempt has returned a result yet'),
+    view.result ? resultInWords(view.result) : emptyState('no attempt has returned a result yet'),
+    ...(view.last_failure && !view.last_failure.current ? [subhead('an earlier failure'), failureBlock(view.last_failure)] : []),
     subhead('findings', (view.findings || []).length),
     listOrNone(view.findings, (finding) => el('li', { text: finding.text }), 'no finding is recorded against this ticket'),
     subhead('session logs', (view.sessions || []).length),
@@ -1206,9 +1275,52 @@ function renderTicketDecision() {
   replace(slot, decision ? [el('hr', { class: 'rule' }), subhead('decision'), decisionCard(decision, project)] : []);
 }
 
-// `short` cuts a result's value to what the row holds; the whole of it stays in the field's title.
-function resultFields(result) {
-  return fields(Object.entries(result).map(([key, value]) => [key, short(value), value]));
+// The worker's own words from its latest result: what it summed up, what it said blocks it, and the files it wrote.
+// Never the result's keys one to a row (ticket 150).
+function resultInWords(result) {
+  const parts = [];
+  parts.push(result.summary ? el('p', { class: 'result-summary', text: String(result.summary) }) : el('p', { class: 'note', text: 'The worker returned no summary.' }));
+  if (result.blocked_on) parts.push(el('p', { class: 'result-blocked', text: `It is blocked on: ${result.blocked_on}` }));
+  const written = Array.isArray(result.outputs_written) ? result.outputs_written : [];
+  if (written.length) {
+    parts.push(el('p', { class: 'note', text: `It wrote ${written.length === 1 ? 'this file' : `these ${written.length} files`}:` }));
+    parts.push(el('ul', { class: 'result-files' }, written.map((path) => el('li', { text: String(path) }))));
+  } else {
+    parts.push(el('p', { class: 'note', text: 'It wrote no file.' }));
+  }
+  return el('div', { class: 'result-words' }, parts);
+}
+
+// What the escalation does after a failure, in the owner's words.
+const NEXT_STEPS = {
+  resume: 'the worker is resumed in its session with this failure',
+  tier_up: 'a fresh attempt goes one rung up the ladder',
+  split: 'the planner is asked to split the ticket',
+  redo: 'a fresh attempt on the same rung, handed what the verdict found',
+  needs_human: 'the ticket waits for you',
+  none: 'no further step: the ticket stays failed',
+};
+
+// Why the ticket's attempt failed: the reason, what happens next, and the command whose check failed with the end of
+// its output. The output is text a worker or a tool wrote, so it is set as text and never as markup.
+function failureBlock(failure) {
+  const { current } = failure;
+  const parts = [
+    el('p', { class: 'failure-reason', text: failure.reason || 'the failure was journaled without a reason' }),
+    el('p', { class: 'note', text: `Attempt ${failure.attempt}. Next: ${NEXT_STEPS[failure.next] || failure.next || 'nothing was journaled'}.` }),
+  ];
+  if (failure.command) {
+    parts.push(el('p', { class: 'note' }, [
+      document.createTextNode('This command failed with exit code '),
+      document.createTextNode(String(failure.command.exit_code)),
+      document.createTextNode(':'),
+    ]));
+    parts.push(el('pre', { class: 'failure-command', text: `$ ${failure.command.cmd}` }));
+    if (failure.command.tail) parts.push(el('pre', { class: 'failure-output', text: failure.command.tail }));
+  }
+  return el('section', { class: `failure${current ? ' current' : ''}`, 'aria-label': current ? 'why it failed' : 'an earlier failure' }, [
+    ...(current ? [subhead('why it failed')] : []), ...parts,
+  ]);
 }
 
 function listOrNone(items, render, empty, className) {
@@ -1218,7 +1330,7 @@ function listOrNone(items, render, empty, className) {
 function logList(entries, kind, label, empty) {
   return listOrNone(entries, (entry) => {
     const button = el('button', { type: 'button', class: 'action', text: label(entry) });
-    button.addEventListener('click', () => openLog(kind, entry.id));
+    button.addEventListener('click', () => visit(logRoute(state.project, kind, entry.id)));
     return el('li', {}, [button]);
   }, empty);
 }
@@ -1239,15 +1351,20 @@ function stopLog() {
   state.log = null;
 }
 
-function openLog(kind, id) {
+function openLog(kind, id, ticket, arriving) {
   if (!state.project) return;
   document.getElementById('graph').hidden = true;
   document.getElementById('ticket').hidden = true;
   document.getElementById('logs').hidden = false;
   buildIndex();
+  if (ticket !== undefined) state.ticket = ticket;
+  const missing = document.getElementById('logs-missing');
+  if (missing) missing.remove();
+  stopLog();
   state.log = { kind, id, since: null, written: false };
   document.getElementById('logs-tail').textContent = '';
   noteText('logs-note', `${logName(kind, id)}: reading`);
+  if (arriving) bringToTop('logs');
   every('logs', state.pollJournal, pollLog);
 }
 
@@ -1258,11 +1375,28 @@ async function pollLog() {
   // Not `encodeURIComponent`: a session id like `3/1/resume-1` must reach the route with its
   // slashes literal, since the server matches the path itself rather than a decoded one.
   const path = `/api/projects/${encodeURIComponent(state.project)}/logs/${current.kind}/${current.id}?since=${since}`;
+  const cache = `log:${current.kind}:${current.id}`;
   let tail;
   try {
-    tail = await get(path, `log:${current.kind}:${current.id}`);
+    tail = await get(path, cache);
   } catch (failure) {
-    noteText('logs-note', String(failure.message || failure), true);
+    if (current !== state.log) return;
+    if (failure.status !== 400 && failure.status !== 404) {
+      // A dropped connection, or a server that broke: said, and read again at the next poll, whose answer then replaces
+      // these words even when the log did not grow.
+      delete state.tags[cache];
+      noteText('logs-note', String(failure.message || failure), true);
+      return;
+    }
+    // The server's own word that the address names no log: said, with the way back to the board, and no longer polled.
+    const pre = document.getElementById('logs-tail');
+    pre.textContent = '';
+    pre.append(`${logName(current.kind, current.id)}: ${String(failure.message || failure)}`);
+    noteText('logs-note', `no such log: ${logName(current.kind, current.id)}`, true);
+    const missing = boardLink();
+    missing.id = 'logs-missing';
+    pre.after(missing);
+    stopLog();
     return;
   }
   if (!tail || current !== state.log) return;
@@ -1284,8 +1418,11 @@ async function pollLog() {
   noteText('logs-note', `${logName(current.kind, current.id)}: ${tail.exists ? `${tail.size} bytes` : 'nothing written yet'}`);
 }
 
-document.getElementById('ticket-back').addEventListener('click', showGraph);
-document.getElementById('logs-back').addEventListener('click', () => (state.ticket ? openTicket(state.ticket) : showGraph()));
+document.getElementById('ticket-back').addEventListener('click', () => stepBack(routeTo(state.project, 'run')));
+document.getElementById('logs-back').addEventListener('click', () => {
+  if (!state.project || (state.log && state.log.kind === 'tick')) return showGraph();
+  stepBack(state.ticket ? ticketRoute(state.project, state.ticket) : routeTo(state.project, 'run'));
+});
 document.getElementById('tick-log-button').addEventListener('click', () => openLog('tick', 'tick'));
 
 // --- the outputs index (ticket 42) ---------------------------------------------------------------
@@ -1600,12 +1737,10 @@ function startTail() {
     delete state.timers.journal;
   }
   journalPlaceholder('reading the journal', true);
-  const note = document.getElementById('transport');
+  // `?transport=sse` switches the transport and says nothing on the page (ticket 149).
   if (TRANSPORT === 'sse') {
-    note.textContent = 'transport: server-sent events (?transport=sse). Drop the parameter for the polling default.';
     startStream();
   } else {
-    note.textContent = `transport: polling, ${state.pollJournal} s for the tail and ${state.pollViews} s for the views. Add ?transport=sse to compare.`;
     every('journal', state.pollJournal, pollJournal);
   }
 }
@@ -1831,9 +1966,7 @@ function renderControls(controls) {
   document.getElementById('autonomy-current').textContent = controls.autonomy
     ? `now ${controls.autonomy}; raised at any time, lowered only while no conductor runs` : '';
   document.getElementById('active-state').textContent = controls.active ? 'this is the active project' : 'another project is active';
-  document.getElementById('pause-state').textContent = controls.paused_by_owner
-    ? 'paused by the owner: nothing that needs a model launches' : 'not paused by the owner';
-  for (const id of ['autonomy-set', 'pacing-set', 'model-fallback-set', 'ladder-changes-set', 'plotting-set', 'pause-button', 'resume-button']) document.getElementById(id).disabled = !TOKEN;
+  for (const id of ['autonomy-set', 'pacing-set', 'model-fallback-set', 'ladder-changes-set', 'plotting-set']) document.getElementById(id).disabled = !TOKEN;
   document.getElementById('switch-button').disabled = !TOKEN || Boolean(controls.active);
 }
 
@@ -1881,10 +2014,11 @@ function wireControls() {
     await perform('model_fallback', { model_fallback: consent },
       (done) => (done.changed ? `fallback consent set from ${done.from || 'ask (unset)'} to ${done.to}` : `the fallback consent is already ${done.to}`));
   });
-  document.getElementById('pause-button').addEventListener('click',
-    () => perform('pause', {}, () => 'pause journaled: nothing that needs a model launches until resume'));
-  document.getElementById('resume-button').addEventListener('click',
-    () => perform('resume', {}, () => 'resume journaled: the conductor launches again at its next wave'));
+  document.getElementById('pause-toggle').addEventListener('click', () => {
+    // One button for the owner's pause: "resume" only while that pause stands, and it lifts that pause alone.
+    if (ownerPauses(selectedRun())) perform('resume', {}, () => 'resume journaled: the conductor launches again at its next wave');
+    else perform('pause', {}, () => 'pause journaled: nothing that needs a model launches until resume');
+  });
   document.getElementById('switch-button').addEventListener('click', () => perform('switch', {}, (done) => (done.draining
     ? `the conductor on ${done.from} is draining; this project becomes the active one once it has ended`
     : `${done.to} is the active project`)));
@@ -2213,6 +2347,15 @@ function routeTo(project, viewOrItem) {
   return `#/${encodeURIComponent(project)}/${encodeURIComponent(viewOrItem)}`;
 }
 
+// A ticket's page and a log's: `#/<project>/ticket/<id>` and `#/<project>/log/<kind>/<id>`, a session's id keeping its slashes.
+function ticketRoute(project, id) {
+  return `#/${encodeURIComponent(project)}/ticket/${encodeURIComponent(id)}`;
+}
+
+function logRoute(project, kind, id) {
+  return `#/${encodeURIComponent(project)}/log/${encodeURIComponent(kind)}/${String(id).split('/').map(encodeURIComponent).join('/')}`;
+}
+
 function parseRoute(hash) {
   const raw = (hash || '').replace(/^#/, '');
   if (!raw.startsWith('/')) return null;
@@ -2226,6 +2369,8 @@ function parseRoute(hash) {
   const [project, rest] = parts;
   if (rest === undefined) return { project, view: 'research' };
   if (rest === 'paper' && parts[2] === 'read') return { project, view: 'reading' }; // the paper's reading view (ticket 141)
+  if (rest === 'ticket' && parts[2] !== undefined) return { project, ticket: parts[2] };
+  if (rest === 'log' && parts[3] !== undefined) return { project, log: { kind: parts[2], id: parts.slice(3).join('/') } };
   if (VIEW_NAMES.includes(rest)) return { project, view: rest };
   if (BATCH_ID.test(rest)) return { project, view: 'marks', batch: rest }; // a batch opens Marks at it, not the viewer
   return { project, item: rest };
@@ -2276,10 +2421,27 @@ function route(event) {
     say('this project has no documents, so it has no Inherited view: hand one over in a conversation or the intake', true);
     return;
   }
+  if (target.ticket !== undefined || target.log) {
+    closeItem();
+    showView('run');
+    if (target.log) {
+      // A session's log is its ticket's: the id opens with the ticket's number, which the log's Back returns to.
+      const owner = target.log.kind === 'session' ? target.log.id.split('/')[0] : null;
+      openLog(target.log.kind, target.log.id, owner && /^\d+$/.test(owner) ? owner : null, true);
+    } else {
+      openTicket(target.ticket, true);
+    }
+    return;
+  }
   if (target.view) {
     closeItem();
     if (target.batch) marks.focus = target.batch;
     showView(target.view);
+    // Back from a ticket or a log to Run: the board or the graph as it was left.
+    if (target.view === 'run') {
+      showGraph();
+      restoreSpot();
+    }
     return;
   }
   openItem(target.project, target.item, landed);
@@ -2291,6 +2453,7 @@ function showView(name) {
   for (const view of document.querySelectorAll('main .view')) view.hidden = view.dataset.view !== name;
   document.getElementById('strip').hidden = name === 'projects' || !state.project || readOnlyNow();
   document.body.dataset.view = name;
+  renderRunHeader();
   markViews();
   buildIndex();
   if (name === 'projects') renderProjectsPage();
@@ -2530,14 +2693,106 @@ function showTitle() {
   document.title = `${state.waiting ? `(${state.waiting}) ` : ''}${name ? `${name} - ` : ''}wayline`;
 }
 
+// --- the header's sentence, toggle, and banner (ticket 149) ----------------------------------------------------
+
+// A time of the journal as the page says it: the date and the minute, in UTC as the journal keeps it.
+function atTime(ts) {
+  return typeof ts === 'string' ? `${ts.slice(0, 16).replace('T', ' ')} UTC` : null;
+}
+
+// The three pauses, named apart: the owner's, a usage window's, and a refused login's.
+const PAUSE_NAMES = { owner: 'paused by you', window: 'paused on a usage window', login: 'paused on a refused login' };
+
+function pauseClause(pause) {
+  const name = pause.kind === 'window' && pause.window && pause.window !== 'unknown'
+    ? `paused on the ${pause.window.replace('_', '-')} usage window` : PAUSE_NAMES[pause.kind];
+  const since = atTime(pause.since);
+  const until = atTime(pause.until);
+  return `${name}${since ? ` since ${since}` : ''}${until ? `, until ${until}` : pause.kind === 'login' ? ', until a login works again' : ''}`;
+}
+
+function selectedRun() {
+  const entry = state.projects.find((project) => project.id === state.project);
+  return entry && entry.readable && !entry.read_only ? entry.run_state : null;
+}
+
+function ownerPauses(run) {
+  return Boolean(run && (run.pauses || []).some((pause) => pause.kind === 'owner'));
+}
+
+// The sentence: running, paused (which pause, and since when), ended, or not started; since when; how many workers; an end's
+// reason in words.
+function runSentence(run) {
+  const pauses = run.pauses || [];
+  const workers = run.workers === 1 ? '1 worker is running' : `${run.workers || 0} workers are running`;
+  let sentence;
+  if (run.state === 'running' && !run.conductor) {
+    sentence = `The run was opened ${atTime(run.since)} and no conductor holds the project: it is not running.`;
+  } else if (run.state === 'running') {
+    sentence = pauses.length ? `The run is ${pauses.map(pauseClause).join(', and ')}; ${workers}.` : `The run is running since ${atTime(run.since)}; ${workers}.`;
+  } else if (run.state === 'ended') {
+    sentence = `The run ended ${atTime(run.since)}${run.ending ? `: ${run.ending}` : ''}.`;
+  } else if (run.state === 'crashed') {
+    sentence = `The run crashed ${atTime(run.since)}: ${run.reason}.`;
+  } else {
+    sentence = 'The run has not started.';
+  }
+  if (pauses.length && run.state !== 'running') sentence += ` A pause stands: ${pauses.map(pauseClause).join('; ')}.`;
+  return sentence;
+}
+
+function pauseBanner(run) {
+  const pauses = run.pauses || [];
+  if (!pauses.length) return null;
+  const lines = pauses.map((pause) => {
+    const worth = pause.kind === 'owner'
+      ? 'Nothing that needs a model launches until you resume.'
+      : pause.kind === 'login'
+        ? 'Nothing that needs a model launches until a login works again; log in to claude on the machine, and the run goes on.'
+        : 'Nothing that needs a model launches until the window resets.';
+    return `${pauseClause(pause).replace(/^./, (letter) => letter.toUpperCase())}. ${worth}`;
+  });
+  return [...lines, 'Workers already running finish, and jobs keep running.'];
+}
+
+// What the header says for the project open now. Text is rewritten only when it changed, so a screen reader hears a
+// change of state once, not at every poll.
+function renderRunHeader() {
+  const line = document.getElementById('run-line');
+  const banner = document.getElementById('pause-banner');
+  const run = state.view === 'projects' ? null : selectedRun();
+  line.hidden = !run;
+  const lines = run && pauseBanner(run);
+  banner.hidden = !lines;
+  if (!run) return;
+  const sentence = document.getElementById('run-sentence');
+  const text = runSentence(run);
+  if (sentence.textContent !== text) sentence.textContent = text;
+  const toggle = document.getElementById('pause-toggle');
+  const word = ownerPauses(run) ? 'resume' : 'pause';
+  if (toggle.textContent !== word) toggle.textContent = word;
+  toggle.disabled = !TOKEN;
+  toggle.title = word === 'pause' ? 'Nothing that needs a model launches until you resume.' : 'Lifts your own pause; a usage window\'s or a login\'s pause is not yours to lift.';
+  if (lines) {
+    const key = lines.join('\n');
+    if (banner.dataset.key !== key) {
+      banner.dataset.key = key;
+      replace(banner, lines.map((item) => el('p', { text: item })));
+    }
+  }
+  measureHeader();
+}
+
 // --- the projects page -----------------------------------------------------------------------------------
 
 function runStateLine(run) {
   if (!run) return null;
   const conductor = run.conductor ? 'a conductor holds it' : 'no conductor runs';
-  if (run.state === 'running') return `running since ${run.since}; ${conductor}`;
-  if (run.state === 'ended') return `ended ${run.since}${run.reason ? ` (${run.reason})` : ''}; ${conductor}`;
-  return `not started; ${conductor}`;
+  const paused = (run.pauses || []).map((pause) => `; ${pauseClause(pause)}`).join('');
+  if (run.state === 'running') return `running since ${run.since}; ${conductor}${paused}`;
+  if (run.state === 'ended') return `ended ${run.since}${run.reason ? ` (${run.reason})` : ''}; ${conductor}${paused}`;
+  if (run.state === 'crashed') return `crashed ${run.since} (${run.reason}); ${conductor}${paused}`;
+  return `not started; ${conductor}${paused}`;
 }
 
 function renderProjectsPage() {
@@ -4358,6 +4613,10 @@ const CARD_LABELS = {
   'take_over': 'Take over your public repository',
   'compile': 'Compile for another venue',
   'plotting': 'Set the plotting library',
+  'ticket_add': 'Add a ticket to the graph',
+  'tools_install': 'Install software',
+  'autonomy': 'Set the autonomy',
+  'evolve_apply': 'Apply a change to the harness',
 };
 // The item ids the server takes with a message, as an item link names them.
 const CHAT_ITEM = /^[A-Za-z0-9][A-Za-z0-9_.:+-]{0,79}$/;

@@ -64,6 +64,22 @@ class SvgTest(unittest.TestCase):
     def status_of(self, nodes, frontier=()):
         return {node: ("frontier" if node in frontier else "open") for node in nodes}
 
+    def test_the_canvas_has_a_size_of_its_own_one_pixel_to_a_unit_of_its_viewbox(self):
+        root = ET.fromstring(dag.svg(NODES, EDGES, self.status_of(NODES)))
+        _, _, width, height = root.get("viewBox").split()
+        self.assertEqual((root.get("width"), root.get("height")), (width, height))
+
+    def test_it_writes_the_column_and_row_pitch_it_laid_out_on(self):
+        root = ET.fromstring(dag.svg(NODES, EDGES, self.status_of(NODES)))
+        self.assertEqual(root.get("data-pitch-x"), str(dag.NODE_W + dag.GAP_X))
+        self.assertEqual(root.get("data-pitch-y"), str(dag.NODE_H + dag.GAP_Y))
+
+    def test_a_status_the_table_lacks_is_drawn_in_the_neutral_fill_and_the_rest_as_before(self):
+        status = {0: "open", 1: "on_fire", 2: "frontier"}
+        root = ET.fromstring(dag.svg([0, 1, 2], [(0, 1)], status))
+        fills = [rect.get("fill") for rect in root.findall(".//%srect" % SVG_NS)]
+        self.assertEqual(fills, [dag.STATUS_COLOR["open"], dag.NEUTRAL_FILL, dag.STATUS_COLOR["frontier"]])
+
     def test_the_14_node_18_edge_fixture_draws_under_10kb_with_one_rect_per_node_and_one_line_per_edge(self):
         text = dag.svg(NODES, EDGES, self.status_of(NODES))
         self.assertLess(len(text.encode("utf-8")), 10 * 1024)
@@ -95,10 +111,6 @@ class SvgTest(unittest.TestCase):
         text = dag.svg([1, 2], [(1, 2)], {1: "done", 2: "frontier"})
         self.assertIn('fill="%s"' % dag.STATUS_COLOR["done"], text)
         self.assertIn('fill="%s"' % dag.STATUS_COLOR["frontier"], text)
-
-    def test_a_status_outside_the_color_map_is_a_key_error(self):
-        with self.assertRaises(KeyError):
-            dag.svg([1], [], {1: "no-such-status"})
 
     def test_a_custom_link_format_names_the_node(self):
         text = dag.svg([7], [], {7: "open"}, link="#ticket/%s")

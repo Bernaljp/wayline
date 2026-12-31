@@ -13,7 +13,8 @@
     "Bash(python *)", "Bash(python3 *)", "Bash(/usr/bin/python3 *)",
     "Bash(git add *)", "Bash(git commit *)", "Bash(git status*)", "Bash(git diff*)", "Bash(git log*)",
     "Bash(ls *)", "Bash(cat *)", "Bash(nvidia-smi *)",
-    "Bash(wayline job add*)", "Bash(wayline accept*)", "Bash(wayline consult *)", "Bash(wayline scout *)"
+    "Bash(wayline job add*)", "Bash(wayline accept*)", "Bash(wayline consult *)", "Bash(wayline scout *)",
+    "Bash(wayline tools package *)"
   ],
   "disallowed_tools": [
     "WebFetch", "WebSearch", "NotebookEdit",

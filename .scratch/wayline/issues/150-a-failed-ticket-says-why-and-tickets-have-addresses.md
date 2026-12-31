@@ -10,15 +10,15 @@
 
 **Blocked by:** 149 - The header says what the run is doing (both edit `dashboard/app.js`).
 
-**Status:** ready-for-agent
+**Status:** done
 
 **GitHub:** [#378](https://github.com/Bernaljp/wayline/issues/378) (mirror; the local file is the source)
 
 **Milestone:** after M8 (v1.1.x). **Spec:** Implementation Decisions 2 (the `ticket_failed` and `acceptance` events), 8 (the ticket pages and the log tail), 17 (the dashboard's routes and item links); the audit of 2026-12-21, `.scratch/wayline/audit-2026-12.md`.
 
-- [ ] `GET /api/projects/<id>/tickets/<id>` gives the last failure with its reason, its next step, and the failed command with its exit code and output's end, for a ticket failed by acceptance, by a verdict, and by its worker; and none for a ticket that never failed.
-- [ ] In the browser, a failed ticket's page shows the reason and the command above the fields, and no page prints a key-by-key `result.json`.
-- [ ] `#/<project>/ticket/3` and `#/<project>/log/session/3/1/resume-1` open their pages on a fresh load; Back from a ticket opened on the board returns to the board, and Back from a log returns to its ticket.
-- [ ] An id that names no ticket or log says so, with a link to the board.
-- [ ] The showcase serves the new routes, and its `COVERAGE` names them.
-- [ ] `python -m unittest` passes.
+- [x] `GET /api/projects/<id>/tickets/<id>` gives the last failure with its reason, its next step, and the failed command with its exit code and output's end, for a ticket failed by acceptance, by a verdict, and by its worker; and none for a ticket that never failed.
+- [x] In the browser, a failed ticket's page shows the reason and the command above the fields, and no page prints a key-by-key `result.json`.
+- [x] `#/<project>/ticket/3` and `#/<project>/log/session/3/1/resume-1` open their pages on a fresh load; Back from a ticket opened on the board returns to the board, and Back from a log returns to its ticket.
+- [x] An id that names no ticket or log says so, with a link to the board.
+- [x] The showcase serves the new routes, and its `COVERAGE` names them.
+- [x] `python -m unittest` passes.

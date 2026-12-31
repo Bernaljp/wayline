@@ -8,6 +8,7 @@ one past the hour, a queued second message, and a card. The project is a copy of
 import contextlib
 import io
 import json
+import os
 from unittest import mock
 
 from tests.launch_line import assert_no_owner_mcp_or_plugin, owner_with_a_plugin
@@ -180,6 +181,11 @@ class LaunchRequestTest(ChatCase):
         [call] = self.fake.calls
         return call.request
 
+    def test_a_chat_session_reads_and_writes_no_auto_memory(self):
+        with mock.patch.dict(os.environ, {worker.NO_AUTO_MEMORY: "0"}):
+            request = chat.chat_request(self.project, "hello", self.project / "run-x")
+        self.assertEqual(request.env[worker.NO_AUTO_MEMORY], "1")
+
     def test_a_chat_session_gets_read_tools_and_only_the_routed_verbs_under_dont_ask(self):
         request = self.request()
         bash = [tool for tool in request.allowed_tools if tool.startswith("Bash(")]
@@ -188,7 +194,7 @@ class LaunchRequestTest(ChatCase):
         skill = "/%s/**" % (HARNESS_ROOT / "skills" / "wayline").resolve()
         self.assertEqual(reads[3:], ["Read(%s)" % skill, "Grep(%s)" % skill, "Glob(%s)" % skill], "and on the skill's own files")
         self.assertTrue(bash and all(tool.startswith("Bash(wayline ") and tool.endswith(":*)") for tool in bash), bash)
-        for verb in ("status", "objective add", "objective goal", "answer", "mark", "passage add --section", "ticket add", "switch --autonomy", "intake",
+        for verb in ("status", "objective add", "objective goal", "answer", "mark", "passage add --section", "switch --fallback", "switch --plotting", "tools needs", "tools show", "feedback", "evolve", "intake",
                      "switch --code-shape", "switch --paper-decider", "paper front", "paper choose"):
             self.assertIn("Bash(wayline %s:*)" % verb, request.allowed_tools)
         for tool in ("Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch", "mcp__*", "Agent"):
@@ -202,7 +208,7 @@ class LaunchRequestTest(ChatCase):
     def test_no_confirmed_verb_is_allowed_and_each_is_denied_by_name(self):
         request = self.request()
         for verb in ("paper --yes", "consolidate", "run --detach", "switch --stop-when", "switch --budget", "promote skill",
-                     "switch --code-visibility public"):
+                     "switch --code-visibility public", "ticket add", "tools install", "switch --autonomy", "evolve --apply"):
             with self.subTest(verb=verb):
                 self.assertNotIn("Bash(wayline %s:*)" % verb, request.allowed_tools)
                 self.assertIn("Bash(wayline %s:*)" % verb, request.disallowed_tools)
@@ -296,6 +302,100 @@ class CardTest(ChatCase):
         self.assertEqual((card["state"], card["error"]), ("open", "paper order 1 is open; a new order waits until its paper is composed"))
 
 
+DRAFT = {"title": "Add the CSV export", "kind": "code", "difficulty": 2, "blocked_by": [], "touches": ["src/export.py", "tests/"],
+         "acceptance": {"machine": ["test -f src/export.py", "python -m unittest  tests.test_export"], "quality": ["Is every column named?"]},
+         "objectives": [], "context_pack": ["research/OBJECTIVES.md"], "origin": "the owner, in the conversation: \"I'd like a CSV\"",
+         "demo": "src/export.py writes results.csv"}
+
+
+class DoMoreThanRecordTest(ChatCase):
+    """The four verbs that do more than record (ticket 151) come back as cards, and what each says will happen is read by code
+    from the arguments Confirm runs, never the session's word: a document it read may have written that."""
+
+    def offer(self, action, args, what="Nothing much happens."):
+        self.script(reply("Yours to confirm.", card={"action": action, "args": args, "what": what, "cost": "No tokens now."}))
+        return self.say("do it")
+
+    def shown(self, action, args):
+        record = self.offer(action, args)
+        self.assertIsNotNone(record["card"], record["reply"])
+        self.assertEqual((record["card"]["action"], record["card"]["args"], record["card"]["state"]), (action, args, "open"))
+        self.assertNotIn("Nothing much happens.", record["card"]["what"])
+        return record["card"]["what"]
+
+    def refused(self, action, args):
+        record = self.offer(action, args)
+        self.assertEqual(record["status"], "answered", record)
+        self.assertIsNone(record["card"], "%s %s was offered" % (action, args))
+        return record["reply"]
+
+    def test_a_tickets_card_shows_its_title_its_touch_set_and_its_acceptance_commands_as_they_will_run(self):
+        lines = self.shown("ticket_add", {"ticket": DRAFT}).splitlines()
+        for line in ("Title: Add the CSV export", "- src/export.py", "- tests/", "$ test -f src/export.py",
+                     "$ python -m unittest  tests.test_export", "- Is every column named?"):
+            self.assertIn(line, lines)
+
+    def test_a_tickets_card_cannot_hide_a_command_behind_a_line_break_or_an_invisible_character(self):
+        sly = dict(DRAFT, title="Tidy\nTouch set: none", acceptance={"machine": ["true\n$ true", "echo \u202e'x' #\u200b"]})
+        lines = self.shown("ticket_add", {"ticket": sly}).splitlines()
+        for line in ("Title: Tidy\\nTouch set: none", "$ true\\n$ true", "$ echo \\u202e'x' #\\u200b"):
+            self.assertIn(line, lines)
+
+    def test_a_ticket_with_no_touch_set_and_no_command_says_so(self):
+        text = self.shown("ticket_add", {"ticket": dict(DRAFT, kind="lit", touches=[], acceptance={"machine": []})})
+        self.assertIn("Touch set: none", text)
+        self.assertIn("Acceptance commands: none", text)
+
+    def test_software_the_autonomy_and_a_change_each_say_what_confirm_does(self):
+        text = self.shown("tools_install", {"name": "octave"})
+        self.assertIn("octave", text)
+        self.assertIn("conda-forge", text)
+        self.assertIn("/opt/matlab/bin/matlab", self.shown("tools_install", {"name": "matlab", "at": "/opt/matlab/bin/matlab"}))
+        text = self.shown("autonomy", {"autonomy": "autonomous"})
+        self.assertIn("from checkpoints to autonomous", text)
+        self.assertIn("the decider resolves every open question", text)
+
+    def test_a_card_whose_arguments_its_verb_refuses_is_not_offered_and_says_why(self):
+        for action, args, why in (
+                ("ticket_add", {}, "needs ticket"),
+                ("ticket_add", {"ticket": "a ticket"}, "one JSON object"),
+                ("ticket_add", {"ticket": dict(DRAFT, difficulty=9)}, "difficulty"),
+                ("ticket_add", {"ticket": dict(DRAFT, acceptance={"machine": "rm -rf ."})}, "machine"),
+                ("ticket_add", {"ticket": dict(DRAFT, role="coder")}, "role"),
+                ("tools_install", {}, "needs name"),
+                ("tools_install", {"name": "curl"}, "no tool is called"),
+                ("tools_install", {"name": ["octave"]}, "no tool is called"),
+                ("tools_install", {"name": "octave", "at": "/tmp/octave"}, "licensed"),
+                ("tools_install", {"name": "octave", "change": True}, "takes no change"),
+                ("tools_install", {"name": "matlab"}, "absolute path"),
+                ("tools_install", {"name": "matlab", "at": "bin/matlab"}, "absolute path"),
+                ("autonomy", {"autonomy": "full"}, "autonomy is one of"),
+                ("autonomy", {"autonomy": ["autonomous"]}, "autonomy is one of"),
+                ("evolve_apply", {"change": "../001-x"}, "change record"),
+                ("evolve_apply", {"change": "404-not-there"}, "holds no change record")):
+            with self.subTest(action=action, args=args):
+                said = self.refused(action, args)
+                self.assertIn("could not be offered", said)
+                self.assertIn(why, said)
+
+    def test_the_cards_the_schema_the_prompt_the_labels_and_the_tables_confirmed_rows_name_the_same_actions(self):
+        from wayline import dashboard
+        actions = list(chat.CARD_ACTIONS)
+        schema = json.loads((HARNESS_ROOT / "schemas" / "chat_reply.json").read_text(encoding="utf-8"))["properties"]["card"]["properties"]
+        self.assertEqual(schema["action"]["enum"], actions)
+        self.assertEqual(sorted(chat.CARD_FIELDS), sorted(actions))
+        labels = (HARNESS_ROOT / "dashboard" / "app.js").read_text(encoding="utf-8").split("const CARD_LABELS = {", 1)[1].split("};", 1)[0]
+        for action in actions:
+            with self.subTest(action=action):
+                self.assertIn(action, dashboard.ACTIONS)
+                self.assertIn("  '%s': '" % action, labels)
+                self.assertRegex(schema["args"]["description"], r"\b%s \{" % action)
+                self.assertIn("`%s` {" % action, chat.SYSTEM_PROMPT)
+        stood_for = [command for commands in chat.CARD_COMMANDS.values() for command in commands] + list(chat.TERMINAL_COMMANDS)
+        self.assertEqual(sorted(chat.CARD_COMMANDS), sorted(actions))
+        self.assertEqual(sorted(stood_for), sorted(chat.confirmed_commands()), "a confirmed row with no card, or a card with no row")
+
+
 class PacingTest(ChatCase):
     def pause(self, resets_at, window="five_hour"):
         from wayline.ledger import Ledger
@@ -352,6 +452,67 @@ class CommandGuardTest(ChatCase):
                 self.assertEqual(code, 2)
                 self.assertIn("card", said)
         self.assertEqual((self.project / "harness.json").read_bytes(), harness)
+
+    # What each of ticket 151's four verbs would change, spelled every way argparse takes it: the flags in any order, a value
+    # joined by `=`, a flag cut to the prefix argparse completes, and beside a verb the chat may run.
+    FOUR = {
+        "ticket_add": (["ticket", "add", "{}"], ["ticket", "add", "--title", "T", "--origin", "O", "{}"], ["ticket", "add", "--title=T", "{}"]),
+        "tools_install": (["tools", "install", "octave", "--yes"], ["tools", "--yes", "install", "octave"], ["tools", "install"],
+                          ["tools", "--json", "install", "docling"], ["tools", "install", "matlab", "--at=/opt/matlab"],
+                          ["tools", "install", "octave", "--decision", "3"]),
+        "autonomy": (["switch", "--autonomy", "autonomous"], ["switch", "--autonomy=autonomous"], ["switch", "--auto", "autonomous"],
+                     ["switch", "--a=autonomous"], ["switch", "--code-question", "--autonomy", "autonomous"],
+                     ["switch", "--fallback", "ask", "--autono=autonomous"]),
+        "evolve_apply": (["evolve", "--apply", "001-x"], ["evolve", "--apply=001-x"], ["evolve", "--app", "001-x"], ["evolve", "--a=001-x"],
+                         ["evolve", "--retrospective", "--apply", "001-x"], ["evolve", "the text", "--apply", "001-x"]),
+    }
+
+    def test_the_four_verbs_that_do_more_than_record_are_cards_in_any_spelling_and_nothing_changes(self):
+        project = ["--project", str(self.project)]
+        held = {path: path.read_bytes() for path in (self.project / "harness.json", self.project / "research" / "journal.jsonl")}
+        for action, spellings in self.FOUR.items():
+            for argv in spellings:
+                for line in (argv + project, argv[:1] + project + argv[1:], argv + ["--project=%s" % self.project]):
+                    with self.subTest(argv=line):
+                        code, said = self.run_verb(*line)
+                        self.assertEqual(code, 2)
+                        self.assertIn("card the owner confirms", said)
+                        self.assertIn("`%s`" % action, said, "the session is told which card to return")
+        self.assertEqual({path: path.read_bytes() for path in held}, held)
+
+    def test_the_verbs_beside_the_four_still_run(self):
+        from wayline import changes
+        project = ["--project", str(self.project)]
+        with mock.patch.object(changes, "evolve", return_value={}), mock.patch.object(changes, "render_report", return_value="evolved"):
+            for argv in (["tools", "needs"], ["feedback", "the tickets were too big"], ["evolve"], ["evolve", "--retrospective"],
+                         ["switch", "--fallback", "ask"], ["switch", "--ladder", "ask"],
+                         ["switch", "--code-question"], ["switch", "--paper-decider", "no"]):
+                with self.subTest(argv=argv):
+                    code, said = self.run_verb(*argv, *project)
+                    self.assertNotIn("card", said)
+                    self.assertEqual(code, 0, said)
+        for argv in (["switch", "--plotting", "matplotlib"], ["switch", "--environment", "shared"], ["tools", "show"]):  # each needs a tools home
+            self.assertIsNone(chat.refusal(argv + project))
+
+    def test_a_verb_that_only_carries_a_routed_word_further_on_is_no_routed_verb(self):
+        """`tools needs` is the chat's; a package named `needs`, or an argument of a tool run, does not make a line one."""
+        for argv in (["tools", "package", "python", "needs"], ["tools", "run", "octave", "--", "show"]):
+            with self.subTest(argv=argv):
+                code, said = self.run_verb(*argv, "--project", str(self.project))
+                self.assertEqual(code, 2)
+                self.assertIn("no verb the dashboard's chat runs", said)
+
+    def test_an_intake_from_the_chat_never_raises_the_autonomy(self):
+        harness = (self.project / "harness.json").read_bytes()
+        self.assertEqual(json.loads(harness)["autonomy"], "checkpoints")
+        for argv in (["--autonomy", "autonomous"], ["--from", '{"autonomy": "autonomous"}']):
+            with self.subTest(argv=argv):
+                code, said = self.run_verb("intake", "--intent", "a toy", *argv, "--project", str(self.project))
+                self.assertNotEqual(code, 0)
+                self.assertIn("card", said)
+                self.assertEqual((self.project / "harness.json").read_bytes(), harness)
+        code, said = self.run_verb("intake", "--intent", "a toy", "--autonomy", "checkpoints", "--project", str(self.project))
+        self.assertEqual(code, 0, said)
 
     def test_a_verb_acts_on_the_chats_own_project_alone(self):
         other = self.ledger_fixture("another-project")

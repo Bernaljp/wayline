@@ -449,7 +449,7 @@ class _Context:
             if (run, path) in self.manifested:
                 # The run's bytes, never a later run's file at the same path (ticket 138); the viewer opens the file only
                 # while it still holds them.
-                text = self.run_read(run, path)
+                text = self._guard(path, lambda: self.run_read(run, path), None)
                 if text is not None:
                     found["values"] = numbers.values_at(text, path, locator) or []
                     found["held"] = held_at(text, path, locator)

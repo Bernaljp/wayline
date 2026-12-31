@@ -325,6 +325,11 @@ class VerdictGateTest(GateCase):
                 self.take(passing(), author_model=author)
                 self.assertEqual((self.calls[0].kind, self.calls[0].session_id, self.calls[0].request.model), ("launch", None, "opus"))
 
+    def test_a_verdict_session_reads_no_auto_memory_of_the_author(self):
+        """A verdict carries none of the author's context (decision 11), and a note the author left in auto memory is context."""
+        self.take(passing())
+        self.assertEqual(self.calls[0].request.env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"], "1")
+
     def test_the_session_can_write_nothing_and_can_stop(self):
         """The two variables `verdict_env` leaves out are what read-only and stoppable mean."""
         self.take(passing())

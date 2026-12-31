@@ -18,10 +18,10 @@ from typing import Optional
 
 from wayline.ledger import (
     CONTROL, DECISION, FEEDBACK, FINDING, INTEGRATED, JOB_CANCELLED, JOB_FAILED, JOB_FINISHED,
-    JOB_LAUNCHED, JOB_RETRIED, JOB_WAITING, PACING, PAUSED, RUN_ENDED, RUN_STARTED, STALL, SWITCHED,
+    JOB_LAUNCHED, JOB_RETRIED, JOB_WAITING, PACING, PAUSED, RUN_STARTED, STALL, SWITCHED,
     TICKET_ACCEPTED, TICKET_BLOCKED, TICKET_CANCELLED, TICKET_CREATED, TICKET_DONE, TICKET_FAILED,
     TICKET_LAUNCHED, TICKET_NEEDS_HUMAN, TICKET_RERUN, TICKET_RESULT, TICKET_RESUMED, TICKET_SESSION,
-    UNPAUSED, VERDICT, WAVE, SLOT_SESSION, PROGRESS, DISCARDED, DIFFICULTY_RAISED, CODE_PUSHED, PAPER_ORDER,
+    UNPAUSED, VERDICT, WAVE, SLOT_SESSION, PROGRESS, DISCARDED, DIFFICULTY_RAISED, CODE_PUSHED, PAPER_ORDER, ends_run,
 )
 # The model a `paused` and an `unpaused` name for the hold on Fable's weekly window, the fallback consents a `control` may set,
 # and the window a ticket's origin names when it is the ask of decision 15.
@@ -441,7 +441,7 @@ class View:
             self.run = {"pid": payload.get("pid"), "resume": bool(payload.get("resume")),
                         "ts": event.get("ts"), "ended": None}
             self.stop = self.switched = self.model_fallback = self.ladder_changes = None
-        elif name == RUN_ENDED:
+        elif ends_run(event):  # a crash is no end the run reached: what a killed conductor leaves is what it leaves (ticket 146)
             if self.run is not None:
                 self.run["ended"] = payload.get("reason")
             self.stop = self.switched = self.model_fallback = self.ladder_changes = None

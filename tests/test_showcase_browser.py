@@ -112,6 +112,26 @@ class ShowcaseBrowserTest(unittest.TestCase):
                 self.page.evaluate("document.getElementById('viewer').close()")
         self.answered()
 
+    def test_the_recorded_graph_draws_at_a_readable_size_and_scrolls_in_its_panel(self):
+        """Ticket 148: the toy's 175 tickets, a circle 38 pixels across at a desk and on a phone, the panel scrolling."""
+        for width, height, mobile, screen in ((1400, 900, False, "desktop"), (390, 844, True, "phone")):
+            with self.subTest(screen=screen):
+                self.page.screen(width, height, mobile=mobile)
+                self.open("run")
+                self.settled("run")
+                self.page.evaluate("setTicketView('graph')")
+                self.page.wait_for("document.querySelectorAll('#graph-body circle.ring').length > 100")
+                self.page.evaluate("document.getElementById('graph-body').scrollIntoView(); document.getElementById('graph-body').scrollLeft = 4000")
+                measured = self.page.evaluate("""(() => {
+                  const panel = document.getElementById('graph-body');
+                  return {diameter: panel.querySelector('circle.ring').getBoundingClientRect().width,
+                          scrolls: panel.scrollWidth > panel.clientWidth, page: document.documentElement.scrollWidth};
+                })()""")
+                self.assertAlmostEqual(measured["diameter"], 38, delta=1.5)
+                self.assertTrue(measured["scrolls"])
+                self.assertLessEqual(measured["page"], width)
+                self.shoot("graph-%s" % screen)
+
     def test_no_view_scrolls_sideways_at_a_phones_width(self):
         self.page.screen(390, 844, mobile=True)
         for view in VIEWS:
@@ -120,6 +140,37 @@ class ShowcaseBrowserTest(unittest.TestCase):
                 self.settled(view)
                 self.assertLessEqual(self.page.evaluate("document.documentElement.scrollWidth"), 390)
                 self.shoot("phone-%s" % view)
+
+    def test_back_from_a_ticket_opened_on_the_graph_finds_the_graph_panel_scrolled_as_it_was_left(self):
+        self.page.screen(1400, 900)
+        self.open("run")
+        self.settled("run")
+        self.page.evaluate("setTicketView('graph')")
+        self.page.wait_for("document.querySelectorAll('#graph-body circle.ring').length > 100")
+        self.page.evaluate("document.getElementById('graph-body').scrollLeft = 1500; document.getElementById('graph-body').scrollIntoView(); void 0")
+        before = self.page.evaluate("[scrollY, document.getElementById('graph-body').scrollLeft]")
+        self.assertGreater(before[1], 500)
+        self.page.evaluate("[...document.querySelectorAll('#graph-body a.node')].find((a) => a.getBoundingClientRect().left > 0 && a.getBoundingClientRect().right < innerWidth).scrollIntoView({block: 'center'}); void 0")
+        before = self.page.evaluate("[scrollY, document.getElementById('graph-body').scrollLeft]")
+        node = "[...document.querySelectorAll('#graph-body a.node')].find((a) => { const r = a.getBoundingClientRect(); return r.left > 0 && r.right < innerWidth && r.top > 0 && r.bottom < innerHeight; })"
+        self.page.click(node)
+        self.page.wait_for("!document.getElementById('ticket').hidden && location.hash.includes('/ticket/')")
+        self.page.evaluate("history.back()")
+        self.page.wait_for("!document.getElementById('graph').hidden && document.querySelectorAll('#graph-body circle.ring').length > 100")
+        self.page.wait_for("Math.abs(document.getElementById('graph-body').scrollLeft - %s) <= 2 && Math.abs(scrollY - %s) <= 2" % (before[1], before[0]), timeout=10)
+
+    def test_a_ticket_and_a_log_open_at_their_addresses_and_an_unknown_id_says_so(self):
+        """Ticket 150: `#/toy/ticket/<id>` and `#/toy/log/session/<id>` on a fresh load, answered over the snapshot."""
+        self.page.screen(1400, 900)
+        self.open("ticket/3")
+        self.page.wait_for("document.querySelector('#ticket-body dl.fields') && !document.getElementById('ticket').hidden")
+        self.assertIn("3", self.page.evaluate("document.querySelector('#ticket-body dl.fields').innerText"))
+        self.open("ticket/9999")
+        self.page.wait_for("document.querySelector('#ticket-body a[href$=\"/run\"]')")
+        self.open("log/session/3/1")
+        self.page.wait_for("!document.getElementById('logs').hidden && document.getElementById('logs-tail').textContent.length > 0")
+        self.shoot("ticket-pages")
+        self.assertEqual(self.page.evaluate("window.showcaseMisses"), ["/api/projects/toy/tickets/9999"])  # the id that names nothing
 
     def test_the_reading_view_draws_the_toys_paper_light_and_dark_at_a_desk_and_on_a_phone(self):
         """Ticket 141: the toy's main text as prose with its tints, then a sentence's panel, in both themes and widths."""

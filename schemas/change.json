@@ -32,7 +32,7 @@
     "status": {
       "type": "string",
       "enum": ["open", "proposed", "awaiting_owner", "applied", "declined"],
-      "description": "open: its harness ticket is filed; proposed: a global change under autonomy autonomous, written into REPORT.md and never applied; awaiting_owner: a global change whose branch passed the tests and the fixture suite and waits for the owner's merge; applied: a local change on the project's main, or a global one the harness main holds and a tag covers; declined: the ladder decision said no"
+      "description": "open: its harness ticket is filed; proposed: a global change under autonomy autonomous or made in the dashboard's chat, listed in ACCOUNT.md and never applied; awaiting_owner: a global change whose branch passed the tests and the fixture suite and waits for the owner's merge; applied: a local change on the project's main, or a global one the harness main holds and a tag covers; declined: the ladder decision said no"
     },
     "ticket": {"type": ["integer", "null"], "description": "the harness ticket filed for it; null for a proposal"},
     "decision": {"type": ["integer", "null"], "description": "the decision ticket of class ladder that holds a change to the rung ladder"},

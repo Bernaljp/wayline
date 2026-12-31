@@ -537,6 +537,16 @@ class ClaudeCliTest(StandInMixin, unittest.TestCase):
             worker.launch(self.request())
         self.assertNotIn("WAYLINE_CHAT", self.recorded()["env"])
 
+    def test_a_launch_and_a_resume_turn_auto_memory_off_whatever_the_parent_exports(self):
+        # A session never reads or writes Claude Code's auto memory (decisions 3 and 11), also when the owner exported 0.
+        with mock.patch.dict(os.environ, {worker.NO_AUTO_MEMORY: "0"}):
+            request = self.request(env={**self.request().env, worker.NO_AUTO_MEMORY: "0"})
+            worker.launch(request)
+            self.assertEqual(self.recorded()["env"][worker.NO_AUTO_MEMORY], "1")
+            os.environ["FAKE_CLAUDE_STREAM"] = str(STREAMS / "note01-launch3-resume.jsonl")
+            worker.resume(request, "83508b6e-7d57-40cc-9243-83174fde6613", "again")
+            self.assertEqual(self.recorded()["env"][worker.NO_AUTO_MEMORY], "1")
+
     def test_launch_runs_the_launch_line_and_writes_the_session_directory(self):
         request = self.request()
         started = []

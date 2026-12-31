@@ -29,8 +29,8 @@ from pathlib import Path
 
 from wayline.jsonschema import check, load_schema
 
-__all__ = ["Ledger", "LedgerError", "ledger_for", "make_event", "now_ts", "atomic_write", "atomic_bytes", "EVENTS", "PAYLOAD_ENUMS", "JOURNAL", "LOCK",
-           "HEARTBEAT", "Heartbeat", "ConductorBusy", "read_heartbeat", "conductor_holder"]
+__all__ = ["Ledger", "LedgerError", "ledger_for", "make_event", "now_ts", "atomic_write", "atomic_bytes", "EVENTS", "PAYLOAD_ENUMS", "JOURNAL", "LOCK", "ends_run", "closes_run",
+           "HEARTBEAT", "Heartbeat", "ConductorBusy", "read_heartbeat", "conductor_holder", "holds_heartbeat"]
 
 JOURNAL = "journal.jsonl"
 LOCK = ".lock"
@@ -52,6 +52,8 @@ _LINE_BREAKS = "\n\r\x0b\x0c\x1c\x1d\x1e\x85  "
 
 RUN_STARTED = "run_started"
 RUN_ENDED = "run_ended"
+RUN_RETURNED = "run_returned"  # `--max-waves` stopped the run, which is no end and no death (decision 5; ticket 146)
+CONDUCTOR_ENDED = "conductor_ended"  # the tick ended a conductor that hung (decision 7; ticket 145)
 PHASE = "phase"
 PACING = "pacing"
 PAUSED = "paused"
@@ -310,12 +312,21 @@ K_OPENALEX = "openalex"  # `scout_searched`: the OpenAlex requests it made, whic
 K_STEP = "step"  # `paper_code`: which of code's steps at the order, tagged, rerun_launched, rerun, or done
 K_SPLIT = "split"  # `paper_code`: the code repository's split commit the tag `paper-N` was pushed at
 K_PUSHED = "pushed"  # `paper_code`: whether the split and its tag reached the code repository's remote
+K_LAST_WAVE_AT = "last_wave_at"  # `conductor_ended`: the last beat of the heartbeat the conductor left
+K_SILENT_S = "silent_s"  # `conductor_ended`: how long before it was ended that beat was, in seconds
+K_SIGNAL = "signal"  # `conductor_ended`: the signal that ended it
+K_TRACEBACK = "traceback"  # `run_ended` with `reason: crashed`: the exception the run did not handle
+
+# `run_ended`'s reason when an exception the run did not handle ended its process (decision 5; ticket 146).
+_CRASHED = "crashed"
 
 # --- the vocabulary: event -> payload keys, in the spec table's order ------------------------
 
 EVENTS = {
     RUN_STARTED: (K_RESUME, K_HARNESS_TAG, K_AUTONOMY, K_RADIUS, K_PID),
-    RUN_ENDED: (K_REASON,),
+    RUN_ENDED: (K_REASON, K_TRACEBACK),
+    RUN_RETURNED: (K_WAVES,),
+    CONDUCTOR_ENDED: (K_PID, K_LAST_WAVE_AT, K_SILENT_S, K_SIGNAL),
     PHASE: (K_FROM, K_TO),
     PACING: (K_FIVE_HOUR, K_SEVEN_DAY, K_FABLE, K_ACTION, K_FABLE_ACTION),
     PAUSED: (K_RESETS_AT, K_WINDOW, K_UTILIZATION, K_MODEL, K_REASON),
@@ -397,7 +408,8 @@ EVENTS = {
 # The values the spec table enumerates for a payload key; checked when the key is present.
 PAYLOAD_ENUMS = {
     (RUN_ENDED, K_REASON): ("frontier_empty", "goal_reached", "stopped", "stall_strict", "switched", "objectives_closed",
-                            "budget_spent"),
+                            "budget_spent", _CRASHED),
+    (CONDUCTOR_ENDED, K_SIGNAL): ("SIGTERM", "SIGKILL"),
     (PACING, K_ACTION): ("normal", "cheap_only", "stop"),
     (PACING, K_FABLE_ACTION): ("normal", "cheap_only", "stop"),
     (PAUSED, K_WINDOW): ("five_hour", "seven_day", "unknown"),
@@ -516,6 +528,22 @@ def make_event(event, payload=None, ticket=None, session_id=None, job=None, ts=N
     }
     check(record, load_schema("journal_event"), name="journal event %r" % event)
     return record
+
+
+def closes_run(event):
+    """Whether what a run counts for itself starts again at this journal record: an end the run reached (`ends_run`), or a
+    run the owner started afresh. A relaunch with `--resume` carries the run on, after a crash too."""
+    return ends_run(event) or (event.get("event") == RUN_STARTED and not (event.get("payload") or {}).get("resume"))
+
+
+def ends_run(event):
+    """Whether a journal record is an end its run reached: a `run_ended` for any reason but `crashed`.
+
+    A crash is recorded so that something says why the run stopped, and it is no end the run reached: the next run owes
+    all that the crashed one owed, as after a conductor that was killed and journaled nothing. Whatever asks where a run
+    ended asks this, and reads a crash as that silence (ticket 146).
+    """
+    return event.get("event") == RUN_ENDED and (event.get("payload") or {}).get(K_REASON) != _CRASHED
 
 
 # --- the per-process lock state --------------------------------------------------------------
@@ -880,6 +908,32 @@ def conductor_holder(project):
         return None
     finally:
         os.close(fd)
+
+
+def holds_heartbeat(project, pid):
+    """Whether the process `pid` is the conductor holding the heartbeat's lock, as the kernel has it.
+
+    `/proc/<pid>/fdinfo` lists the locks held on each file a process has open, with the pid that took them. A pid
+    read from a heartbeat proves nothing by itself: the conductor that wrote it may be gone and its number given to
+    another process, and a conductor that has just started holds the lock over its predecessor's heartbeat. False
+    whenever the kernel does not say.
+    """
+    try:
+        held = os.stat(ledger_for(project).research / HEARTBEAT)
+        descriptors = os.listdir("/proc/%d/fd" % pid)
+    except OSError:
+        return False
+    for number in descriptors:
+        try:
+            if not os.path.samestat(os.stat("/proc/%d/fd/%s" % (pid, number)), held):
+                continue
+            lines = Path("/proc/%d/fdinfo/%s" % (pid, number)).read_text(encoding="utf-8").splitlines()
+        except OSError:  # closed meanwhile
+            continue
+        for fields in (line.split() for line in lines if line.startswith("lock:")):
+            if {"FLOCK", "WRITE", str(pid)} <= set(fields):
+                return True
+    return False
 
 
 def ledger_for(project_or_ledger):

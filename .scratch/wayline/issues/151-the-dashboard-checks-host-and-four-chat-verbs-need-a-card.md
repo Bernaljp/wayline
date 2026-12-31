@@ -17,15 +17,15 @@
 
 **Blocked by:** None - can start immediately.
 
-**Status:** ready-for-agent
+**Status:** done
 
 **GitHub:** [#379](https://github.com/Bernaljp/wayline/issues/379) (mirror; the local file is the source)
 
 **Milestone:** after M8 (v1.1.x). **Spec:** Implementation Decisions 8 (the dashboard's exposure), 17 (talking with the project; the chat and its cards; the software decision); the audit of 2026-12-21, `.scratch/wayline/audit-2026-12.md`.
 
-- [ ] Over HTTP on the loopback bind, a GET of a view, a download, and a static file answers for `127.0.0.1:<port>` and `localhost:<port>` and is refused with 403 for any other `Host` and for none; on a wide bind the token decides, as now.
-- [ ] In the chat, `wayline ticket add`, `tools install`, `switch --autonomy`, and `evolve --apply` are refused as commands, with their flags in any order, and `tools needs`, `tools show`, `feedback`, `evolve`, and the other `switch` settings still run.
-- [ ] Each of the four comes back as a card, runs on Confirm through `ACTIONS`, and does nothing on Not now; a card whose arguments the verb refuses says why.
-- [ ] A test holds the chat's cards, the `chat_reply` schema, and the table's confirmed rows to each other.
-- [ ] The skill's reference files and the user guide agree with the table.
-- [ ] `python -m unittest` passes.
+- [x] Over HTTP on the loopback bind, a GET of a view, a download, and a static file answers for `127.0.0.1:<port>` and `localhost:<port>` and is refused with 403 for any other `Host` and for none; on a wide bind the token decides, as now.
+- [x] In the chat, `wayline ticket add`, `tools install`, `switch --autonomy`, and `evolve --apply` are refused as commands, with their flags in any order, and `tools needs`, `tools show`, `feedback`, `evolve`, and the other `switch` settings still run.
+- [x] Each of the four comes back as a card, runs on Confirm through `ACTIONS`, and does nothing on Not now; a card whose arguments the verb refuses says why.
+- [x] A test holds the chat's cards, the `chat_reply` schema, and the table's confirmed rows to each other.
+- [x] The skill's reference files and the user guide agree with the table.
+- [x] `python -m unittest` passes.

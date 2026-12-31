@@ -160,9 +160,9 @@ class EveryNamedCommandRunsTest(unittest.TestCase):
                         self.assertTrue(refused and "card" in refused,
                                         "`%s` is refused in the chat (%s) and is no card the owner confirms" % (command, why))
 
-    def test_a_drafted_ticket_pause_paper_front_and_setups_code_and_paper_order_answers_run_in_the_chat(self):
+    def test_pause_paper_front_and_setups_code_and_paper_order_answers_run_in_the_chat(self):
         """Setup's eighth answer (who orders the paper, for which venue) is a record; the paper order itself is a card."""
-        for command in ("wayline ticket add '{\"title\": \"Re-cut ticket 30 under src/\"}' --project .", "wayline pause --project .",
+        for command in ("wayline pause --project .",
                         "wayline switch --code-shape package --code-license MIT --project .",
                         "wayline switch --paper-decider yes --paper-venue arxiv --project .",
                         "wayline paper front '{\"authors\": []}' --project ."):
@@ -183,6 +183,18 @@ class EveryNamedCommandRunsTest(unittest.TestCase):
         self.assertEqual(chat.card_problems({"action": "take_over", "args": {"remote": "owner/name"}, "what": "w", "cost": "c"}), [])
         self.assertTrue(chat.card_problems({"action": "take_over", "args": {"remote": "../x"}, "what": "w", "cost": "c"}))
         self.assertTrue(chat.card_problems({"action": "take_over", "args": {}, "what": "w", "cost": "c"}))
+
+    def test_the_four_verbs_that_do_more_than_record_are_cards_in_the_chat_and_run_in_a_terminal(self):
+        for command in ("wayline ticket add '{\"title\": \"Re-cut ticket 30 under src/\"}' --project .", "wayline tools install octave --yes --project .",
+                        "wayline switch --autonomy autonomous --project .", "wayline evolve --apply 001-x --project ."):
+            with self.subTest(command=command):
+                self.assertFalse(admits(command, self.allowed, self.denied)[0])
+                self.assertIn("card", chat.refusal(shlex.split(command)[1:]))
+                self.assertTrue(admits(command, SETUP_RULES)[0], "a conversation in a terminal runs it on the owner's yes")
+        for command in ("wayline tools needs --project .", "wayline evolve --project .", "wayline switch --fallback ask --project ."):
+            with self.subTest(command=command):
+                self.assertEqual(admits(command, self.allowed, self.denied), (True, None))
+                self.assertIsNone(chat.refusal(shlex.split(command)[1:]))
 
     def test_making_the_code_repository_public_is_a_card_in_the_chat(self):
         command = "wayline switch --code-visibility public --project ."
@@ -208,8 +220,9 @@ class EachSetupAnswerHasItsCommandTest(unittest.TestCase):
         9: ("wayline paper front '{",),
         10: ("wayline reference",),
     }
-    # Recorded in the chat by a card the owner confirms: the stopping rule and a budget are confirmed after setup.
-    CARDS = ("wayline switch --stop-when", "wayline switch --budget")
+    # Recorded in the chat by a card the owner confirms: the stopping rule and a budget are confirmed after setup, and an
+    # install is always confirmed (ticket 151).
+    CARDS = ("wayline switch --stop-when", "wayline switch --budget", "wayline tools install")
 
     @classmethod
     def setUpClass(cls):
