@@ -25,7 +25,7 @@ import time
 from pathlib import Path
 from string import Template
 
-from wayline import HARNESS_ROOT, POLICY_PATH, RESEARCH_VERSION, TAG, git_command, replay, sections
+from wayline import HARNESS_ROOT, POLICY_PATH, RESEARCH_VERSION, TAG, containment, git_command, replay, sections
 from wayline.cli import parse_args
 from wayline.jsonschema import ValidationError, check, load_schema, validate
 from wayline.ledger import (
@@ -2190,6 +2190,9 @@ def init_command(args):
         print("  nothing to do; the project is already laid out")
     for note in report["notes"]:
         print("  note  %s" % note)
+    uncontained = containment.problem()
+    if uncontained:
+        print("  note  %s" % uncontained)
     if report["displaced"]:
         print("  active project moved from %s; wayline switch %s goes back" % (report["displaced"], report["displaced"]))
     try:

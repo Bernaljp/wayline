@@ -45,7 +45,7 @@ import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from wayline import HARNESS_ROOT, backends_off
+from wayline import HARNESS_ROOT, backends_off, containment
 from wayline.provenance import RUN_ID_RE, read_manifest, run_entry, sha256_of
 
 __all__ = [
@@ -369,7 +369,8 @@ def run_clean_room(context):
     argv.append(str(Path(generator)))
     timeout = (context.request.get("budget") or {}).get("render_seconds") or DEFAULT_RENDER_SECONDS
     try:
-        run = subprocess.run(argv, cwd=str(root), env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
+        with containment.throwaway(argv, root, context.project, writable=(root, cache), readable=(argv[0],)) as line:
+            run = subprocess.run(line, cwd=str(root), env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
     except subprocess.TimeoutExpired:
         return CleanRoom(None, "timed out after %d s" % timeout, root)
     except OSError as failure:

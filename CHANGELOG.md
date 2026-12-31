@@ -33,6 +33,18 @@ refuses a project made before it, which keeps its old tag or starts again on the
 project from the old one's materials), every verb that writes to it refuses with the same message, and the dashboard
 lists it read-only, marked with its tag.
 
+- Workers and jobs run contained (ticket 152; Implementation Decisions 3, 4, and 6). A role that may run `python3` could read
+  the owner's keys, their `gh` login, and `~/.claude`, and push with them, since the command guard reads a command and not a
+  program. Every launch, every job, and every other run of a worker's code (the acceptance the conductor reruns, a measure, a
+  plan's criteria, the clean rooms, a reference's recipe) now runs behind `bwrap`: the project, the harness, and
+  `~/.wayline/tools` are read-only, the worktree and `results/` are not, and the rest of the home is not there. A launch
+  inherits a named list of variables instead of the whole environment. **Before the next run:** `bash
+  templates/containment/setup.sh`, once, with your password, on Ubuntu; without it `wayline run` refuses to start. A contained
+  session signs in with the setup token of `~/.wayline/env` and is refused without one. Data outside the project, and
+  packages from `pip install --user`, are hidden until `~/.wayline/containment.json` lists them. A project whose environment
+  is `container` is refused. A session started before the upgrade cannot be resumed and starts again.
+  `WAYLINE_CONTAINMENT=none` runs as before, and says so.
+
 - A failed ticket says why, and tickets have addresses (ticket 150; Implementation Decisions 2, 8, 17). `GET
   /api/projects/<id>/tickets/<id>` carries `last_failure`: the attempt, the reason, what the escalation does next,
   and, for a failure that followed an acceptance check, the failed command with its exit code and the end of its

@@ -36,6 +36,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
+from wayline import containment
 from wayline.cli import parse_args
 from wayline.gates import TIMEOUT_EXIT_CODE, run_shell
 from wayline.jsonschema import ValidationError, load_schema, validate
@@ -127,10 +128,10 @@ def run_on_sample(command, metric, project, sample, timeout_s=None, label="wayli
         return ("missing", "missing: no sample artifact was given (--sample), so eval_command %s was not run on one "
                 "and nothing shows it can measure an artifact a ticket produces" % shown, None)
     runnable = command.replace(ARTIFACT, shlex.quote(str(sample)))
-    environment = dict(os.environ, WAYLINE_PROJECT=str(project.resolve()), WAYLINE_ARTIFACT=str(sample))
+    environment = dict(containment.environment(), WAYLINE_PROJECT=str(project.resolve()), WAYLINE_ARTIFACT=str(sample))
     if timeout_s is None:
         timeout_s = policy_for(project).get("acceptance_timeout_s", 600)
-    result = run_shell(runnable, project, timeout_s, env=environment, label=label)
+    result = run_shell(runnable, project, timeout_s, env=environment, label=label, project=project, readable=(sample,))
     tail = _last_lines(result["tail"])
     exit_code = result["exit_code"]
     on = " on the sample artifact %s" % sample

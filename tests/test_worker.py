@@ -33,7 +33,8 @@ STREAMS = HARNESS_ROOT / "tests" / "streams"
 SCHEMA = STREAMS / "schema.json"
 
 # A stand-in for the `claude` executable: it replays a stream and records what it received.
-# It is driven by FAKE_CLAUDE_* variables, which the launcher passes through untouched. It exits
+# It is driven by the FAKE_CLAUDE_* orders in the file beside it (`StandInMixin.order`), since a session gets no variable
+# the launcher does not name (ticket 152). It exits
 # 143 on SIGTERM after flushing, as the real one does.
 STAND_IN = textwrap.dedent("""\
     #!/usr/bin/env python3
@@ -46,9 +47,10 @@ STAND_IN = textwrap.dedent("""\
             os._exit(143)
 
     signal.signal(signal.SIGTERM, term)
-    stream = os.environ.get("FAKE_CLAUDE_STREAM")
+    orders = json.load(open(os.path.realpath(__file__) + ".orders"))
+    stream = orders.get("FAKE_CLAUDE_STREAM")
     lines = open(stream).read().splitlines() if stream else []
-    head = int(os.environ.get("FAKE_CLAUDE_HEAD", len(lines)))
+    head = int(orders.get("FAKE_CLAUDE_HEAD", len(lines)))
     for line in lines[:head]:
         sys.stdout.write(line + "\\n")
     sys.stdout.flush()
@@ -59,13 +61,13 @@ STAND_IN = textwrap.dedent("""\
         "env": {key: value for key, value in os.environ.items()
                 if key.startswith(("TICKET_", "WAYLINE_", "CLAUDE_CODE_", "PYTHONDONTWRITEBYTECODE"))},
     }
-    with open(os.environ["FAKE_CLAUDE_RECORD"], "w") as handle:
+    with open(orders["FAKE_CLAUDE_RECORD"], "w") as handle:
         json.dump(record, handle)
     sys.stderr.write("stand-in stderr line\\n")
-    time.sleep(float(os.environ.get("FAKE_CLAUDE_SLEEP", "0")))
+    time.sleep(float(orders.get("FAKE_CLAUDE_SLEEP", "0")))
     for line in lines[head:]:
         sys.stdout.write(line + "\\n")
-    sys.exit(int(os.environ.get("FAKE_CLAUDE_EXIT", "0")))
+    sys.exit(int(orders.get("FAKE_CLAUDE_EXIT", "0")))
 """)
 
 
@@ -514,14 +516,19 @@ class StandInMixin:
         self.cwd.mkdir()
         patched = mock.patch.dict(os.environ, {
             "WAYLINE_CLAUDE": str(self.stand_in),
-            "FAKE_CLAUDE_RECORD": str(self.record),
-            "FAKE_CLAUDE_STREAM": str(STREAMS / "note01-launch2-success.jsonl"),
             "CLAUDE_CODE_RETRY_WATCHDOG": "1",
         })
         patched.start()
         self.addCleanup(patched.stop)
-        for key in ["WAYLINE_LAUNCHER", "WAYLINE_FAKE_SCRIPT", "FAKE_CLAUDE_SLEEP", "FAKE_CLAUDE_EXIT", "FAKE_CLAUDE_HEAD"]:
+        for key in ["WAYLINE_LAUNCHER", "WAYLINE_FAKE_SCRIPT"]:
             os.environ.pop(key, None)
+        self.orders = {}
+        self.order(FAKE_CLAUDE_RECORD=str(self.record), FAKE_CLAUDE_STREAM=str(STREAMS / "note01-launch2-success.jsonl"))
+
+    def order(self, **orders):
+        """What the stand-in does from now on, beside what it was told before."""
+        self.orders.update(orders)
+        Path(str(self.stand_in) + ".orders").write_text(json.dumps(self.orders), encoding="utf-8")
 
     def request(self, **overrides):
         return make_request(self.run, **{"cwd": str(self.cwd), **overrides})
@@ -543,7 +550,7 @@ class ClaudeCliTest(StandInMixin, unittest.TestCase):
             request = self.request(env={**self.request().env, worker.NO_AUTO_MEMORY: "0"})
             worker.launch(request)
             self.assertEqual(self.recorded()["env"][worker.NO_AUTO_MEMORY], "1")
-            os.environ["FAKE_CLAUDE_STREAM"] = str(STREAMS / "note01-launch3-resume.jsonl")
+            self.order(FAKE_CLAUDE_STREAM=str(STREAMS / "note01-launch3-resume.jsonl"))
             worker.resume(request, "83508b6e-7d57-40cc-9243-83174fde6613", "again")
             self.assertEqual(self.recorded()["env"][worker.NO_AUTO_MEMORY], "1")
 
@@ -647,7 +654,7 @@ class ClaudeCliTest(StandInMixin, unittest.TestCase):
     def test_resume_passes_resume_and_writes_beside_the_launch(self):
         request = self.request()
         worker.launch(request)
-        os.environ["FAKE_CLAUDE_STREAM"] = str(STREAMS / "note01-launch3-resume.jsonl")
+        self.order(FAKE_CLAUDE_STREAM=str(STREAMS / "note01-launch3-resume.jsonl"))
         envelope = worker.resume(request, "83508b6e-7d57-40cc-9243-83174fde6613", "your result was rejected; retry")
         argv = self.recorded()["argv"]
         self.assertEqual(argv[:4], ["-p", "your result was rejected; retry", "--resume", "83508b6e-7d57-40cc-9243-83174fde6613"])
@@ -662,9 +669,9 @@ class ClaudeCliTest(StandInMixin, unittest.TestCase):
         self.assertTrue((self.run / "resume-2" / "stream.jsonl").exists())
 
     def test_a_timeout_sends_sigterm_and_keeps_the_session_id(self):
-        os.environ["FAKE_CLAUDE_STREAM"] = str(STREAMS / "synth-killed.jsonl")
-        os.environ["FAKE_CLAUDE_HEAD"] = "2"
-        os.environ["FAKE_CLAUDE_SLEEP"] = "30"
+        self.order(FAKE_CLAUDE_STREAM=str(STREAMS / "synth-killed.jsonl"))
+        self.order(FAKE_CLAUDE_HEAD="2")
+        self.order(FAKE_CLAUDE_SLEEP="30")
         envelope = worker.launch(self.request(max_minutes=0.01))
         self.assertEqual(envelope.exit_code, 143)
         self.assertTrue(envelope.is_error)
@@ -676,15 +683,15 @@ class ClaudeCliTest(StandInMixin, unittest.TestCase):
     def test_a_relaunch_into_a_used_directory_removes_the_stale_result(self):
         worker.launch(self.request())
         self.assertTrue((self.run / "result.json").exists())
-        os.environ["FAKE_CLAUDE_STREAM"] = str(STREAMS / "synth-killed.jsonl")
+        self.order(FAKE_CLAUDE_STREAM=str(STREAMS / "synth-killed.jsonl"))
         envelope = worker.launch(self.request(prompt="second attempt"))
         self.assertFalse(envelope.valid)
         self.assertFalse((self.run / "result.json").exists())
         self.assertEqual((self.run / "prompt.md").read_text(encoding="utf-8"), "second attempt\n")
 
     def test_a_failed_start_is_an_error_envelope_with_the_exit_code(self):
-        os.environ["FAKE_CLAUDE_STREAM"] = ""
-        os.environ["FAKE_CLAUDE_EXIT"] = "1"
+        self.order(FAKE_CLAUDE_STREAM="")
+        self.order(FAKE_CLAUDE_EXIT="1")
         envelope = worker.launch(self.request())
         self.assertEqual(envelope.exit_code, 1)
         self.assertTrue(envelope.is_error)
@@ -714,9 +721,9 @@ class ClaudeCliTest(StandInMixin, unittest.TestCase):
         self.assertFalse(self.run.exists())
 
     def test_a_failing_on_start_does_not_leave_the_worker_running(self):
-        os.environ["FAKE_CLAUDE_STREAM"] = str(STREAMS / "synth-killed.jsonl")
-        os.environ["FAKE_CLAUDE_HEAD"] = "2"
-        os.environ["FAKE_CLAUDE_SLEEP"] = "30"
+        self.order(FAKE_CLAUDE_STREAM=str(STREAMS / "synth-killed.jsonl"))
+        self.order(FAKE_CLAUDE_HEAD="2")
+        self.order(FAKE_CLAUDE_SLEEP="30")
         pids = []
 
         def explode(started):
@@ -1092,7 +1099,7 @@ class SmokeVerbTest(StandInMixin, unittest.TestCase):
 
     def test_smoke_prints_the_envelope_and_the_windows(self):
         smoke_dir = self.root / "smoke"
-        os.environ["FAKE_CLAUDE_STREAM"] = str(STREAMS / "synth-smoke.jsonl")
+        self.order(FAKE_CLAUDE_STREAM=str(STREAMS / "synth-smoke.jsonl"))
         done = run_cli("launch", "--smoke", "--dir", str(smoke_dir))
         self.assertEqual(done.returncode, 0, done.stderr)
         argv = self.recorded()["argv"]
@@ -1110,7 +1117,7 @@ class SmokeVerbTest(StandInMixin, unittest.TestCase):
             self.assertTrue((smoke_dir / name).exists(), name)
 
     def test_a_relative_dir_is_resolved_before_the_child_changes_directory(self):
-        os.environ["FAKE_CLAUDE_STREAM"] = str(STREAMS / "synth-smoke.jsonl")
+        self.order(FAKE_CLAUDE_STREAM=str(STREAMS / "synth-smoke.jsonl"))
         relative = os.path.relpath(self.root / "smoke", HARNESS_ROOT)
         done = run_cli("launch", "--smoke", "--dir", relative)
         self.assertEqual(done.returncode, 0, done.stderr)
@@ -1119,7 +1126,7 @@ class SmokeVerbTest(StandInMixin, unittest.TestCase):
         self.assertEqual(self.recorded()["cwd"], str(self.root / "smoke"))
 
     def test_smoke_reports_an_invalid_result_with_exit_1(self):
-        os.environ["FAKE_CLAUDE_STREAM"] = str(STREAMS / "note01-launch1-success-without-structured-output.jsonl")
+        self.order(FAKE_CLAUDE_STREAM=str(STREAMS / "note01-launch1-success-without-structured-output.jsonl"))
         done = run_cli("launch", "--smoke", "--dir", str(self.root / "smoke"))
         self.assertEqual(done.returncode, 1, done.stdout)
         self.assertIn("structured_output", done.stdout + done.stderr)
@@ -1242,7 +1249,8 @@ class SeamTest(unittest.TestCase):
         self.assertEqual(
             [field.name for field in dataclasses.fields(worker.LaunchRequest)],
             ["role", "model", "effort", "prompt", "agent_json", "allowed_tools", "disallowed_tools",
-             "settings_path", "add_dirs", "cwd", "env", "schema_path", "max_minutes"])
+             "settings_path", "add_dirs", "cwd", "env", "schema_path", "max_minutes",
+             "writable", "contained"])  # ticket 152
         self.assertEqual(worker.FakeLauncher.name, "fake")
 
 

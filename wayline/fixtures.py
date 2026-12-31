@@ -976,7 +976,7 @@ def _launch_subject(directory, record, rendered, attempt, minutes=SUBJECT_MAX_MI
         agent_json=agent_json, allowed_tools=list(launch.get("allowed_tools") or []),
         disallowed_tools=list(launch.get("disallowed_tools") or []), settings_path=settings_path,
         add_dirs=[_fill(entry, values) for entry in launch.get("add_dirs") or []], cwd=str(project_dir), env=env,
-        schema_path=schema_path, max_minutes=minutes)
+        schema_path=schema_path, max_minutes=minutes, writable=[str(project_dir)])
     return _stored(worker.launch(request))
 
 

@@ -1,0 +1,6 @@
+# wayline (ticket 152): what runs inside bwrap shares the machine's network namespace, so an abstract socket reaches it
+# whatever the mounts hide. The X server listens on one, and a program that can speak to it can type into the owner's
+# terminal. Read by /etc/apparmor.d/bwrap-userns-restrict as local/unpriv_bwrap.
+deny unix (connect, send, receive) peer=(addr="@/tmp/.X11-unix/*"),
+deny unix (connect, send, receive) peer=(addr="@/tmp/.ICE-unix/*"),
+deny unix (connect, send, receive) peer=(addr="@/tmp/dbus-*"),

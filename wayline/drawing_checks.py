@@ -37,7 +37,7 @@ import xml.etree.ElementTree as ElementTree
 from dataclasses import dataclass
 from pathlib import Path
 
-from wayline import figure_checks, numbers, plot_checks
+from wayline import containment, figure_checks, numbers, plot_checks
 from wayline.figure_checks import check_not_run, check_outcome
 
 __all__ = [
@@ -121,8 +121,10 @@ def rerun(project, source, folder, script, inputs, python, timeout=RERUN_SECONDS
            "SOURCE_DATE_EPOCH": "0", "PYTHONHASHSEED": "0", "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8", "CUDA_VISIBLE_DEVICES": "",
            "WAYLINE_PROJECT": str(root), "PYTHONDONTWRITEBYTECODE": "1"}
     try:
-        done = subprocess.run([str(python), "-I" if suffix == ".py" else "--vanilla", str(target)], cwd=str(root), env=env, capture_output=True, text=True,
-                              encoding="utf-8", errors="replace", timeout=timeout)
+        with containment.throwaway([str(python), "-I" if suffix == ".py" else "--vanilla", str(target)], root, project,
+                                   writable=(root, cache), readable=(python,)) as line:
+            done = subprocess.run(line, cwd=str(root), env=env, capture_output=True, text=True,
+                                  encoding="utf-8", errors="replace", timeout=timeout)
     except subprocess.TimeoutExpired:
         return Room(None, "the script did not finish in %d s" % timeout, root)
     except OSError as failure:

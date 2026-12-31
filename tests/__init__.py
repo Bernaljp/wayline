@@ -18,6 +18,9 @@ and nvidia-smi. The suite runs without the subscription, the network, or a GPU (
 test that would have reached one fails instead. The tests of the real launcher pass their own
 environment without it, with a fake executable standing in for `claude`.
 
+`WAYLINE_CONTAINMENT=none` runs what a test launches as it is, not through `bwrap` (ticket 152), which a CI machine need not
+have. The tests of containment lift it, and the ones that need a working `bwrap` skip where there is none.
+
 `CLAUDE_CONFIG_DIR` names an empty directory, so the launcher reads none of the owner's user settings and a
 session's `settings.json` turns off no plugin of the owner's (ticket 130). The tests of that pass their own
 config home (`tests.launch_line.owner_with_a_plugin`).
@@ -42,6 +45,7 @@ os.environ["WAYLINE_UNITS"] = "none"
 os.environ["WAYLINE_UNPINNED"] = "1"
 os.environ["WAYLINE_NOTIFY"] = "none"
 os.environ["WAYLINE_BACKENDS"] = "none"
+os.environ["WAYLINE_CONTAINMENT"] = "none"
 os.environ["CLAUDE_CONFIG_DIR"] = tempfile.mkdtemp(prefix="wayline-tests-claude-home-")  # left empty; see above
 atexit.register(shutil.rmtree, os.environ["CLAUDE_CONFIG_DIR"], True)  # a forked child leaves by os._exit, past this
 

@@ -574,7 +574,7 @@ def _launch(project, book, record, seen, run, say):
             try:
                 original = book.read_json("jobs/%s.json" % job)
                 spec, outputs = _rerun_spec(project, worktree, original, number)
-                handle = runner.launch(spec)
+                handle = runner.launch(spec, project=project)
             except (OSError, ValueError, resources.JobError) as failure:
                 problem = "job %s could not be launched again: %s" % (job, _one_line(failure))
                 break

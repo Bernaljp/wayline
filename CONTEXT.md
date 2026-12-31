@@ -347,3 +347,11 @@ _Avoid_: dependency, software
 **Environment**:
 Where a project's tools and packages live and its jobs run: the shared tools on the machine, one conda prefix, a venv, or a container. The owner may move a project between them at any time, and code rebuilds the same versions there from the locks.
 _Avoid_: container (one kind of environment), setup (the start of a run)
+
+**Contained**:
+How a worker, a job, and every other run of a worker's code runs: it sees the project and its tools and nothing else of the owner's account, and writes only what its ticket needs. The dashboard's conversation is not contained; what it starts is.
+_Avoid_: sandboxed, isolated, in a container (one kind of environment)
+
+**Room**:
+The private home and temporary directory one contained session, job, or check has, kept while the session may be resumed.
+_Avoid_: container, sandbox, clean room (the fresh directory a figure is rerun in)

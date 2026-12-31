@@ -258,6 +258,7 @@ On 2026-10-18 every ticket before 71 is closed and v1.0.1 is tagged; this schedu
 | 149 The header says what the run is doing | #377 | 2 | 2 | sonnet | medium | A header over state the server already has, and one toggle for two buttons. |
 | 150 A failed ticket says why, and tickets have addresses | #378 | 3 | 2 | sonnet | medium | One field added to a view, and two routes in the pattern of the reading view's. |
 | 151 The dashboard checks Host, and four chat verbs need a card | #379 | 1 | 3 | opus | high | A Host check on every GET and four verbs moved from the chat to its cards; a security boundary. |
+| 152 Workers and jobs run contained | #382 | 1 | 3 | opus | high | One module that every launch, job, and acceptance run goes through; a security boundary, with a root step of the owner's and live checks. |
 
 ## Working the window
 

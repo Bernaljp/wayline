@@ -383,14 +383,14 @@ class LauncherCliTest(StandInMixin, unittest.TestCase):
     def test_usage_runs_the_local_command_and_returns_its_text(self):
         reply = self.root / "usage.jsonl"
         reply.write_text(json.dumps({"type": "result", "subtype": "success", "num_turns": 0, "result": USAGE_TEXT}) + "\n", encoding="utf-8")
-        os.environ["FAKE_CLAUDE_STREAM"] = str(reply)
+        self.order(FAKE_CLAUDE_STREAM=str(reply))
         self.assertEqual(worker.usage(), USAGE_TEXT)
         argv = self.recorded()["argv"]
         self.assertEqual(argv[:5], ["-p", "/usage", "--output-format", "json", "--no-session-persistence"])
         assert_no_mcp(self, argv)  # ticket 130: the usage reading starts none of the owner's MCP servers either
 
     def test_usage_that_prints_no_json_is_a_launch_error(self):
-        os.environ["FAKE_CLAUDE_STREAM"] = str(STREAMS / "README.md")
+        self.order(FAKE_CLAUDE_STREAM=str(STREAMS / "README.md"))
         with self.assertRaises(worker.LaunchError):
             worker.usage()
 

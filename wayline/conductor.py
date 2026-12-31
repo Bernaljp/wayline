@@ -197,7 +197,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, NamedTuple, Optional
 
-from wayline import HARNESS_ROOT, code_repository, concerns, decider, decisions, drawings, gates, git_command, methods, notify, numbers, objective_changes, objectives, pacing, proposals, references, replay, reproduce, resources, schedule, sections, software, stopping, survey, tick, tickets, verification, worker
+from wayline import HARNESS_ROOT, code_repository, concerns, containment, decider, decisions, drawings, gates, git_command, methods, notify, numbers, objective_changes, objectives, pacing, proposals, references, replay, reproduce, resources, schedule, sections, software, stopping, survey, tick, tickets, verification, worker
 from wayline import goal as goals
 from wayline.tools import run_tool
 from wayline.ledger import (
@@ -488,12 +488,30 @@ def refuse_to_start(project, harness_root=None):
     pinned = evolve.pin_problem(project, harness_root)
     if pinned:
         problems.append(pinned)
+    problems += containment_problems(project)
     # The rung ladder (decision 16): a policy the schema or the ladder refuses, an old-shape `difficulty` override first.
     try:
         check_policy(policy_for(project, harness_root), name="the policy of %s (policy.json under harness.json)" % project)
     except ValidationError as failure:
         problems.append(str(failure))
     return problems
+
+
+def containment_problems(project):
+    """Why this run's workers and jobs could not run contained (ticket 152); () when they can, or the owner turned it off."""
+    from wayline import environment  # only this question needs it
+    if not containment.active():
+        return []
+    problems = [containment.problem(), worker.token_problem()]
+    try:
+        containment.owner_reads()
+    except containment.ContainmentError as failure:
+        problems.append(str(failure))
+    if environment.setting(project) == environment.CONTAINER:
+        problems.append("the project's environment is a container, and Singularity cannot start inside containment: move the "
+                        "project with wayline switch --environment shared (or conda, or venv), or set %s=none"
+                        % containment.CONTAINMENT_ENV)
+    return [problem for problem in problems if problem]
 
 
 # --- the difficulty tier --------------------------------------------------------------------
@@ -2851,6 +2869,7 @@ class Conductor:
                                    cwd=attempt.worktree),
             schema_path=self.harness_root / "schemas" / ((attempt.role.output_schema or "result") + ".json"),
             max_minutes=attempt.tier.max_minutes,
+            writable=[str(attempt.worktree)],
         )
         if attempt.fallback_from:
             # The role's own agent is on the tier's model, Opus already; this moves any other agent the launch defines on Fable.
@@ -5220,7 +5239,7 @@ class Conductor:
             self._place_staged(attempt)
         commands = tickets.machine_acceptance(attempt.ticket)
         # The import path the worker's session had, resolved in `cwd`, so a check that passed for the worker passes here (ticket 133).
-        results = gates.run_machine_acceptance(commands, cwd, self._timeout(), import_path=self._import_path(attempt))
+        results = gates.run_machine_acceptance(commands, cwd, self._timeout(), import_path=self._import_path(attempt), project=self.project)
         if where == "worktree":
             results = (list(results) + self._sections_check(attempt) + self._lint_check(attempt) + self._numbers_check(attempt)
                        + self._references_check(attempt) + self._methods_check(attempt) + self._verification_check(attempt)
@@ -5679,6 +5698,7 @@ class Conductor:
                 add_dirs=[str(self.harness_root), str(self.project)], cwd=attempt.worktree, env=env,
                 schema_path=self.harness_root / "schemas" / ((role.output_schema or "result") + ".json"),
                 max_minutes=tier.max_minutes,
+                writable=[str(attempt.worktree)],
             )
             self.say("  ticket %d: rebasing onto main conflicts in %s; launching the integrator (%s %s)"
                      % (attempt.id, ", ".join(conflict.paths), tier.model, tier.effort))
@@ -7952,6 +7972,9 @@ def run_command(args):
     announce_dashboard(project)
     conductor = Conductor(project)
     print("run      %s (%s, radius %s)" % (project, harness.get("autonomy"), harness.get("radius")))
+    if containment.off():
+        print(containment.OFF_LINE)
+    containment.sweep()
     if simulated is not None and simulated.step_down:
         conductor.simulate_step_down(simulated.seconds, simulated.model)
         print("simulate a reading past cheap_at for %g second(s) on %s; every launch runs one rung down"

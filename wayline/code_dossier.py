@@ -26,7 +26,7 @@ import tempfile
 import tomllib
 from pathlib import Path
 
-from wayline import git_command
+from wayline import containment, git_command
 from wayline.cli import parse_args
 from wayline.jsonschema import ValidationError, check, load_schema
 from wayline.ledger import ledger_for, now_ts
@@ -458,6 +458,12 @@ def _pick_check(dest, tests, scripts):
     return candidates[0][1], candidates[0][2]
 
 
+def _contained_run(argv, work, dest, cwd=None):
+    """One step of the recipe, which runs the authors' code: contained (ticket 152), with the venv's folder and the clone to write."""
+    with containment.throwaway(argv, cwd or work, writable=(work, dest)) as line:
+        return subprocess.run(line, capture_output=True, text=True, cwd=str(cwd) if cwd else None, env=containment.environment())
+
+
 def run_recipe(url, sha, dest, tests, scripts):
     """Install `<url>@<sha>` into a fresh venv and run the smallest test or example found.
 
@@ -474,17 +480,17 @@ def run_recipe(url, sha, dest, tests, scripts):
     work = Path(tempfile.mkdtemp(prefix="wayline-code-recipe-"))
     try:
         venv_dir = work / "venv"
-        created = subprocess.run(
+        created = _contained_run(
             [sys.executable, "-m", "venv", "--system-site-packages", "--without-pip", str(venv_dir)],
-            capture_output=True, text=True,
+            work, dest,
         )
         log.append(_transcript("python -m venv --system-site-packages --without-pip %s" % venv_dir, created))
         if created.returncode != 0:
             return _recipe_record(install_command, created.returncode, checked_path, None, None, log), False
         venv_python = venv_dir / "bin" / "python3"
-        install = subprocess.run(
+        install = _contained_run(
             [sys.executable, "-m", "pip", "--python", str(venv_python), "install", "--no-build-isolation", "git+%s@%s" % (url, sha)],
-            capture_output=True, text=True,
+            work, dest,
         )
         log.append(_transcript(install_command, install))
         if install.returncode != 0 or checked_path is None:
@@ -512,26 +518,26 @@ def _run_check(venv_python, dest, checked_path, kind, work):
     if kind == "test" and _needs_pytest(dest / checked_path, dest):
         command = "python -m pytest -q -p no:cacheprovider %s" % checked_path
         setup = []
-        present = subprocess.run([str(venv_python), "-c", "import pytest"], capture_output=True, text=True)
+        present = _contained_run([str(venv_python), "-c", "import pytest"], work, dest)
         if present.returncode != 0:
-            installed = subprocess.run(
-                [sys.executable, "-m", "pip", "--python", str(venv_python), "install", "pytest"], capture_output=True, text=True,
+            installed = _contained_run(
+                [sys.executable, "-m", "pip", "--python", str(venv_python), "install", "pytest"], work, dest,
             )
             setup.append(_transcript(PYTEST_INSTALL, installed))
             if installed.returncode != 0:
                 skipped = subprocess.CompletedProcess(command, installed.returncode, "", "not run: pytest could not be installed\n")
                 return {"command": command, "result": skipped, "setup": setup}
-        result = subprocess.run([str(venv_python), "-m", "pytest", "-q", "-p", "no:cacheprovider", str(dest / checked_path)],
-                                capture_output=True, text=True, cwd=str(dest))
+        result = _contained_run([str(venv_python), "-m", "pytest", "-q", "-p", "no:cacheprovider", str(dest / checked_path)],
+                                work, dest, cwd=dest)
         return {"command": command, "result": result, "setup": setup}
     if kind == "test":
         runner = work / "_wayline_check_runner.py"
         runner.write_text(_MICRO_RUNNER, encoding="utf-8")
         command = "python %s" % checked_path
-        result = subprocess.run([str(venv_python), str(runner), str(dest / checked_path)], capture_output=True, text=True, cwd=str(dest))
+        result = _contained_run([str(venv_python), str(runner), str(dest / checked_path)], work, dest, cwd=dest)
     else:
         command = "python %s" % checked_path
-        result = subprocess.run([str(venv_python), str(dest / checked_path)], capture_output=True, text=True, cwd=str(dest))
+        result = _contained_run([str(venv_python), str(dest / checked_path)], work, dest, cwd=dest)
     return {"command": command, "result": result}
 
 

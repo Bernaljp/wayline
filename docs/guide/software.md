@@ -39,7 +39,8 @@ packages), `conda` (one prefix at `<project>/.wayline/env`), `venv` (one venv at
 only), or `container` (one Singularity image at `<project>/.wayline/env.sif`, built without root). Say "move this
 project into a container". Code builds the new environment from the locks, runs each tool's version check inside it,
 and only when every check passes writes the setting; a failure leaves everything as it was and prints the failing step.
-Jobs already running finish where they started. The dashboard's Run view shows a move in progress. The decider never
+Jobs already running finish where they started. A project in a `container` cannot run contained
+([Getting started](getting-started.md)), so its runs refuse to start until you move it or turn containment off. The dashboard's Run view shows a move in progress. The decider never
 moves a project, at any autonomy.
 
 ## Verbs the session runs
