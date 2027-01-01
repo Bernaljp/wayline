@@ -422,7 +422,7 @@ class Contained(ASession):
         runner = resources.JobRunner(None, backend=resources.SYSTEMD_RUN)
         handle = runner.launch(spec, project=self.project)
         self.addCleanup(runner.cleanup, handle)
-        self.assertTrue(self.until(lambda: "up" in Path(spec.log).read_text()))
+        self.assertTrue(self.until(lambda: Path(spec.log).is_file() and "up" in Path(spec.log).read_text()))
         self.assertTrue(runner.kill(handle))
         self.assertEqual(Path(spec.log).read_text().split(), ["up", "saving", "saved"])
 
