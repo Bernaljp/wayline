@@ -45,7 +45,7 @@ from pathlib import Path
 from typing import Optional
 from urllib.parse import unquote, urlsplit
 
-from wayline import fetch, git_command
+from wayline import HARNESS_ROOT, containment, fetch, git_command
 from wayline.cli import parse_args
 from wayline.code_dossier import python_inventory
 from wayline.jsonschema import ValidationError
@@ -888,6 +888,16 @@ def _root_of(explicit, project):
     return here.resolve() if is_project(here) else project
 
 
+def _in_a_room(args, root, project):
+    line = [str(HARNESS_ROOT / "bin" / "wayline"), "docs", *args]
+    writable = [root, Path(project) / "research", Path(project) / "results"]
+    try:
+        with containment.throwaway(line, root, project, writable) as contained:
+            return subprocess.run(contained, cwd=str(root), env=containment.environment(), check=False).returncode
+    except OSError as failure:
+        raise DocsError("it runs the project's own code, and that cannot be contained: %s" % failure) from None
+
+
 def docs_command(args):
     parser = argparse.ArgumentParser(prog="wayline docs", description="the documentation site (Implementation Decisions 13)")
     sub = parser.add_subparsers(dest="action", required=True)
@@ -913,6 +923,9 @@ def docs_command(args):
             written = init(root, theme=options.theme, package=options.package)
             print("\n".join("wrote %s" % path for path in written) if written else "nothing to write: the skeleton is in place")
             return 0
+        if containment.active():
+            # The environment, the site's sources, and the examples are a worker's to write: the verb runs itself in a room.
+            return _in_a_room(args, root, project)
         if options.action == "env":
             for command in env(root, project):
                 print("ran %s" % " ".join(command))

@@ -187,7 +187,10 @@ def evaluate(measure, artifacts, project, timeout_s):
     split = measure.get("held_out_split")
     values = []
     for artifact in artifacts:
-        artifact = Path(artifact).resolve()
+        try:
+            artifact = containment.plain(artifact, project)  # a link could show the measure what its worker could not see
+        except containment.ContainmentError as failure:
+            raise GoalError("the artifact cannot be measured: %s" % failure, NO_ARTIFACT) from None
         runnable = command.replace(ARTIFACT, shlex.quote(str(artifact))).replace(SPLIT, shlex.quote(split or ""))
         environment = dict(containment.environment(), WAYLINE_PROJECT=str(Path(project).resolve()),
                            **{ARTIFACT_ENV: str(artifact), SPLIT_ENV: split or ""})

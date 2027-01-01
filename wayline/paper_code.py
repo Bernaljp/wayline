@@ -261,7 +261,7 @@ def environment_files(project, environment_file=ENVIRONMENT_FILE):
     code = project / CODE
     locks = {language: _read(code / name) for language, name in software.LOCKS.items()}
     tools = _tool_versions(code)
-    python = locks[software.PYTHON] is not None or (project / ".venv").exists()
+    python = locks[software.PYTHON] is not None or (project / ".venv" / "bin" / "python").exists()
     conda = []
     if python:
         conda += ["python=%s" % environment.python_version(project), "pip"]

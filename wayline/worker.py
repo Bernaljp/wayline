@@ -1836,6 +1836,11 @@ class ClaudeCli:
         if on_stdin:
             del spelled[2]
             argv = argv[:2] + argv[3:]
+        if request.contained and containment.active():
+            try:
+                containment.plain(run_dir, request.env.get("WAYLINE_PROJECT") or None)
+            except containment.ContainmentError as failure:
+                raise LaunchError("the session directory: %s" % failure) from None
         _write_session(run_dir, request, message if session_id is not None else request.prompt, executable, spelled, session_id,
                        stdin=str(prompt_path) if on_stdin else "/dev/null")
         child_env = _session_environment(request)
@@ -1846,7 +1851,7 @@ class ClaudeCli:
         stderr_path = run_dir / "stderr.txt"
         errors = []
         injected = _simulated_event(request) if session_id is None else None
-        with open(stream_path, "wb") as stream, open(stderr_path, "wb") as stderr, \
+        with _opened(stream_path) as stream, _opened(stderr_path) as stderr, \
                 open(prompt_path if on_stdin else os.devnull, "rb") as stdin:
             if injected is not None:  # ahead of everything the session writes, which follows it in the file
                 stream.write((json.dumps(_rate_limit_message(injected)) + "\n").encode("utf-8"))
@@ -1887,6 +1892,13 @@ class ClaudeCli:
 
 # What the owner's conversation in the dashboard needs beside the list, since its verbs act for the owner (ticket 152).
 CHAT_PASSED = ("DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR", "SSH_AUTH_SOCK", "DISPLAY")
+
+
+def _opened(path):
+    """One of a session's own files, opened for writing and never through a link an earlier session of its directory left."""
+    if path.is_symlink():
+        path.unlink()
+    return open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o644), "wb")
 
 
 def _session_environment(request):

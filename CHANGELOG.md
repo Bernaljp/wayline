@@ -42,7 +42,8 @@ lists it read-only, marked with its tag.
   templates/containment/setup.sh`, once, with your password, on Ubuntu; without it `wayline run` refuses to start. A contained
   session signs in with the setup token of `~/.wayline/env` and is refused without one. Data outside the project, and
   packages from `pip install --user`, are hidden until `~/.wayline/containment.json` lists them. A project whose environment
-  is `container` is refused. A session started before the upgrade cannot be resumed and starts again.
+  is `container` is refused, and so is one whose git has a relative `core.hooksPath`. A job's log is under `results/logs/`, and
+  an Octave package is installed by the conversation, not by a worker. A session started before the upgrade cannot be resumed and starts again.
   `WAYLINE_CONTAINMENT=none` runs as before, and says so.
 
 - A failed ticket says why, and tickets have addresses (ticket 150; Implementation Decisions 2, 8, 17). `GET

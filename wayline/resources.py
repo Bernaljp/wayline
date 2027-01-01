@@ -1269,13 +1269,34 @@ def handle_for(record):
 # --- containment (ticket 152) -------------------------------------------------------------------------
 
 
-# What a job's declared outputs never open for writing: the ledger, the repository, the checkouts, and what a session reads.
-KEPT_READ_ONLY = ("research", ".git", ".worktrees", ".clones", ".claude", ".wayline", ".venv", "owner")
+# What a job's declared outputs never open for writing, beside every dot directory and every directory git tracks a file of.
+KEPT_READ_ONLY = ("research", "owner")
 
 
 def _room_key(job):
     """The room of a job, by its spec or its handle: a job file's id alone is one project's."""
     return "job %s %s" % (job.id, job.log)
+
+
+def _output_folder(project, output):
+    """The directory of a declared output, when a job may write it: inside the project, behind no link, and holding no source.
+
+    The job file is a worker's, so an output under `src/` or in a clone's `.git/` opens nothing: the job's write then fails,
+    and its log says so.
+    """
+    folder = Path(os.path.abspath(output)).parent
+    parts = folder.relative_to(project).parts if project in folder.parents else ()
+    if not parts or parts[0] in KEPT_READ_ONLY or any(part.startswith(".") for part in parts):
+        return None
+    if any((project.joinpath(*parts[:depth]) / ".git").exists() for depth in range(1, len(parts) + 1)):
+        return None
+    if parts[0] != "results":
+        from wayline import git_command
+        tracked = git_command.run(project, "ls-files", "--", folder, fail=lambda done: JobError(
+            "the outputs could not be looked up in git: %s" % git_command.said(done)))
+        if tracked.stdout.strip():
+            return None
+    return folder
 
 
 def contained_spec(spec, gpu_indices, project):
@@ -1294,14 +1315,14 @@ def contained_spec(spec, gpu_indices, project):
         if cwd != project and project not in cwd.parents:
             raise JobError("job %s: its cwd %s lies outside the project, and a contained job sees only the project" % (spec.id, cwd))
         writable = [project / "results"]
+        logs, log = containment.plain(project / LOGS_DIR, project), Path(os.path.abspath(spec.log))
+        if os.path.realpath(log.parent) != str(logs) or log.is_symlink():
+            raise JobError("job %s: its log %s is not in %s, the one directory a log is opened in: no job can change it"
+                           % (spec.id, spec.log, project / LOGS_DIR))
         if project / ".worktrees" in cwd.parents:
             writable.append(cwd)
-        for output in spec.expected_outputs:
-            folder = Path(os.path.realpath(cwd / output)).parent
-            inside = folder.relative_to(project).parts if project in folder.parents else ()
-            if inside and inside[0] not in KEPT_READ_ONLY:
-                writable.append(folder)
-    env = _child_env(spec, gpu_indices)
+        writable += [folder for folder in (_output_folder(project, cwd / output) for output in spec.expected_outputs) if folder]
+    env = containment.private_stores(_child_env(spec, gpu_indices), project)
     try:
         # A stop signals the whole unit. `bwrap` sits it out: if it died first, systemd would signal the job a second time,
         # in the middle of what the job saves on the first.
@@ -1310,7 +1331,7 @@ def contained_spec(spec, gpu_indices, project):
             containment.Room(_room_key(spec), cwd, project, tuple(writable), (cwd,)), env=env)
     except OSError as failure:
         raise JobError("job %s cannot be contained: %s" % (spec.id, failure)) from None
-    return replace(spec, command=tuple(command))
+    return replace(spec, command=tuple(command), env={})  # the variables are on the line: outside it they would be `bwrap`'s own
 
 
 # --- the runner ---------------------------------------------------------------------------------------
@@ -1336,11 +1357,12 @@ class JobRunner:
 
     # --- the four calls ---
 
-    def launch(self, spec, gpu_indices=None, overrides=None, project=None):
+    def launch(self, spec, gpu_indices=None, overrides=None, project=None, contained=True):
         """Start one job, record it, and hand back the handle its poll needs.
 
         The backend is given the command contained (ticket 152); the job file keeps the one that was declared. `project` is the
-        project a runner without one launches for.
+        project a runner without one launches for. `contained` False is for a command the harness itself wrote, never one read
+        from a job file (the install of a `software` decision, which writes the tools).
 
         `overrides` is the footprint step the launch runs under (decision 6), which the new attempt
         records. The argv and environment to launch are the caller's: the job file keeps the command
@@ -1348,7 +1370,7 @@ class JobRunner:
         """
         spec.check()
         indices = resolve_gpu_indices(spec.gpu_uuids) if gpu_indices is None else tuple(gpu_indices)
-        handle = self.backend.launch(contained_spec(spec, indices, project or self.project), indices)
+        handle = self.backend.launch(contained_spec(spec, indices, project or self.project) if contained else spec, indices)
         self._record_launch(spec, handle, indices, overrides)
         return handle
 

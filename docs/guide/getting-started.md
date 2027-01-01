@@ -43,7 +43,9 @@ ask a model for answers; `wayline init` offers to write it, and a launch without
 - Data outside the project is hidden too. List what workers and jobs may read, and never write, in
   `~/.wayline/containment.json`: `{"read": ["~/data", "~/.local/lib"]}`. The second lets them import what you installed
   with `pip install --user`. A path that holds or lies in a credential directory (`~/.ssh`, `~/.config`, `~/.claude`) is refused.
-- The network stays open: a worker can send away what it can read.
+- The network stays open: a worker can send away what it can read, and it can read the dashboard's views, though not act there.
+- A job's log is kept under `results/logs/`, and a file the work needs is copied into the project, never linked: a ticket
+  whose worktree holds a link to a place workers cannot see fails its acceptance and says which.
 - `WAYLINE_CONTAINMENT=none` runs without it, and the run says so. For the tick's runs, put it in `~/.wayline/env`.
 
 Project tools, packages, and licensed software are on [Software and environments](software.md).

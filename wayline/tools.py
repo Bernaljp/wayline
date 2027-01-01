@@ -43,12 +43,12 @@ import tempfile
 from collections import namedtuple
 from pathlib import Path
 
-from wayline import backends_off, real_backend
+from wayline import backends_off, containment, real_backend
 from wayline.cli import parse_args
 from wayline.ledger import now_ts
 
 __all__ = [
-    "ToolsError", "ToolOutput", "run_tool", "failure_line", "read_json_file", "TOOLS", "TOOLS_JSON", "VENV",
+    "ToolsError", "ToolOutput", "run_tool", "contained_tool", "failure_line", "read_json_file", "TOOLS", "TOOLS_JSON", "VENV",
     "tools_home", "Tools", "PACKAGES", "EXTRAS", "GROBID_IMAGE", "TORCH_INDEX", "driver_cuda", "torch_index",
     "install_steps", "install", "tools_command",
     "SCHEMA_VERSION", "PLOTTING_PACKAGES", "install_plotting_package", "HARNESS", "OWNER", "SYSTEM", "MICROMAMBA_VERSION", "UV_VERSION", "PANDOC_VERSION", "MODEL",
@@ -91,15 +91,20 @@ ToolOutput = namedtuple("ToolOutput", "returncode stdout stderr")
 """What one tool left: the exit code and its two streams as bytes. 127 is "not found"."""
 
 
-def run_tool(argv, cwd=None, timeout=TOOL_TIMEOUT_S, env=None):
+def run_tool(argv, cwd=None, timeout=TOOL_TIMEOUT_S, env=None, base=None):
     """The one place the harness starts a tool; tests replace it with a recorded runner.
 
-    `env` holds the variables a tool's record requires, laid over this process's environment.
+    `env` holds the variables a tool's record requires, laid over this process's environment, or over `base`. In a room the
+    stores they name are the room's own (`containment.private_stores`).
     """
+    if containment.inside():
+        env = containment.private_stores(env)
+    if base is not None:
+        env = dict(base, **env or {})
     try:
         done = subprocess.run([str(part) for part in argv], cwd=str(cwd) if cwd else None,
                               capture_output=True, timeout=timeout, check=False,
-                              env=dict(os.environ, **env) if env else None)
+                              env=(env if base is not None else dict(os.environ, **env)) if env else None)
     except FileNotFoundError as failure:
         return ToolOutput(127, b"", str(failure).encode("utf-8"))
     except subprocess.TimeoutExpired:
@@ -107,6 +112,19 @@ def run_tool(argv, cwd=None, timeout=TOOL_TIMEOUT_S, env=None):
     except (OSError, subprocess.SubprocessError) as failure:
         return ToolOutput(126, b"", str(failure).encode("utf-8"))
     return ToolOutput(done.returncode, done.stdout, done.stderr)
+
+
+def contained_tool(project, writable=()):
+    """`run_tool` for a command that runs or reads what a worker wrote, its interpreter included: in a room (ticket 152)."""
+    def run(argv, cwd=None, timeout=TOOL_TIMEOUT_S, env=None):
+        program = Path(str(argv[0]))
+        try:
+            with containment.throwaway(argv, cwd or project, project, writable, (program,) if program.is_absolute() else ()) as line:
+                return run_tool(line, cwd=cwd, timeout=timeout, base=containment.environment(),
+                                env=containment.private_stores(env, project) if containment.active() else env)
+        except containment.ContainmentError as failure:
+            return ToolOutput(126, b"", str(failure).encode("utf-8"))
+    return run
 
 
 def failure_line(output):

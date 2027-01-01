@@ -121,7 +121,10 @@ def run_on_sample(command, metric, project, sample, timeout_s=None, label="wayli
     project = Path(project)
     shown = "`%s`" % command
     if sample is not None:
-        sample = Path(sample).expanduser().resolve()
+        try:
+            sample = containment.plain(Path(sample).expanduser(), project)
+        except containment.ContainmentError as failure:
+            return "missing", "missing: %s" % failure, None
         if not sample.exists():
             return "missing", "missing: the sample artifact %s does not exist" % sample, None
     if sample is None:

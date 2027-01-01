@@ -225,6 +225,8 @@ RESEARCH = "research"
 WORKTREES = ".worktrees"
 BRANCH = "ticket/%s"
 LEDGER_COMMIT = "ledger: wave %d"
+# The acceptance result of a worktree that holds what the conductor must not follow (ticket 152).
+PLANTED_CHECK = "what the worktree links to (ticket 152)"
 # The acceptance result the declared-sections check of decision 17 adds in the worktree (ticket 86).
 SECTIONS_CHECK = "wayline: the declared sections got their passages"
 VERIFICATION_CHECK = "wayline: the verification names its route"  # ticket 97: a verification ticket's verdict, at its acceptance
@@ -511,6 +513,14 @@ def containment_problems(project):
         problems.append("the project's environment is a container, and Singularity cannot start inside containment: move the "
                         "project with wayline switch --environment shared (or conda, or venv), or set %s=none"
                         % containment.CONTAINMENT_ENV)
+    # A worker writes the worktree these would be read from, by the git the conductor runs there.
+    hooks = _git_command(project, "config", "--get", "core.hooksPath", ok=None).stdout.strip()
+    if hooks and not os.path.isabs(os.path.expanduser(hooks)):
+        problems.append("git's core.hooksPath is %r, relative to each worktree, so a worker could write a hook the conductor's git "
+                        "runs: git -C %s config core.hooksPath \"$PWD/%s\"" % (hooks, project, hooks))
+    if _git_command(project, "config", "--type=bool", "--get", "extensions.worktreeConfig", ok=None).stdout.strip() == "true":
+        problems.append("git's extensions.worktreeConfig is on, so git reads a configuration in the worktree's own directory, which a "
+                        "worker writes: git -C %s config --unset extensions.worktreeConfig" % project)
     return [problem for problem in problems if problem]
 
 
@@ -5235,12 +5245,17 @@ class Conductor:
     def _accept(self, attempt, where, cwd):
         """Run the ticket's machine acceptance in `cwd` and journal it under the label `where`."""
         self._moves()  # each command has `policy.acceptance_timeout_s`, and a wave may carry several tickets
-        if where == "worktree" and Path(cwd) == Path(attempt.worktree):
+        if where == "worktree" and Path(cwd) == Path(attempt.worktree) and self._planted(attempt) is None:
             self._place_staged(attempt)
-        commands = tickets.machine_acceptance(attempt.ticket)
+        planted = self._planted(attempt) if where != "main" else None
+        commands = tickets.machine_acceptance(attempt.ticket) if planted is None else []
         # The import path the worker's session had, resolved in `cwd`, so a check that passed for the worker passes here (ticket 133).
         results = gates.run_machine_acceptance(commands, cwd, self._timeout(), import_path=self._import_path(attempt), project=self.project)
-        if where == "worktree":
+        if where != "main" and planted is None:
+            planted = self._planted(attempt)  # the acceptance runs the worker's code too
+        if planted is not None:
+            results = list(results) + [planted]
+        elif where == "worktree":
             results = (list(results) + self._sections_check(attempt) + self._lint_check(attempt) + self._numbers_check(attempt)
                        + self._references_check(attempt) + self._methods_check(attempt) + self._verification_check(attempt)
                        + self._drawing_check(attempt) + self._scope_down_check(attempt))
@@ -5459,6 +5474,26 @@ class Conductor:
                                  % (timeout,))
         return timeout
 
+    def _planted(self, attempt):
+        """What a room left in the worktree that the conductor must not read, as a failed acceptance result; None when nothing (ticket 152).
+
+        Asked before git or anything else here reads the worktree: a link out of the project, or a repository of its own,
+        whose configuration names commands the outer git would run.
+        """
+        if not containment.active():
+            return None
+        found = list(containment.planted(self.project, [attempt.worktree, self.project / "results"], repository=attempt.worktree))
+        if not found:
+            def links(ref):
+                listed = self._git(attempt.worktree, *ref).stdout.splitlines()
+                return {line.split("\t", 1)[1] for line in listed if line.startswith("160000 ")}
+            found = ["%s is committed as a repository of its own" % path
+                     for path in sorted(links(("ls-files", "-s")) - links(("ls-tree", "-r", MAIN)))]
+        if not found:
+            return None
+        return {"cmd": PLANTED_CHECK, "exit_code": 1, "seconds": 0.0,
+                "tail": "%s. Remove each one; a file the work needs is copied in, not linked." % "; ".join(found[:10])}
+
     def _committed(self, attempt):
         """The branch is what gets integrated, so work the worker left uncommitted is not a result.
 
@@ -5538,6 +5573,10 @@ class Conductor:
                 attempt.integrating, attempt.want = True, _Want(INTEGRATE)
                 return "session"
             resolved_by = INTEGRATOR
+            planted = self._planted(attempt)
+            if planted is not None:
+                self._fail(attempt, "the integrator %s; %s" % (told, planted["tail"]), self._step_from(attempt.id, SPLIT))
+                return "failed"
             with self.ledger.lock():
                 again = self._rebase(attempt)
             if again is not None:
@@ -7722,6 +7761,10 @@ class Conductor:
         # The sessions in verdict slots write their own directories the same way (ticket 129).
         busy += [":(exclude)" + Path(os.path.realpath(path)).relative_to(self.project).as_posix()
                  for slot in self.in_slots.values() for path in slot.busy if _inside(Path(path), self.project)]
+        planted = containment.planted(self.project, [self.ledger.research])
+        for line in planted:
+            self.say("  left out of the ledger's commit: %s" % line)
+            busy.append(":(exclude)" + os.path.relpath(line.split(" is a ", 1)[0].removesuffix("/.git"), self.project))
         rendered = list(rendered)
         with self.ledger.lock():  # a commit to `main`, like the fast-forward of an integration
             self._git(self.project, "add", "--", RESEARCH, *busy, *rendered)

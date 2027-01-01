@@ -43,7 +43,7 @@ from pathlib import Path
 
 from wayline import tools as toolbox
 from wayline.ledger import now_ts
-from wayline.tools import INSTALL_TIMEOUT_S, TOOL_TIMEOUT_S, Tools, ToolsError, failure_line, parse_version, run_tool
+from wayline.tools import INSTALL_TIMEOUT_S, TOOL_TIMEOUT_S, Tools, ToolsError, contained_tool, failure_line, parse_version, run_tool
 
 __all__ = [
     "SHARED", "CONDA", "VENV", "CONTAINER", "KINDS", "BASE_IMAGE", "IN_IMAGE", "MoveError", "setting", "place", "records",
@@ -508,6 +508,8 @@ class _Build:
         from wayline import software
 
         record = self.record
+        # The project's Python is a worker's to write, and so are its packages.
+        python_run = contained_tool(self.project) if self.run is run_tool and self.kind != CONTAINER else self.run
         for name in sorted(record["tools"]):
             tool = record["tools"][name]
             argv = _wrapped(self.project, record, [tool["executable"]])
@@ -517,7 +519,7 @@ class _Build:
                 printed = found["version"] if found else None
                 wanted = self.entry(name).get("version")
             else:
-                done = self.run(argv + ["--version"], timeout=TOOL_TIMEOUT_S, env=tool["env"] or None)
+                done = (python_run if name == PYTHON else self.run)(argv + ["--version"], timeout=TOOL_TIMEOUT_S, env=tool["env"] or None)
                 printed = parse_version(_text(done)) if done.returncode == 0 else None
                 wanted = self.python if name == PYTHON else self.entry(name).get("version")
                 if name == PYTHON and printed:
@@ -536,7 +538,7 @@ class _Build:
             else:
                 uv = self.uv()
                 argv, env = [uv["executable"], "pip", "freeze", "--python", python], uv.get("env") or None
-            done = self.run(argv, timeout=TOOL_TIMEOUT_S, env=env)
+            done = python_run(argv, timeout=TOOL_TIMEOUT_S, env=env)
             if done.returncode != 0:
                 self.fail("check python packages", failure_line(done))
             self.compare("check python packages", _requirements((_code(self.project) / LOCKS[PYTHON]).read_bytes()),

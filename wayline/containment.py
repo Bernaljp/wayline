@@ -12,19 +12,27 @@ The command guard reads a command, not a program, so a role that may run `python
   `hooks/`, or the pointer files, through which a command could be planted in the conductor's own git;
 - the home and `/tmp` are a **room**: private directories under `~/.wayline/rooms/`, kept so a resume finds its session.
 
+The conductor works outside, on files these programs wrote, so two rules hold beside the mounts. It follows no path a room
+could have changed: a writable path that is a link is refused (`plain`), what it writes for itself (`results/logs/`, the
+session directories) is read-only inside, and `planted` finds the links and the nested repositories left in a worktree or the
+ledger before its git reads them. And it runs no file a room could have written, except in a room.
+
 The network is shared. `bwrap` needs leave to make a user namespace, which Ubuntu gives through an AppArmor profile:
 `templates/containment/setup.sh` installs it, and `problem` says so until it is there. `WAYLINE_CONTAINMENT=none` turns
 containment off. A process already inside is recognized by a directory only `bwrap` could have made (`inside`), and
 starts nothing in a second one.
 """
 
+import fcntl
 import functools
 import glob
 import hashlib
 import json
 import os
+import platform
 import shutil
 import subprocess
+import sys
 import time
 import uuid
 from contextlib import contextmanager
@@ -35,7 +43,7 @@ from typing import Optional
 from wayline import HARNESS_ROOT, git_command
 
 __all__ = ["ContainmentError", "Room", "CONTAINMENT_ENV", "TOKEN", "WIZARD", "OFF_LINE", "off", "inside", "active", "problem",
-           "environment", "session_token", "leave_token", "take_token", "session_home", "command", "throwaway", "forget", "sweep", "behind", "owner_reads",
+           "environment", "private_stores", "plain", "planted", "session_token", "leave_token", "take_token", "session_home", "command", "throwaway", "forget", "sweep", "behind", "owner_reads",
            "package_stores"]
 
 CONTAINMENT_ENV = "WAYLINE_CONTAINMENT"
@@ -45,6 +53,11 @@ OFF_LINE = "containment is off (%s=none): workers and jobs can read this whole a
 CONTAINMENT_JSON = "containment.json"
 ROOMS = "rooms"
 LEFT_TOKEN = ".wayline-token"
+LOCK = ".wayline-room"
+LOGS = Path("results") / "logs"
+JULIA_PACKAGES = Path(".wayline") / "packages" / "julia"
+# What a room that may write the main checkout still may not: what the next launch, the conductor, or its git reads or runs.
+MAIN_LOCKED = ("harness.json", ".claude", ".venv", ".wayline", ".worktrees", ".clones", "owner")
 ROOM_KEPT_S = 14 * 24 * 3600
 # `/run` is root's, so outside a room nobody but root can have made this, and a variable that says "inside" proves nothing.
 MARKER = Path("/run/wayline-contained")
@@ -63,6 +76,9 @@ PASSED_PREFIXES = ("LC_",)
 # Never bound, and never the inside or the outside of a path that is, whoever names it.
 CREDENTIALS = (".ssh", ".gnupg", ".aws", ".kube", ".docker", ".claude", ".claude.json", ".codex", ".netrc", ".git-credentials",
                ".gitconfig", ".config", ".local/share/keyrings", ".mozilla", ".pki")
+# A new session keyring before anything else: the kernel keeps keys by user as well as by file, and a session's are inherited.
+KEYCTL = {"x86_64": 250, "aarch64": 219}
+JOIN = "import ctypes,os,sys; ctypes.CDLL(None).syscall(%d,1,None); os.execvp(sys.argv[1],sys.argv[1:])"
 DEVICES = ("/dev/nvidia*", "/dev/dri", "/dev/kfd")
 RESOLVERS = ("/run/systemd/resolve", "/run/NetworkManager/resolv.conf", "/run/resolvconf")
 
@@ -160,15 +176,32 @@ def session_token():
 
 def leave_token(key, token):
     """Leave the setup token in the room `key`, for the session a verb launches from inside it (`wayline consult`)."""
-    path = _open_room(key) / "home" / LEFT_TOKEN
-    path.unlink(missing_ok=True)
-    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as stream:
-        stream.write("%s=%s\n" % (TOKEN, token))
+    _write_new(_open_room(key) / "home" / LEFT_TOKEN, "%s=%s\n" % (TOKEN, token))
 
 
 def take_token(key):
     """Remove what `leave_token` left, once the session is over."""
     (_room_dir(key) / "home" / LEFT_TOKEN).unlink(missing_ok=True)
+
+
+def private_stores(env, project=None):
+    """A tool's recorded variables with the stores it writes moved into the room's home.
+
+    uv and micromamba link what they install to their cache, file by file, so a cache a room could write would be the
+    harness's own tools too. Julia reads the shared depot after one of the project's, which is where it installs.
+    """
+    if not env:
+        return env
+    stores, env = Path.home() / ".cache" / "wayline-stores", dict(env)
+    for name, place in (("UV_CACHE_DIR", "uv"), ("CONDA_PKGS_DIRS", "mamba/pkgs"), ("MAMBA_ROOT_PREFIX", "mamba")):
+        if name in env:
+            env[name] = str(stores / place)
+    project = project or os.environ.get("WAYLINE_PROJECT")
+    if "JULIA_DEPOT_PATH" in env and project:
+        own = str(Path(project) / JULIA_PACKAGES)
+        if own not in env["JULIA_DEPOT_PATH"].split(":"):
+            env["JULIA_DEPOT_PATH"] = "%s:%s" % (own, env["JULIA_DEPOT_PATH"])
+    return env
 
 
 # --- rooms ----------------------------------------------------------------------------------------
@@ -190,13 +223,21 @@ def _open_room(key):
     for folder in (room, room / "home", room / "tmp"):
         folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     os.utime(room)  # what `sweep` goes by
+    _write_new(room / "home" / LOCK, "")
     config = room / "home" / ".gitconfig"
-    if not config.exists():
+    if config.is_symlink() or not config.exists():
         lines = ["[gc]", "\tauto = 0"]  # a gc writes beside `objects/`, where a room may not
         for name, value in _identity():
             lines += ["[user]", "\t%s = %s" % (name, json.dumps(value, ensure_ascii=False))]
-        config.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        _write_new(config, "\n".join(lines) + "\n")
     return room
+
+
+def _write_new(path, text, mode=0o600):
+    """Write a file of a room from outside it: a new one in place of whatever stands there, never through a link."""
+    path.unlink(missing_ok=True)
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode), "w", encoding="utf-8") as stream:
+        stream.write(text)
 
 
 @functools.lru_cache(maxsize=None)
@@ -213,17 +254,49 @@ def _identity():
 
 def forget(key):
     """Remove a room whose command is over and will not be resumed."""
-    shutil.rmtree(_room_dir(key), ignore_errors=True)
+    _remove(_room_dir(key))
+
+
+def _remove(room):
+    """Remove a room, with the directories its program closed to their owner."""
+    def opened(function, path, _):
+        for place in (os.path.dirname(path), path):
+            if not os.path.islink(place):
+                try:
+                    os.chmod(place, 0o700)
+                except OSError:
+                    pass
+        try:
+            function(path)
+        except OSError:
+            pass
+    shutil.rmtree(room, onexc=opened)
+    shutil.rmtree(room, ignore_errors=True)
+
+
+def _in_use(room):
+    """Whether a command runs in the room: `bwrap` holds a lock on its lock file for as long as one does."""
+    try:
+        handle = os.open(room / "home" / LOCK, os.O_RDWR | os.O_NOFOLLOW)
+    except OSError:
+        return False
+    try:
+        fcntl.lockf(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return True
+    finally:
+        os.close(handle)
+    return False
 
 
 def sweep(now=None):
-    """Remove the rooms nothing opened for `ROOM_KEPT_S`: a session that old is not resumed."""
+    """Remove the rooms nothing opened for `ROOM_KEPT_S` and nothing runs in: a session that old is not resumed."""
     from wayline.project import home
     now = time.time() if now is None else now
     for room in (home() / ROOMS).glob("*"):
         try:
-            if now - room.stat().st_mtime > ROOM_KEPT_S:
-                shutil.rmtree(room, ignore_errors=True)
+            if now - room.stat().st_mtime > ROOM_KEPT_S and not _in_use(room):
+                _remove(room)
         except OSError:
             continue
 
@@ -244,6 +317,89 @@ def _shown(path):
         if path == private or private in path.parents or path in private.parents:
             raise ContainmentError("%s reaches %s, which is never shown to a worker or a job" % (path, private))
     return path
+
+
+def plain(path, project):
+    """`path` resolved, refused when a part of it below the project is a link: a room could have put it there, to open another place.
+
+    `results` itself may be a link, to a larger disk: no room can replace it.
+    """
+    if project is None:
+        return Path(os.path.realpath(path))
+    absolute, base = Path(os.path.abspath(path)), Path(os.path.abspath(project))
+    if base not in absolute.parents:
+        absolute, base = Path(os.path.realpath(path)), Path(os.path.realpath(project))
+    if base not in absolute.parents:
+        return Path(os.path.realpath(path))
+    parts = absolute.relative_to(base).parts
+    top = Path(os.path.realpath(base / parts[0] if parts[0] == "results" else base))
+    expected = top.joinpath(*(parts[1:] if parts[0] == "results" else parts))
+    if Path(os.path.realpath(path)) != expected:
+        raise ContainmentError("%s is a link, or lies behind one, to %s; it is not opened for writing" % (path, os.path.realpath(path)))
+    return expected
+
+
+def planted(project, roots, repository=None):
+    """What a room left under `roots` that would lead the conductor out of the project, each as one line; () when there is nothing.
+
+    A link to a place no room can see, which whoever reads it outside would open; and a git repository inside the tree,
+    whose own configuration names commands that `git status` and `git add` on the outer one run. `repository` is a worktree
+    whose own git directory is looked through too. What a reference's own clone and source hold is left alone: git ignores them.
+    """
+    if not active():
+        return ()
+    project = Path(os.path.realpath(project))
+    seen = _visible(project)
+    found = []
+    for root in roots:
+        root = Path(root)
+        for folder, names, files in os.walk(root):
+            place = Path(folder)
+            kept_by_git = place != project / "results" and project / "results" not in place.parents
+            for name in list(names) + files:
+                path = place / name
+                if name == ".git" and (place != root or repository is None) and kept_by_git:
+                    found.append("%s is a git repository of its own" % path)
+                elif path.is_symlink() and not seen(path):
+                    found.append("%s is a link to %s, which no worker can see" % (path, os.readlink(path)))
+            names[:] = [name for name in names if name != ".git" and not _a_references_own(project, place / name)]
+    found += _git_links(Path(repository)) if repository is not None else []
+    return tuple(found)
+
+
+def _a_references_own(project, path):
+    parts = path.relative_to(project).parts if project in path.parents else ()
+    return len(parts) == 4 and parts[:2] == ("research", "refs") and parts[3] in ("code", "source")
+
+
+def _visible(project):
+    """A test of whether a room can see where a path leads: everything but the hidden places, and what is shown inside them."""
+    from wayline.project import home as harness_home
+    from wayline.tools import tools_home
+    home = Path(os.path.realpath(Path.home()))
+    hidden = [home.parent if home.parent != Path("/") else home, Path("/run"), Path("/tmp"), Path("/var/tmp"), Path(os.path.realpath(harness_home()))]
+    shown = [Path(os.path.realpath(path)) for path in (project, HARNESS_ROOT, tools_home(), Path(project) / "results", *owner_reads())]
+
+    def under(path, places):
+        return max((len(place.parts) for place in places if path == place or place in path.parents), default=0)
+
+    def seen(path):
+        target = Path(os.path.realpath(path))
+        return under(target, shown) >= under(target, hidden)
+    return seen
+
+
+def _git_links(top):
+    """The links in the parts of a worktree's repository a room may write: git outside would write through them."""
+    found = _repository(top)
+    if found is None:
+        return ["%s no longer names its repository" % (top / ".git")]
+    git_dir, common = found
+    places = [common / "objects", common / "objects" / "info", common / "objects" / "pack"]
+    for tree in (git_dir, common / "refs") if git_dir != common else (common / "refs",):
+        places += [Path(folder) for folder, _, _ in os.walk(tree)]
+    return ["%s is a link inside the repository" % entry.path for place in places if place.is_dir()
+            for entry in os.scandir(place) if entry.is_symlink()]
 
 
 def owner_reads():
@@ -284,28 +440,32 @@ def _repository(top):
 
 
 def _git_mounts(top, commits):
-    """`(read-write, read-only)` of a writable checkout's repository.
+    """`(read-write, read-only, private)` of a writable checkout's repository.
 
-    A commit writes `objects/`, `refs/`, `logs/`, and the worktree's own directory. Everything else of the common directory
+    A commit writes `objects/`, `refs/`, and the worktree's own directory, and the reflogs, which a room gets empty ones of:
+    git outside appends to them, a worker's words among them, through whatever link stands there. Everything else of the common directory
     stays read-only: `config` and `hooks/` name commands git runs, and the conductor's git reads them outside any room. The
     pointer files say which repository that is, so they are read-only too.
     """
     found = _repository(top)
     if found is None:
-        return [], []
+        return [], [], []
     git_dir, common = found
     if git_dir == common:
         if not commits:
-            return [], [common]
+            return [], [common], []
         (common / "hooks").mkdir(exist_ok=True)
-        return [common], [common / "config", common / "hooks"]
+        return [common], [common / "config", common / "hooks"], []
     read_only = [common, top / ".git"]
     if not commits:
-        return [], read_only
-    for name in ("objects", "refs", "logs"):
-        (common / name).mkdir(exist_ok=True)
-    return ([common / "objects", common / "refs", common / "logs", git_dir],
-            read_only + [path for path in (git_dir / "commondir", git_dir / "gitdir") if path.exists()])
+        return [], read_only, []
+    logs = [common / "logs", git_dir / "logs"]
+    for folder in logs:
+        folder.mkdir(exist_ok=True)
+    for name in ("commondir", "gitdir", "config.worktree"):
+        (git_dir / name).touch()  # one that is not there could be made, and git would read it
+    return ([common / "objects", common / "refs", git_dir],
+            read_only + [git_dir / name for name in ("commondir", "gitdir", "config.worktree")], logs)
 
 
 def _harness_links(project):
@@ -320,13 +480,8 @@ def _harness_links(project):
 
 
 def package_stores(project):
-    """What `wayline tools package` writes outside a worktree: the project's own packages, and the stores the tools share."""
-    from wayline.tools import tools_home
-    project, root = Path(project), tools_home()
-    for folder in (project / ".venv", project / ".wayline" / "packages", root / "uv" / "cache"):
-        folder.mkdir(parents=True, exist_ok=True)
-    shared = [root / "uv" / "cache", root / "mamba", root / "julia" / "depot", root / "envs" / "octave", root / "locks", root / ".tools.lock"]
-    return [project / ".venv", project / ".wayline" / "packages"] + [path for path in shared if path.exists()]
+    """What `wayline tools package` writes outside a worktree: the project's own packages, and no store the tools share."""
+    return [Path(project) / ".venv", Path(project) / ".wayline" / "packages"]
 
 
 READ, WRITE, HIDE = "--ro-bind", "--bind", "--tmpfs"
@@ -353,28 +508,36 @@ def _mounts(room, folder):
     if room.project is not None:
         project = Path(room.project)
         reads += [project, *_harness_links(project)]
-    locked = []
+    locked, private = [], []
     for path in room.writable:
-        path = Path(path)
-        if not path.exists():
-            path.mkdir(parents=True)
+        path = plain(path, room.project)
+        path.mkdir(parents=True, exist_ok=True)
         writes.append(path)
-        opened, kept = _git_mounts(path, room.commits)
+        opened, kept, own = _git_mounts(path, room.commits)
         writes += opened
         locked += kept
+        private += own
         if room.project is not None and os.path.realpath(path) == os.path.realpath(room.project):
-            locked += [path / "harness.json", path / ".claude"]  # the main checkout: what decides how the next launch is made
+            locked += [path / name for name in MAIN_LOCKED]
         ledger = Path(room.project) / "research" if room.project is not None else None
         if ledger is not None and os.path.realpath(path) in map(os.path.realpath, (ledger, room.project)):
             # The owner's conversation is the one session that is not contained, and the tick ends the process the heartbeat names.
-            (ledger / "chat").mkdir(parents=True, exist_ok=True)
-            locked += [ledger / "chat", ledger / "conductor.json"]
+            # A session directory is where the conductor writes a session's stream: only this one's, and a consultant's, are open.
+            for name in ("chat", "sessions/consult"):
+                (ledger / name).mkdir(parents=True, exist_ok=True)
+            locked += [ledger / "chat", ledger / "conductor.json", ledger / "sessions"]
+            writes.append(plain(ledger / "sessions" / "consult", room.project))
+    if room.project is not None:
+        logs = plain(Path(room.project) / LOGS, room.project)
+        logs.mkdir(parents=True, exist_ok=True)
+        locked.append(logs)  # a job's log is opened outside its room, and read there
     # A path named twice keeps the later mode: what a caller may write, unless it is one of the files that stay locked.
     for flag, paths in ((READ, reads), (WRITE, writes), (READ, locked)):
         for path in paths:
             if Path(path).exists():
                 shown = _shown(path)
                 mounts[shown] = (flag, shown)
+    mounts.update({Path(os.path.realpath(path)): (HIDE, None) for path in private})
     return mounts
 
 
@@ -389,7 +552,9 @@ def command(argv, room, env=None, bound=False):
     if trouble:
         raise ContainmentError(trouble)
     folder = _open_room(room.key)
-    line = ["bwrap", "--unshare-user", "--unshare-pid", "--unshare-ipc", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"]
+    number = KEYCTL.get(platform.machine())
+    line = [sys.executable, "-I", "-c", JOIN % number] if number else []
+    line += ["bwrap", "--unshare-user", "--unshare-pid", "--unshare-ipc", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"]
     # The owner's terminal is not a room's: a program that can open it can type into the shell behind it.
     line += ["--ro-bind", "/dev/null", "/dev/tty"]
     for pattern in DEVICES:
@@ -401,6 +566,7 @@ def command(argv, room, env=None, bound=False):
             line += ["--dir", str(MARKER)]
             for resolver in RESOLVERS:
                 line += ["--ro-bind-try", resolver, resolver]
+    line += ["--lock-file", str(Path(os.path.realpath(Path.home())) / LOCK)]
     if bound:
         line.append("--die-with-parent")
     if env is not None:

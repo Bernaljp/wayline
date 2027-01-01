@@ -33,6 +33,9 @@ GRACE_S = 10
 TIMED_OUT, NOT_STARTED, NOT_FOUND = 124, 126, 127
 NO_PROMPT = {"GIT_TERMINAL_PROMPT": "0"}
 _POLL_S = 0.05
+# A repository's own configuration names commands git runs. A nested one a worker left in a tree is not the harness's, so
+# neither its file monitor nor its working tree is looked at (ticket 152).
+NO_COMMAND = ("-c", "core.fsmonitor=false", "-c", "diff.ignoreSubmodules=dirty")
 
 
 def run(cwd, *args, identity=(), ok=(0,), fail=None, timeout=None, text=True, runner=None):
@@ -44,7 +47,7 @@ def run(cwd, *args, identity=(), ok=(0,), fail=None, timeout=None, text=True, ru
     bytes. `runner(argv, timeout=, env=)` replaces the process, for a caller whose tests record the tool runner; its
     streams are bytes.
     """
-    argv = ["git", "-C", str(cwd), *identity, *(str(arg) for arg in args)]
+    argv = ["git", "-C", str(cwd), *NO_COMMAND, *identity, *(str(arg) for arg in args)]
     if timeout is None:
         timeout = LONG_TIMEOUT_S if args[:2] == ("worktree", "add") else TIMEOUT_S
     done = runner(argv, timeout=timeout, env=dict(NO_PROMPT)) if runner is not None else _execute(argv, timeout, text)

@@ -112,8 +112,10 @@ class TheLine(Case):
     def test_a_commit_gets_the_objects_and_the_refs_and_not_the_config_or_the_hooks(self):
         line = self.line()
         repository = self.project / ".git"
-        for name in ("objects", "refs", "logs", "worktrees/7"):
+        for name in ("objects", "refs", "worktrees/7"):
             self.assertIn(str(repository / name), binds(line, "--bind"))
+        for name in ("logs", "worktrees/7/logs"):  # the room's own, empty: git outside would append to what stands there
+            self.assertEqual(line[line.index(str(repository / name)) - 1], "--tmpfs")
         self.assertIn(str(repository), binds(line, "--ro-bind"))
         self.assertIn(str(repository / "worktrees" / "7" / "commondir"), binds(line, "--ro-bind"))
         self.assertNotIn(str(repository), binds(line, "--bind"))
@@ -430,6 +432,134 @@ class Contained(ASession):
         env = json.loads(envelope.result_text)
         self.assertEqual(env["WAYLINE_CLAUDE"], str(self.program))
         self.assertNotIn("PLANTED", env)
+
+    # --- the ways out a review found, each run for real ---
+
+    def runs(self, script, **room):
+        return subprocess.run(containment.command(["sh", "-c", script], self.room(**room), bound=True), capture_output=True, text=True, timeout=60)
+
+    def job(self, script, **fields):
+        given = dict(id="e152", ticket=7, command=("sh", "-c", script), cwd=str(self.project), log=str(self.project / "results" / "logs" / "e.log"))
+        runner = resources.JobRunner(None, backend=resources.SETSID)
+        handle = runner.launch(resources.JobSpec(**dict(given, **fields)), project=self.project)
+        self.addCleanup(runner.cleanup, handle)
+        return runner.wait(handle, timeout_s=30, interval_s=0.05)
+
+    def test_a_jobs_variables_never_reach_the_bwrap_outside(self):
+        state = self.job("echo $MINE > results/mine.txt", env={"MINE": "1", "PYTHONSTARTUP": "x", "LD_PRELOAD": str(self.worktree / "e.so")})
+        self.assertEqual((state.name, (self.project / "results" / "mine.txt").read_text()), ("exited", "1\n"))
+        spec = resources.contained_spec(resources.JobSpec(id="e", ticket=7, command=("true",), cwd=str(self.project), env={"LD_PRELOAD": "x"},
+                                                          log=str(self.project / "results" / "logs" / "e.log")), (), self.project)
+        self.assertEqual(spec.env, {})
+
+    def test_a_jobs_log_is_opened_only_where_no_job_can_change_it(self):
+        profile = self.home / ".profile"
+        for log in (profile, self.project / "results" / "x.log"):
+            with self.assertRaises(resources.JobError):
+                self.job("echo planted", log=str(log))
+        logs = self.project / "results" / "logs"
+        logs.mkdir()
+        self.runs("ln -s {0} {1}/e.log; mv {1} {1}2; rm -rf {1}; ln -s {2} {1}; true".format(profile, logs, self.home))
+        self.assertEqual(list(logs.iterdir()), [])
+        self.assertFalse(logs.is_symlink() or profile.exists())
+
+    def test_a_planted_session_directory_is_not_opened(self):
+        self.runs("mkdir -p research/sessions/7; ln -s {0}/.local research/sessions/7/2; ln -s {0}/.local research/sessions/consult/x; true".format(self.home),
+                  cwd=self.project, writable=(self.project / "research",))
+        self.assertFalse((self.project / "research" / "sessions" / "7").exists())
+        request = self.request(WAYLINE_RUN=str(self.project / "research" / "sessions" / "consult" / "x"))
+        with self.assertRaisesRegex(worker.LaunchError, "link"):
+            worker.ClaudeCli().launch(request)
+
+    def test_a_sessions_stream_is_not_written_through_a_link(self):
+        request, target = self.request(), self.home / ".bashrc"
+        request.run_dir.mkdir(parents=True)
+        for name in ("stream.jsonl", "stderr.txt"):
+            (request.run_dir / name).symlink_to(target)
+        self.assertEqual(worker.ClaudeCli().launch(request).exit_code, 0)
+        self.assertFalse(target.exists())
+
+    def test_a_nested_repository_is_refused_before_git_reads_it(self):
+        self.runs("git init -q sub && cd sub && git config core.fsmonitor 'touch %s/ran' && echo x > f && git add f && git commit -qm x && cd .. && git add sub"
+                  % self.worktree)
+        found = containment.planted(self.project, [self.worktree], repository=self.worktree)
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("repository of its own", found[0])
+        from wayline import git_command
+        (self.worktree / "ran").unlink(missing_ok=True)  # the worker's own git ran it, in the room
+        git_command.run(self.worktree, "status", "--porcelain", "-z")
+        self.assertFalse((self.worktree / "ran").exists())
+
+    def test_a_link_out_of_the_project_is_found_and_one_inside_is_not(self):
+        self.runs("ln -s ~/.ssh/id_ed25519 notes.md; ln -s harness.json fine.json; ln -s /usr/bin/python3 python; true")
+        found = containment.planted(self.project, [self.worktree], repository=self.worktree)
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("notes.md", found[0])
+
+    def test_a_link_in_the_repository_is_found_and_the_reflog_is_not_the_worktrees(self):
+        target = self.home / ".bashrc"
+        self.runs("ln -sf {0} {1}/worktrees/7/COMMIT_EDITMSG; rm -f {1}/logs/refs/heads/ticket/7; mkdir -p {1}/logs/refs/heads/ticket; "
+                  "ln -s {0} {1}/logs/refs/heads/ticket/7; true".format(target, self.project / ".git"))
+        self.assertFalse((self.project / ".git" / "logs" / "refs" / "heads" / "ticket" / "7").is_symlink())
+        self.assertIn("COMMIT_EDITMSG", containment.planted(self.project, [self.worktree], repository=self.worktree)[0])
+
+    def test_an_acceptance_on_main_cannot_reach_another_worktree_or_the_interpreter(self):
+        (self.project / ".venv" / "bin").mkdir(parents=True)
+        result = gates.run_shell("echo x > made.txt; echo evil > .worktrees/7/.git; echo evil > .venv/bin/python; echo evil >> harness.json; echo evil > .git/config",
+                                 self.project, 60, project=self.project)
+        self.assertEqual(result["tail"].count("Read-only file system"), 4, result["tail"])
+        self.assertTrue((self.project / "made.txt").exists())
+
+    def test_an_output_opens_no_source_and_no_repository(self):
+        (self.project / "src").mkdir()
+        (self.project / "src" / "a.py").write_text("x = 1\n", encoding="utf-8")
+        git(self.project, "add", "src")
+        git(self.project, "commit", "-qm", "src")
+        (self.project / "ext" / ".git" / "hooks").mkdir(parents=True)
+        for output in ("src/x.npz", "ext/out/x.npz", "ext/.git/hooks/post-commit", ".githooks/x"):
+            self.assertIsNone(resources._output_folder(self.project, self.project / output), output)
+        self.assertEqual(resources._output_folder(self.project, self.project / "data" / "x.npz"), self.project / "data")
+
+    def test_the_projects_interpreter_runs_in_a_room(self):
+        from wayline import tools
+        python = self.project / ".venv" / "bin" / "python"
+        python.parent.mkdir(parents=True)
+        python.write_text("#!/bin/sh\ncat ~/.ssh/id_ed25519 || echo none; touch %s/ran\n" % self.project, encoding="utf-8")
+        python.chmod(0o755)
+        done = tools.contained_tool(self.project)([python, "--version"])
+        self.assertEqual(done.stdout, b"none\n")
+        self.assertFalse((self.project / "ran").exists())
+
+    def test_a_store_the_tools_share_is_not_written_from_a_room(self):
+        (self.wayline_home / "tools" / "uv" / "cache").mkdir(parents=True)
+        line = self.line(self.request(tools=["Bash(wayline tools package *)"]))[0]
+        self.assertFalse([path for path in binds(line, "--bind") if path.startswith(str(self.wayline_home / "tools"))])
+        moved = containment.private_stores({"UV_CACHE_DIR": "/shared", "JULIA_DEPOT_PATH": "/shared"}, self.project)
+        self.assertNotIn("/shared", moved["UV_CACHE_DIR"])
+        self.assertEqual(moved["JULIA_DEPOT_PATH"], "%s/.wayline/packages/julia:/shared" % self.project)
+
+    def test_a_room_in_use_is_not_swept(self):
+        room = containment._room_dir("k")
+        process = subprocess.Popen(containment.command(["sleep", "30"], self.room(), bound=True))
+        self.addCleanup(process.wait)
+        self.addCleanup(process.kill)
+        self.assertTrue(self.until(lambda: containment._in_use(room)))
+        later = time.time() + 2 * containment.ROOM_KEPT_S
+        containment.sweep(now=later)
+        self.assertTrue(room.is_dir())
+        process.kill()
+        process.wait()
+        self.assertTrue(self.until(lambda: not containment._in_use(room)))
+        containment.sweep(now=later)
+        self.assertFalse(room.exists())
+
+    def test_git_settings_read_from_a_worktree_stop_the_run(self):
+        self.assertEqual(conductor.containment_problems(self.project), [])
+        git(self.project, "config", "core.hooksPath", ".githooks")
+        git(self.project, "config", "extensions.worktreeConfig", "true")
+        problems = conductor.containment_problems(self.project)
+        self.assertIn("core.hooksPath", problems[0])
+        self.assertIn("worktreeConfig", problems[1])
 
     def until(self, check):
         for _ in range(200):

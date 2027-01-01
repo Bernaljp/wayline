@@ -49,8 +49,9 @@ import tarfile
 import tempfile
 from pathlib import Path
 
-from wayline import BACKENDS_ENV, backends_off
+from wayline import BACKENDS_ENV, HARNESS_ROOT, backends_off, containment
 from wayline.tools import (
+    contained_tool,
     CONDA_FORGE, ENVS, HARNESS, INSTALL_TIMEOUT_S, OWNER, TOOL_TIMEOUT_S, Tools, ToolsError, failure_line,
     install_micromamba, record_entry, run_tool, tool_entry, tools_home,
 )
@@ -403,12 +404,17 @@ def install_packages(project, language, names, code_dir=None, root=None, run=run
         _tool_for_packages(language, tools)
     code_dir.mkdir(parents=True, exist_ok=True)
     lock = code_dir / LOCKS[language]
+    if language == OCTAVE and containment.inside():
+        raise ToolsError("Octave's packages go into the prefix every project shares, which a worker may not write: return "
+                         "blocked and name them, and the conversation installs them")
+    # An install runs what the project holds (its interpreter, a Project.toml's build) and what the package brings.
+    room = contained_tool(project, [*containment.package_stores(project), code_dir]) if run is run_tool else run
     if language == PYTHON:
-        environment = _python_packages(project, names, lock, root, run)
+        environment = _python_packages(project, names, lock, root, run, room)
     elif language == R:
-        environment = _r_packages(project, names, code_dir, lock, root, tools, run)
+        environment = _r_packages(project, names, code_dir, lock, root, tools, run, room)
     elif language == JULIA:
-        environment = _julia_packages(names, code_dir, tools, run)
+        environment = _julia_packages(names, code_dir, tools, room)
     else:
         environment = _octave_packages(project, names, lock, root, tools, run)
     if not lock.is_file():
@@ -419,11 +425,12 @@ def install_packages(project, language, names, code_dir=None, root=None, run=run
     return {"language": language, "environment": str(environment), "lock": str(lock), "packages": names}
 
 
-def _python_packages(project, names, lock, root, run):
+def _python_packages(project, names, lock, root, run, room):
     uv = Tools(root).entry("uv")
     if not _installed(uv):
         root.mkdir(parents=True, exist_ok=True)
         uv = toolbox.install_uv(root, run)  # a harness tool: it comes with no ask
+    run = room
     venv = project / VENV
     python = venv / "bin" / "python"
     if not python.exists():
@@ -437,12 +444,13 @@ def _python_packages(project, names, lock, root, run):
     return venv
 
 
-def _r_packages(project, names, code_dir, lock, root, tools, run):
+def _r_packages(project, names, code_dir, lock, root, tools, run, room):
     r_entry = _tool_for_packages(R, tools)
     rscript = tools.entry("rscript") or r_entry
     micromamba = tools.entry("micromamba")
     if not _installed(micromamba):
         micromamba = install_micromamba(root, run)
+    run = room
     library = project / PACKAGES / R
     exists = (library / "conda-meta").is_dir()
     # The project's library holds the same R the shared prefix does, so the shared R loads what it holds.
@@ -1046,6 +1054,13 @@ def settle(project, runner, tools=None, notify=None, say=None, harness_root=None
     return settled
 
 
+def _is_ours(record, project, job, command):
+    """Whether a pending job file is the harness's own, as it writes it: these jobs run uncontained, and a worker can write a job file."""
+    from wayline import resources
+    return (record.get("command") == command and record.get("cwd") == str(project) and record.get("env") == _job_env()
+            and record.get("log") == str(Path(project) / resources.LOGS_DIR / (job + ".log")))
+
+
 def _dry_run_job(project, name, waiting, runner, settled, harness_root):
     """The dry run of a project's tool, as a job of the first ticket waiting on it: `(dry, problem)` once it ended, else why it waits.
 
@@ -1053,15 +1068,18 @@ def _dry_run_job(project, name, waiting, runner, settled, harness_root):
     micromamba and asks conda-forge to solve, so the wave launches it and goes on; a later wave reads
     the plan from the job's log. A job that failed opens the ask with the sizes unknown.
     """
-    from wayline import HARNESS_ROOT, resources
+    from wayline import resources
 
     folder = Path(project) / "research" / "jobs"
+    command = [str(Path(harness_root or HARNESS_ROOT) / "bin" / "wayline"), "tools", "install", name, "--dry-run", "--json"]
     records = [toolbox.read_json_file(path) or {} for path in sorted(folder.glob("t*-%s-%s-*.json" % (DRY_RUN_JOB, name)))]
     live = [record for record in records if record.get("status") in resources.LIVE_JOB_STATUSES]
     for record in live:
         if record.get("status") == "pending":
             try:
-                runner.launch(resources.spec_from_record(record))
+                if not _is_ours(record, project, record["id"], command):
+                    raise ToolsError("its job file is not the one the harness wrote")
+                runner.launch(resources.spec_from_record(record), contained=False)
             except (ValueError, OSError, RuntimeError) as failure:
                 return "%s is not installed; its dry-run job %s could not be launched: %s" % (name, record["id"], failure)
         settled.in_flight.append(record["id"])
@@ -1079,7 +1097,6 @@ def _dry_run_job(project, name, waiting, runner, settled, harness_root):
             return {}, "the dry-run job %s printed no plan" % record["id"]
         return {}, "the dry-run job %s ended %s" % (record["id"], record.get("status"))
     job = "%s1" % _job_prefix(min(waiting), DRY_RUN_JOB, name)
-    command = [str(Path(harness_root or HARNESS_ROOT) / "bin" / "wayline"), "tools", "install", name, "--dry-run", "--json"]
     try:
         _launch(project, runner, {"id": job, "ticket": min(waiting), "command": command, "cwd": str(project), "env": _job_env(),
                                   "wallclock_minutes": DRY_RUN_WALLCLOCK_MINUTES})
@@ -1112,7 +1129,7 @@ def _launch(project, runner, spec):
 
     # The harness's own job: it installs on the host, whatever environment the project's jobs run in (ticket 83).
     [record] = resources.add_jobs(project, spec, ticket=spec["ticket"], tools=Tools(record={}), environment="shared")
-    return runner.launch(resources.spec_from_record(record))
+    return runner.launch(resources.spec_from_record(record), contained=False)  # it writes the tools, which no room may
 
 
 def _pending(project, ask, kind):
@@ -1159,7 +1176,9 @@ def _launch_ask_job(project, ask, runner, kind, command, wallclock, settled, say
     job = pending["id"] if pending is not None else _next_job_id(project, ask, kind)
     try:
         if pending is not None:
-            runner.launch(resources.spec_from_record(pending))
+            if not _is_ours(pending, project, job, command):
+                raise ToolsError("its job file is not the one the harness wrote")
+            runner.launch(resources.spec_from_record(pending), contained=False)
         else:
             _launch(project, runner, {"id": job, "ticket": ask.id, "command": command, "cwd": str(project), "env": _job_env(),
                                       "wallclock_minutes": wallclock})
@@ -1172,8 +1191,6 @@ def _launch_ask_job(project, ask, runner, kind, command, wallclock, settled, say
 
 def _run_install(project, ask, runner, settled, say, harness_root, change=False):
     """Launch the next install job of an Install answer; the decision's own job, never a worker's."""
-    from wayline import HARNESS_ROOT
-
     attempt = len(_attempts(ask, INSTALL_JOB)) + 1
     command = [str(Path(harness_root or HARNESS_ROOT) / "bin" / "wayline"), "tools", "install", ask.name, "--project", str(project),
                "--decision", str(ask.id), "--attempt", str(attempt)] + (["--change"] if change else [])
