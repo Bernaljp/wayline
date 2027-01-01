@@ -22,6 +22,9 @@ session without a schema returns (the tick reads `claude -p "/usage"` through th
 parent's result stays a success (decision 15); and `answered` says whether the model took a turn
 at all, because a session a usage window refused before its first turn is relaunched, never resumed.
 
+The real backend runs every session contained (`wayline.containment`, ticket 152): a home of its own, the project and its
+tools, and nothing else of the owner's. The pid it reports is `bwrap`'s, so `terminate` signals the worker behind it.
+
 `WAYLINE_CLAUDE` names the executable when it is not the `claude` on PATH; the tests point it at
 a recording stand-in, so the real backend is exercised without the network.
 
@@ -51,7 +54,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Optional, Union
 
-from wayline import HARNESS_ROOT, BackendTouched, git_command, pacing, real_backend, registry, tickets
+from wayline import HARNESS_ROOT, BackendTouched, containment, git_command, pacing, real_backend, registry, tickets
 from wayline.frontmatter import FrontmatterError, load_document
 from wayline.jsonschema import SchemaError, check_schema, load_schema, validate
 from wayline.ledger import now_ts
@@ -60,7 +63,7 @@ from wayline.tickets import machine_acceptance
 __all__ = [
     "LaunchRequest", "Envelope", "RateLimitEvent", "Window", "Started", "Parsed", "Patch", "LaunchError",
     "launch", "resume", "beating", "pid_alive", "terminate", "usage", "usage_reading", "UsageReading", "login_refused", "auth_status", "simulate_limit", "simulated_limit", "take_answered_refusals", "simulate_failure", "simulated_failure", "StreamTail", "backend", "build_argv", "spelled_argv", "parse_stream", "read_envelope",
-    "launches_on", "fall_back", "stderr_tail", "stderr_of",
+    "launches_on", "fall_back", "token_problem", "stderr_tail", "stderr_of",
     "NO_LEGACY_REMAP", "NO_AUTO_MEMORY", "NO_BYTECODE", "IMPORT_PATH_VAR", "MAX_OUTPUT_TOKENS", "OUTPUT_TOKENS", "NOT_SERVED_STATUS", "same_model", "model_ran", "ran_as_asked", "not_served",
     "session_dir", "session_env", "import_path_value", "STAGED", "staged_path", "with_staged", "place_staged", "use_fake", "ClaudeCli", "FakeLauncher", "CLAUDE_CLI", "FAKE",
     "describe_windows", "launch_verb", "MODEL_ALIASES", "EFFORTS", "setup_token", "setup_token_command", "login_command", "sign_in_again", "auth_status_command",
@@ -148,6 +151,9 @@ class LaunchRequest:
     than by a backend or by each caller because it holds for every model call the harness makes: ticket
     work, role sessions, and verdicts alike. It carries `PYTHONDONTWRITEBYTECODE=1` beside it, so a worker's
     own `python` runs leave no `__pycache__/` in its worktree. A caller that spelled either variable keeps its value.
+
+    `writable` names what the contained session may write beside its session directory: a worker's worktree, a
+    designer's figure. `contained` False is the dashboard's chat alone, whose verbs are the owner's own (ticket 152).
     """
 
     role: str
@@ -163,6 +169,8 @@ class LaunchRequest:
     env: dict = field(default_factory=dict)
     schema_path: Optional[Union[str, Path]] = None
     max_minutes: Optional[float] = None
+    writable: list = field(default_factory=list)
+    contained: bool = True
 
     def __post_init__(self):
         """Turn the legacy model remap off (decision 16), auto memory off (decision 11), and raise the output cap; a malformed `env` is left to `check`."""
@@ -207,7 +215,7 @@ class LaunchRequest:
         for key in ("tools", "skills"):
             if key in agents[self.role]:
                 raise LaunchError("request.agent_json[%r] must not carry %r: an agent tools allowlist removes the StructuredOutput tool and skills are not injected that way (decision 3)" % (self.role, key))
-        for name in ("allowed_tools", "disallowed_tools", "add_dirs"):
+        for name in ("allowed_tools", "disallowed_tools", "add_dirs", "writable"):
             value = getattr(self, name)
             if not isinstance(value, (list, tuple)) or not all(isinstance(item, (str, Path)) for item in value):
                 raise LaunchError("request.%s must be a list of strings" % name)
@@ -1711,11 +1719,7 @@ class ClaudeCli:
         """
         if not self.pid_alive(pid, run_dir):
             return False
-        try:
-            os.kill(int(pid), signal.SIGKILL if hard else signal.SIGTERM)
-        except (ProcessLookupError, PermissionError):
-            return False
-        return True
+        return _signal(pid, hard)
 
     def usage(self, timeout=USAGE_TIMEOUT_S):
         """The text `claude -p "/usage" --output-format json` prints (decision 5): a local command, no model call.
@@ -1832,26 +1836,29 @@ class ClaudeCli:
         if on_stdin:
             del spelled[2]
             argv = argv[:2] + argv[3:]
+        if request.contained and containment.active():
+            try:
+                containment.plain(run_dir, request.env.get("WAYLINE_PROJECT") or None)
+            except containment.ContainmentError as failure:
+                raise LaunchError("the session directory: %s" % failure) from None
         _write_session(run_dir, request, message if session_id is not None else request.prompt, executable, spelled, session_id,
                        stdin=str(prompt_path) if on_stdin else "/dev/null")
-        child_env = dict(os.environ)
-        # A session a verb of the dashboard's chat launches (a consultant, a planner) is no chat session: its own `wayline`
-        # calls are its role's, so the chat's guard is not handed down to it (ticket 114).
-        child_env.pop("WAYLINE_CHAT", None)
-        child_env.update({key: str(value) for key, value in request.env.items()})
-        child_env.pop("CLAUDE_CODE_RETRY_WATCHDOG", None)  # workers fail fast; the conductor owns the wait
+        child_env = _session_environment(request)
+        line = [executable] + argv[1:]
+        if request.contained and containment.active():
+            line = _contained(request, executable, line, child_env)
         stream_path = run_dir / "stream.jsonl"
         stderr_path = run_dir / "stderr.txt"
         errors = []
         injected = _simulated_event(request) if session_id is None else None
-        with open(stream_path, "wb") as stream, open(stderr_path, "wb") as stderr, \
+        with _opened(stream_path) as stream, _opened(stderr_path) as stderr, \
                 open(prompt_path if on_stdin else os.devnull, "rb") as stdin:
             if injected is not None:  # ahead of everything the session writes, which follows it in the file
                 stream.write((json.dumps(_rate_limit_message(injected)) + "\n").encode("utf-8"))
                 stream.flush()
             try:
                 process = subprocess.Popen(
-                    [executable] + argv[1:], stdin=stdin, stdout=stream, stderr=stderr,
+                    line, stdin=stdin, stdout=stream, stderr=stderr,
                     cwd=str(cwd), env=child_env,
                 )
             except OSError as exc:
@@ -1861,7 +1868,7 @@ class ClaudeCli:
                 try:
                     on_start(Started(process.pid, run_dir, stream_path))
                 except BaseException:
-                    process.kill()  # a caller that cannot record the pid must not leave an orphan
+                    _signal(process.pid, hard=True)  # a caller that cannot record the pid must not leave an orphan
                     process.wait()
                     raise
             timeout = request.max_minutes * 60 if request.max_minutes else None
@@ -1869,17 +1876,116 @@ class ClaudeCli:
                 process.wait(timeout=timeout)
             except subprocess.TimeoutExpired:
                 errors.append("timeout: no result within %s minute(s); SIGTERM sent" % request.max_minutes)
-                process.terminate()
+                _signal(process.pid)
                 try:
                     process.wait(timeout=TERM_GRACE_SECONDS)
                 except subprocess.TimeoutExpired:
-                    process.kill()
+                    _signal(process.pid, hard=True)
                     process.wait()
                     errors.append("the worker ignored SIGTERM for %d s; SIGKILL sent" % TERM_GRACE_SECONDS)
+        containment.take_token(request.run_dir)
         parsed = parse_stream(stream_path)
         if parsed.result is not None:
             _write_text(run_dir / "result.json", json.dumps(parsed.result, indent=2) + "\n")
         return _envelope_from(parsed, stream_path, request.schema_path, _exit_code(process.returncode), errors)
+
+
+# What the owner's conversation in the dashboard needs beside the list, since its verbs act for the owner (ticket 152).
+CHAT_PASSED = ("DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR", "SSH_AUTH_SOCK", "DISPLAY")
+
+
+def _opened(path):
+    """One of a session's own files, opened for writing and never through a link an earlier session of its directory left."""
+    if path.is_symlink():
+        path.unlink()
+    return open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o644), "wb")
+
+
+def _session_environment(request):
+    """The variables a session gets: the harness's list (`containment.environment`) and the request's own.
+
+    The setup token goes with them when this process holds it, and the config home of a session that is not contained. The
+    chat's guard (`WAYLINE_CHAT`) is the request's to set, so a session one of the chat's verbs launches (a consultant, a
+    planner) does not get it: its own `wayline` calls are its role's (ticket 114). A worker fails fast, since the conductor
+    owns the wait, so the CLI's retry watchdog is never passed on.
+    """
+    env = containment.environment()
+    contained = request.contained and not containment.off()
+    for name in ("WAYLINE_CLAUDE", containment.TOKEN) + (() if contained else ("CLAUDE_CONFIG_DIR",)):
+        if os.environ.get(name):
+            env[name] = os.environ[name]
+    if contained and containment.session_token():
+        env[containment.TOKEN] = containment.session_token()  # from inside a room too, where no variable holds it
+    if not request.contained:
+        env.update({name: os.environ[name] for name in CHAT_PASSED if os.environ.get(name)})
+    env.pop("WAYLINE_CHAT", None)
+    env.update({key: str(value) for key, value in request.env.items()})
+    env.pop("CLAUDE_CODE_RETRY_WATCHDOG", None)
+    return env
+
+
+def _contained(request, executable, line, env):
+    """The `bwrap` line of a session (ticket 152); `env`, which `bwrap` hands on, gains the login and the executable's place.
+
+    The executable lies in the owner's home, so it is shown by itself and named for a launch from inside the room.
+    """
+    token = env.get(containment.TOKEN)
+    if not token:
+        raise LaunchError(NO_TOKEN % (setup_token_command(), _env_file(), containment.TOKEN))
+    program = os.path.realpath(executable)
+    env.update({"WAYLINE_CLAUDE": program, "DISABLE_AUTOUPDATER": "1"})
+    env.pop("CLAUDE_CONFIG_DIR", None)
+    project = env.get("WAYLINE_PROJECT") or None
+    tools = [str(tool) for tool in request.allowed_tools]
+    writable = [request.run_dir, *request.writable]
+    if project is not None:
+        if any(tool.startswith("Bash(wayline ") for tool in tools):
+            writable.append(Path(project) / "research")  # a verb writes the ledger from inside the session
+        if any(tool.startswith("Bash(wayline tools package") for tool in tools):
+            writable += containment.package_stores(project)
+        if request.writable:
+            writable.append(Path(project) / "results")
+    try:
+        if any(tool.startswith("Bash(wayline consult") for tool in tools):
+            containment.leave_token(request.run_dir, token)  # the consultant's session is launched from inside this one
+        return containment.command([program] + line[1:], containment.Room(
+            key=str(request.run_dir), cwd=Path(request.cwd), project=Path(project) if project else None,
+            writable=tuple(writable), readable=(program, *request.add_dirs), commits=True), bound=False)
+    except (containment.ContainmentError, OSError) as failure:
+        raise LaunchError("the %s session cannot be contained: %s" % (request.role, failure)) from None
+
+
+NO_TOKEN = ("a contained session signs in with a setup token, never with the owner's own login: put the one `%s` prints into %s, "
+            "as %s=<token>")
+
+
+def token_problem():
+    """Why no contained session could sign in, with what to do about it; None when one could, or none is to be contained."""
+    if not containment.active() or backend().name != ClaudeCli.name or containment.session_token():
+        return None
+    return NO_TOKEN % (setup_token_command(), _env_file(), containment.TOKEN)
+
+
+def _env_file():
+    from wayline.project import home  # as in `sign_in_again`
+    return home() / "env"
+
+
+def _signal(pid, hard=False):
+    """SIGTERM or SIGKILL to a session by its recorded pid, or to what runs behind it when that is a `bwrap`; whether one was sent."""
+    init, workers = containment.behind(pid)
+    if init is None:
+        targets = (int(pid),)
+    else:
+        targets = (init,) if hard or not workers else workers
+    sent = False
+    for target in targets:
+        try:
+            os.kill(target, signal.SIGKILL if hard else signal.SIGTERM)
+            sent = True
+        except (ProcessLookupError, PermissionError):
+            continue
+    return sent
 
 
 # --- the fake backend ----------------------------------------------------------------------------

@@ -25,6 +25,29 @@ Every download is checked against its published digest. LaTeX, poppler, LibreOff
 - `wayline tools run <name> -- <args>` runs a recorded tool by its absolute path and environment, and refuses one
   not recorded.
 
+## Containing the workers and jobs
+
+A worker may run Python, and a program can read whatever your account can. So workers, jobs, and the checks that run a
+worker's code run contained: they see the project, the harness, and `~/.wayline/tools`, never the rest of your home, your
+keys, or your logins. On Ubuntu this needs your password once, because the kernel lets `bwrap` contain a program only with
+an AppArmor profile:
+
+```bash
+bash templates/containment/setup.sh
+```
+
+It shows each root command before it runs, checks the result as you, and prints how to undo it. Until then `wayline run`
+refuses to start and names this script. Contained sessions sign in with the setup token in `~/.wayline/env`, which can only
+ask a model for answers; `wayline init` offers to write it, and a launch without one is refused.
+
+- Data outside the project is hidden too. List what workers and jobs may read, and never write, in
+  `~/.wayline/containment.json`: `{"read": ["~/data", "~/.local/lib"]}`. The second lets them import what you installed
+  with `pip install --user`. A path that holds or lies in a credential directory (`~/.ssh`, `~/.config`, `~/.claude`) is refused.
+- The network stays open: a worker can send away what it can read, and it can read the dashboard's views, though not act there.
+- A job's log is kept under `results/logs/`, and a file the work needs is copied into the project, never linked: a ticket
+  whose worktree holds a link to a place workers cannot see fails its acceptance and says which.
+- `WAYLINE_CONTAINMENT=none` runs without it, and the run says so. For the tick's runs, put it in `~/.wayline/env`.
+
 Project tools, packages, and licensed software are on [Software and environments](software.md).
 
 ## Making a project

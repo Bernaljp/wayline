@@ -39,7 +39,7 @@ from pathlib import Path
 
 from wayline import HARNESS_ROOT, git_command, pacing, sections
 from wayline.ledger import ledger_for
-from wayline.tools import ToolsError, Tools, failure_line, run_recorded, run_tool
+from wayline.tools import ToolsError, Tools, contained_tool, failure_line, run_recorded, run_tool
 
 __all__ = [
     "CHECK", "NOT_CHECKED", "UNSET", "UNSEEDED", "READER", "READING_SCHEMA", "CODE", "MethodsError", "Item", "Outcome",
@@ -752,6 +752,7 @@ def signatures(project, names, run=run_tool, tools=None):
         resolved = environment.resolve(project, environment.PYTHON, tools)
     except (ToolsError, ValueError, OSError):
         return None
+    run = contained_tool(project) if run is run_tool else run  # the project's interpreter, and its packages, are a worker's to write
     done = run(list(resolved.argv) + ["-c", SIGNATURE_PROBE, json.dumps(list(names))], timeout=PROBE_TIMEOUT_S,
                env=resolved.env or None)
     if done.returncode != 0:

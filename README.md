@@ -69,6 +69,7 @@ a live run, recorded under `docs/verification/`.
 
 - The user guide: [docs/guide/index.md](docs/guide/index.md). The brief: `BRIEF.md`. The glossary: `CONTEXT.md`. The spec: `.scratch/wayline/spec.md`. The tickets: `.scratch/wayline/issues/`, mirrored to GitHub issues.
 - Run it: `bin/wayline --help` or `python -m wayline --help` from this directory. Python 3.12, no third-party packages.
+- Before the first run on Ubuntu: `bash templates/containment/setup.sh`, once, which lets `bwrap` keep workers and jobs out of the rest of your home ([Getting started](docs/guide/getting-started.md)).
 - Test it: `python -m unittest` from this directory.
 - Versions: one tag per global change, listed in `CHANGELOG.md`; a project pins the tag in its `harness.json`.
 

@@ -41,7 +41,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
-from wayline import HARNESS_ROOT
+from wayline import HARNESS_ROOT, containment
 from wayline import pacing, worker
 from wayline.jsonschema import ValidationError, check, load_schema
 from wayline.ledger import K_SUBJECT_KIND, PAYLOAD_ENUMS, TICKET_CREATED, VERDICT, ledger_for, now_ts
@@ -181,7 +181,9 @@ def _write_json(path, value):
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
     temporary = target.parent / ("." + target.name + ".tmp")
-    temporary.write_text(json.dumps(value, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    temporary.unlink(missing_ok=True)  # the name is known beforehand, so a link could stand there
+    with open(os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644), "w", encoding="utf-8") as stream:
+        stream.write(json.dumps(value, indent=2, ensure_ascii=False) + "\n")
     os.replace(temporary, target)
     return target
 
@@ -223,7 +225,7 @@ def _policy_value(project, key, fallback):
 # --- running the machine acceptance --------------------------------------------------------------
 
 
-def run_machine_acceptance(commands, cwd, timeout_s, import_path=()):
+def run_machine_acceptance(commands, cwd, timeout_s, import_path=(), project=None):
     """Run each Type-A command with `shell=True` in `cwd`; returns one result record each.
 
     A command that outlives `timeout_s` has its whole process group killed and reports exit
@@ -234,48 +236,52 @@ def run_machine_acceptance(commands, cwd, timeout_s, import_path=()):
 
     `import_path` is the project's import path (`objectives.import_path`), put on `PYTHONPATH` resolved in `cwd`,
     so the conductor's rerun sees the path the worker's session had (ticket 133). The worker's own `wayline accept`
-    passes none: it inherits the session's.
+    passes none: it inherits the session's. `project` is the project `cwd` belongs to, which each command sees contained.
     """
     # The harness's own `bin/` first, as a worker has it: a criterion that runs `wayline` (every docs ticket's
     # build does) runs this checkout's, not whichever the conductor's PATH found, or none under a unit.
     path = os.pathsep.join([str(HARNESS_ROOT / "bin")] + ([os.environ["PATH"]] if os.environ.get("PATH") else []))
-    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", PATH=path)
+    env = dict(containment.environment(), PYTHONDONTWRITEBYTECODE="1", PATH=path)
     if import_path:
         env[worker.IMPORT_PATH_VAR] = worker.import_path_value(import_path, cwd)
     results = []
     for command in commands:
-        results.append(run_shell(command, cwd, timeout_s, env=env))
+        results.append(run_shell(command, cwd, timeout_s, env=env, project=project))
     return results
 
 
-def run_shell(command, cwd, timeout_s, env=None, label="wayline accept"):
+def run_shell(command, cwd, timeout_s, env=None, label="wayline accept", project=None, readable=()):
     """Run one shell command in `cwd` under `timeout_s`; returns `{cmd, exit_code, seconds, tail}`.
 
     stdout and stderr arrive interleaved in `tail`, as a person would have seen them. `env`
     replaces the environment when given; intake passes the sample artifact to a goal's
     `eval_command` this way.
+
+    The command runs code a worker wrote, so it runs contained as the worker did (ticket 152): it may write `cwd` and, with
+    a `project`, `results/` and `research/`; it sees `readable` beside them.
     """
     started = time.monotonic()
-    process = subprocess.Popen(
-        command,
-        shell=True,
-        cwd=str(cwd),
-        env=env,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        errors="replace",
-        start_new_session=True,
-    )
-    try:
-        output, _ = process.communicate(timeout=timeout_s)
-        exit_code = process.returncode
-    except subprocess.TimeoutExpired:
-        _kill_group(process)
-        output, note = _drain(process)
-        output = output + "\n%s: killed after %s seconds.%s\n" % (label, timeout_s, note)
-        exit_code = TIMEOUT_EXIT_CODE
+    writable = [cwd] + ([Path(project) / "results", Path(project) / "research"] if project is not None else [])
+    with containment.throwaway(["/bin/sh", "-c", command], cwd, project, writable, readable) as argv:
+        process = subprocess.Popen(
+            argv,
+            cwd=str(cwd),
+            env=containment.environment() if env is None else env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            errors="replace",
+            start_new_session=True,
+        )
+        try:
+            output, _ = process.communicate(timeout=timeout_s)
+            exit_code = process.returncode
+        except subprocess.TimeoutExpired:
+            _kill_group(process)
+            output, note = _drain(process)
+            output = output + "\n%s: killed after %s seconds.%s\n" % (label, timeout_s, note)
+            exit_code = TIMEOUT_EXIT_CODE
     return {
         "cmd": command,
         "exit_code": exit_code,

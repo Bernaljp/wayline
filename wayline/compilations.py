@@ -55,7 +55,7 @@ from wayline.jsonschema import ValidationError, check, load_schema
 from wayline.ledger import LedgerError, ledger_for, now_ts
 from wayline.project import ProjectError, find_project, policy_for
 from wayline.scout import Reference
-from wayline.tools import Tools, ToolOutput, ToolsError, failure_line, run_recorded, run_tool
+from wayline.tools import Tools, ToolOutput, ToolsError, contained_tool, failure_line, run_recorded, run_tool
 
 __all__ = [
     "CompilationError", "COMPILATIONS", "PLAIN", "RECORD_JSON", "SCHEMA", "FITTING_SCHEMA", "FILTER", "MARK", "FITTING_COST",
@@ -519,6 +519,9 @@ def _citing_args(bibtex, refs, bib, csl, latex):
 def _build(book, scratch, name, texts, plan, found, harness_root, tools):
     """Run the four outputs (and the `.bib` of a BibTeX venue) in `scratch/compile-<name>/`; returns what was made."""
     build = Path(scratch) / (BUILD_PREFIX + name)
+    if tools.run is run_tool:
+        # The text is the workers', and LaTeX reads any file it is told to (ticket 152).
+        tools.run = contained_tool(book.project, (scratch,))
     latex = build / LATEX
     (latex / "figures").mkdir(parents=True)
     (build / "figures").mkdir()

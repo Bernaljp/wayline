@@ -387,7 +387,7 @@ def criteria_at_base(tickets, project, timeout_s, labels=None):
     failures = []
     with base_checkout(project) as (cwd, where):
         for label, command in commands:
-            result = gates.run_shell(command, cwd, timeout_s, label=CHECK_LABEL)
+            result = gates.run_shell(command, cwd, timeout_s, label=CHECK_LABEL, project=project)
             if result["exit_code"] == 0:
                 failures.append("%s: the machine criterion `%s` passes at the base commit (%s), so it measures nothing"
                                 % (label, command, where))

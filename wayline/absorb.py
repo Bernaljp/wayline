@@ -36,7 +36,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Optional
 
-from wayline import HARNESS_ROOT, consult, gates, pacing, worker
+from wayline import HARNESS_ROOT, consult, containment, gates, pacing, worker
 from wayline.dossier import LEVEL_2, REFS, SOURCE, DossierError, read_dossier
 from wayline.jsonschema import ValidationError, load_schema, validate
 from wayline.ledger import LedgerError, ledger_for, now_ts
@@ -600,7 +600,8 @@ def workflow_fanout(context):
             return outcome
         if envelope.session_id:
             outcome.session_ids.append(envelope.session_id)
-        run_file = find_run_file(envelope.session_id, context.projects_dir) if envelope.session_id else None
+        run_file = (find_run_file(envelope.session_id, containment.session_home(request.run_dir) / ".claude" / "projects")
+                    or find_run_file(envelope.session_id, context.projects_dir)) if envelope.session_id else None
         if run_file is not None:
             outcome.allow_rules = rules
             outcome.run_file = str(run_file)

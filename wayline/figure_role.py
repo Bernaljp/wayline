@@ -523,6 +523,7 @@ class _Run:
             cwd=self.project, env=env,
             schema_path=self.harness_root / "schemas" / (schema + ".json"),
             max_minutes=budget.get("max_minutes"),
+            writable=[str(self.project / touches)] if touches else [],
         ), role
 
     def _converse(self, request, what, check, envelope=None, message=None):

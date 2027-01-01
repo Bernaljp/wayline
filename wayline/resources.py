@@ -28,7 +28,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from wayline import backends_off
+from wayline import backends_off, containment
 from wayline.cli import parse_args
 from wayline.jsonschema import ValidationError, check, load_schema
 from wayline.ledger import Ledger, LedgerError, now_ts
@@ -779,6 +779,9 @@ def decode_show(fields, tail=""):
     if result == "timeout":
         return JobState("failed", result=result, exit_code=status, reason="wallclock")
     if result == "exit-code":
+        if status in KILL_EXIT_CODES:
+            # A contained job's main process is `bwrap`, which reports a job a signal ended as the shell does (ticket 152).
+            return JobState("killed", result=result, exit_code=status, reason="%s and no oom-kill" % KILL_EXIT_CODES[status])
         signature = gpu_oom_in(tail)
         if signature:
             return JobState("oom_gpu", result=result, exit_code=status,
@@ -991,8 +994,8 @@ class Setsid:
 
 
 def _child_env(spec, gpu_indices):
-    """The environment the fallback's child inherits; `env` sets the same names on the command line."""
-    child = dict(os.environ)
+    """The environment the fallback's child gets (the harness's list, ticket 152); `env` sets the same names on the command line."""
+    child = containment.environment()
     child["CUDA_VISIBLE_DEVICES"] = ",".join(str(index) for index in gpu_indices)
     child["PYTHONUNBUFFERED"] = "1"
     child.update({str(key): str(value) for key, value in spec.env.items()})
@@ -1263,6 +1266,74 @@ def handle_for(record):
     )
 
 
+# --- containment (ticket 152) -------------------------------------------------------------------------
+
+
+# What a job's declared outputs never open for writing, beside every dot directory and every directory git tracks a file of.
+KEPT_READ_ONLY = ("research", "owner")
+
+
+def _room_key(job):
+    """The room of a job, by its spec or its handle: a job file's id alone is one project's."""
+    return "job %s %s" % (job.id, job.log)
+
+
+def _output_folder(project, output):
+    """The directory of a declared output, when a job may write it: inside the project, behind no link, and holding no source.
+
+    The job file is a worker's, so an output under `src/` or in a clone's `.git/` opens nothing: the job's write then fails,
+    and its log says so.
+    """
+    folder = Path(os.path.abspath(output)).parent
+    parts = folder.relative_to(project).parts if project in folder.parents else ()
+    if not parts or parts[0] in KEPT_READ_ONLY or any(part.startswith(".") for part in parts):
+        return None
+    if any((project.joinpath(*parts[:depth]) / ".git").exists() for depth in range(1, len(parts) + 1)):
+        return None
+    if parts[0] != "results":
+        from wayline import git_command
+        tracked = git_command.run(project, "ls-files", "--", folder, fail=lambda done: JobError(
+            "the outputs could not be looked up in git: %s" % git_command.said(done)))
+        if tracked.stdout.strip():
+            return None
+    return folder
+
+
+def contained_spec(spec, gpu_indices, project):
+    """`spec` with its command contained, or as it is when nothing is to be contained.
+
+    What the job may write comes from the project's layout and not from the job file, which a worker wrote: `results/`, a
+    working directory that is a worktree of the project, and the directories of its declared outputs inside the project.
+    The variables are spelled on the line, since the user manager would hand a unit its own, an agent's socket among them.
+    """
+    if not containment.active():
+        return spec
+    cwd = Path(os.path.realpath(spec.cwd))
+    writable = [Path(spec.log).parent]
+    if project is not None:
+        project = Path(os.path.realpath(project))
+        if cwd != project and project not in cwd.parents:
+            raise JobError("job %s: its cwd %s lies outside the project, and a contained job sees only the project" % (spec.id, cwd))
+        writable = [project / "results"]
+        logs, log = containment.plain(project / LOGS_DIR, project), Path(os.path.abspath(spec.log))
+        if os.path.realpath(log.parent) != str(logs) or log.is_symlink():
+            raise JobError("job %s: its log %s is not in %s, the one directory a log is opened in: no job can change it"
+                           % (spec.id, spec.log, project / LOGS_DIR))
+        if project / ".worktrees" in cwd.parents:
+            writable.append(cwd)
+        writable += [folder for folder in (_output_folder(project, cwd / output) for output in spec.expected_outputs) if folder]
+    env = containment.private_stores(_child_env(spec, gpu_indices), project)
+    try:
+        # A stop signals the whole unit. `bwrap` sits it out: if it died first, systemd would signal the job a second time,
+        # in the middle of what the job saves on the first.
+        command = ["env", "--ignore-signal=TERM"] + containment.command(
+            ["env", "--default-signal=TERM", *spec.command],
+            containment.Room(_room_key(spec), cwd, project, tuple(writable), (cwd,)), env=env)
+    except OSError as failure:
+        raise JobError("job %s cannot be contained: %s" % (spec.id, failure)) from None
+    return replace(spec, command=tuple(command), env={})  # the variables are on the line: outside it they would be `bwrap`'s own
+
+
 # --- the runner ---------------------------------------------------------------------------------------
 
 
@@ -1286,8 +1357,12 @@ class JobRunner:
 
     # --- the four calls ---
 
-    def launch(self, spec, gpu_indices=None, overrides=None):
+    def launch(self, spec, gpu_indices=None, overrides=None, project=None, contained=True):
         """Start one job, record it, and hand back the handle its poll needs.
+
+        The backend is given the command contained (ticket 152); the job file keeps the one that was declared. `project` is the
+        project a runner without one launches for. `contained` False is for a command the harness itself wrote, never one read
+        from a job file (the install of a `software` decision, which writes the tools).
 
         `overrides` is the footprint step the launch runs under (decision 6), which the new attempt
         records. The argv and environment to launch are the caller's: the job file keeps the command
@@ -1295,7 +1370,7 @@ class JobRunner:
         """
         spec.check()
         indices = resolve_gpu_indices(spec.gpu_uuids) if gpu_indices is None else tuple(gpu_indices)
-        handle = self.backend.launch(spec, indices)
+        handle = self.backend.launch(contained_spec(spec, indices, project or self.project) if contained else spec, indices)
         self._record_launch(spec, handle, indices, overrides)
         return handle
 
@@ -1313,6 +1388,7 @@ class JobRunner:
 
     def cleanup(self, handle):
         """Unload what the backend left behind, after the result has been read."""
+        containment.forget(_room_key(handle))
         return self._backend_for(handle).cleanup(handle)
 
     def _backend_for(self, handle):

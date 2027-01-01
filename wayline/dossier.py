@@ -45,7 +45,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 from wayline import HARNESS_ROOT
-from wayline import pacing, worker
+from wayline import containment, pacing, worker
 from wayline.cli import parse_args
 from wayline.fetch import AnswerCache, FetchError, Fetcher, UrllibBackend, recording_fetcher
 from wayline.jsonschema import ValidationError, check, load_schema
@@ -698,7 +698,8 @@ def _run_latexpand(root, main):
     if bbl.is_file():
         command[1:1] = ["--expand-bbl", str(bbl.relative_to(root))]
     try:
-        done = subprocess.run(command, cwd=str(root), capture_output=True, timeout=_TOOL_TIMEOUT_S)
+        with containment.throwaway(command, root, writable=(root,)) as line:
+            done = subprocess.run(line, cwd=str(root), env=containment.environment(), capture_output=True, timeout=_TOOL_TIMEOUT_S)
     except (OSError, subprocess.SubprocessError) as failure:
         return None, str(failure)
     if done.returncode != 0 or not done.stdout.strip():
@@ -1350,7 +1351,9 @@ def compile_once(root, main):
         "-jobname", "wayline-compile", str(main),
     ]
     try:
-        subprocess.run(command, cwd=str(root), capture_output=True, timeout=_TOOL_TIMEOUT_S)
+        # A stranger's source can read whatever the compiler can (ticket 152).
+        with containment.throwaway(command, root, writable=(root,)) as line:
+            subprocess.run(line, cwd=str(root), env=containment.environment(), capture_output=True, timeout=_TOOL_TIMEOUT_S)
     except subprocess.TimeoutExpired:
         return None, None, "pdflatex did not finish in %d s; the numbers are counted in document order" % _TOOL_TIMEOUT_S
     except (OSError, subprocess.SubprocessError) as failure:

@@ -34,6 +34,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
+from wayline import containment
 from wayline.gates import TIMEOUT_EXIT_CODE, run_shell
 from wayline.ledger import PROGRESS
 from wayline.objectives import ARTIFACT, EXITED, KILLED, NO_ARTIFACT, NO_NUMBER, is_open, is_unchecked, metric_value, named
@@ -186,11 +187,14 @@ def evaluate(measure, artifacts, project, timeout_s):
     split = measure.get("held_out_split")
     values = []
     for artifact in artifacts:
-        artifact = Path(artifact).resolve()
+        try:
+            artifact = containment.plain(artifact, project)  # a link could show the measure what its worker could not see
+        except containment.ContainmentError as failure:
+            raise GoalError("the artifact cannot be measured: %s" % failure, NO_ARTIFACT) from None
         runnable = command.replace(ARTIFACT, shlex.quote(str(artifact))).replace(SPLIT, shlex.quote(split or ""))
-        environment = dict(os.environ, WAYLINE_PROJECT=str(Path(project).resolve()),
+        environment = dict(containment.environment(), WAYLINE_PROJECT=str(Path(project).resolve()),
                            **{ARTIFACT_ENV: str(artifact), SPLIT_ENV: split or ""})
-        result = run_shell(runnable, project, timeout_s, env=environment, label="wayline goal")
+        result = run_shell(runnable, project, timeout_s, env=environment, label="wayline goal", project=project, readable=(artifact,))
         tail = " | ".join(line.rstrip() for line in (result["tail"] or "").splitlines()[-3:] if line.strip())
         if result["exit_code"] == TIMEOUT_EXIT_CODE:
             raise GoalError("eval_command `%s` was killed after %s seconds on %s" % (command, timeout_s, artifact),

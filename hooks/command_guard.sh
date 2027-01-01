@@ -30,8 +30,10 @@
 # Known limit, and the spec's own (Implementation Decisions 4, quoting the
 # permissions documentation): a rule cannot see inside a program. `python3 -c`,
 # `perl -e`, an `ssh` command line and a container run are analysed as the
-# invocation they are, not as the code they carry. The layers that hold there are
-# the role's tool allowlist and the absence of network tools, not this guard.
+# invocation they are, not as the code they carry. What holds there is containment
+# (wayline/containment.py, ticket 152): the session runs behind `bwrap`, where the
+# owner's home, its keys, and its login are not there to be read, and `.git/config`
+# and the hooks cannot be written. This guard is what keeps a worker to its ticket.
 #
 # Environment (exported by the conductor at launch):
 #   CLAUDE_PROJECT_DIR      the worktree root; the session starts there

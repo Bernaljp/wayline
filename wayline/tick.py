@@ -167,8 +167,9 @@ WantedBy=default.target
 
 ENV_EXPLAINED = (
     "The units can carry a one-year login token from `{command}` in {path} (mode 0600).\n"
-    "Only the wayline units load it (the tick, the dashboard, a detached conductor); your shell never does,\n"
-    "because the token outranks your /login everywhere it is set. Without it the units run on your /login."
+    "Only the wayline units load it (the tick, the dashboard, a detached conductor), and contained sessions sign in with it;\n"
+    "your shell never does, because the token outranks your /login everywhere it is set. Without it the units run on your\n"
+    "/login and a worker, which never sees that login, cannot start."
 )
 
 
@@ -467,7 +468,7 @@ def write_env_file(token, path=None):
     if not path.exists():
         os.close(os.open(path, os.O_WRONLY | os.O_CREAT, 0o600))
     os.chmod(path, 0o600)
-    atomic_write(path, "# loaded only by the wayline user units (EnvironmentFile=-); never source it in a shell\n"
+    atomic_write(path, "# read by the wayline user units (EnvironmentFile=-) and for contained sessions; never source it in a shell\n"
                        "%s=%s\n" % (TOKEN_VARIABLE, token))
     return path
 
@@ -486,7 +487,7 @@ def offer_env_file(stream=None, out=None, setup_token=None, read_token=None):
     stream = stream if stream is not None else sys.stdin
     out = out if out is not None else sys.stdout
     if not (hasattr(stream, "isatty") and stream.isatty()):
-        return "no %s: the units run on your /login; wayline init at a terminal offers to write one from %s" % (path, command)
+        return "no %s: the units run on your /login, and a contained session cannot sign in; wayline init at a terminal offers to write one from %s" % (path, command)
     print(ENV_EXPLAINED.format(path=path, command=command), file=out)
     print("run %s and write the token there now? [y/N] " % command, end="", file=out, flush=True)
     try:
@@ -494,7 +495,7 @@ def offer_env_file(stream=None, out=None, setup_token=None, read_token=None):
     except (OSError, ValueError, KeyboardInterrupt):
         answer = ""
     if answer not in ("y", "yes"):
-        return "no %s written; the units run on your /login" % path
+        return "no %s written; the units run on your /login, and a contained session cannot sign in" % path
     try:
         code = (setup_token or worker.setup_token)()
     except KeyboardInterrupt:

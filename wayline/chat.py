@@ -261,6 +261,9 @@ def chat_request(project, prompt, run_dir, harness_root=HARNESS_ROOT):
              "TICKET_ACCEPTANCE_FILE": "", "TICKET_TOUCHES": "", "PATH": worker._path_with_harness_bin(harness_root)},
         schema_path=harness_root / "schemas" / (SCHEMA + ".json"),
         max_minutes=MAX_MINUTES,
+        # Not contained (ticket 152): the session has no interpreter and no Edit, and its verbs act for the owner, on a PDF
+        # anywhere in their home or with their `gh`. What a verb of it launches or runs is contained in turn.
+        contained=False,
     )
 
 
